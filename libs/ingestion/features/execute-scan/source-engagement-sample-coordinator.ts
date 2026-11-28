@@ -50,6 +50,7 @@ export const prepareSourceEngagementSamples = (params: {
         params.providerKey, fetched === undefined ? snapshot.metadata : fetched.metadata,
       );
       const ref = savedRefByExternalId.get(snapshot.externalId);
+      if (ref?.skipEngagementRefresh === true) return undefined;
       const classification = classificationByExternalId.get(
         snapshot.externalId,
       );

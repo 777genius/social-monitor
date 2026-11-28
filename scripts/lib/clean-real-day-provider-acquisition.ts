@@ -17,7 +17,9 @@ import { SocialResearchSourceQueryPlannerAdapter } from "@social-monitor/ingesti
 import { sourceReadinessProfiles } from "@social-monitor/ingestion/adapters/source/source-readiness-profiles";
 import { ExecuteScanUseCase } from "@social-monitor/ingestion/features/execute-scan/execute-scan.use-case";
 import {
+  NOOP_SOURCE_CANDIDATE_MEMORY,
   SourceFetchError,
+  noopSourceItemEnrichment,
   type SourceQuery,
   type SourceRuntimeConfig,
 } from "@social-monitor/ingestion/ports";
@@ -63,6 +65,7 @@ import {
   reuseGitHubTrendingDurableSnapshot,
   type GitHubTrendingDurableSnapshotReader,
 } from "./github-trending-durable-snapshot-reuse";
+import { readExistingXIdentities, XMissingOnlyFetcher, xInsertOnlyFeedTransaction } from "./x-historical-missing-only";
 
 export type CleanRealDaySourceBindingTarget = {
   readonly tenantId: string;
@@ -150,11 +153,17 @@ export const executeCleanRealDayProviderAcquisition = async (params: {
   readonly runStartedAt: Date;
   readonly waitForXReadiness: boolean;
   readonly scanExecution?: CollectionScanExecution;
+  readonly xMissingOnly?: boolean;
 }): Promise<CleanRealDayCollectionReport["scans"]> => {
   const closedRequestedUtcDay = requestedUtcDayIsClosed(
     params.runStartedAt,
     params.targetWindowEndedAt,
   );
+  if (params.xMissingOnly && (!closedRequestedUtcDay ||
+      params.requestedUtcDay >= params.runStartedAt.toISOString().slice(0, 10) ||
+      params.targets.some(target => target.providerKey !== "x-twitter"))) {
+    throw new Error("Missing-only X collection requires closed X-only targets");
+  }
   const freshnessReferenceAt = providerCollectionFreshnessReferenceAt({
     observedAt: params.runStartedAt,
     targetWindowEndedAt: params.targetWindowEndedAt,
@@ -170,6 +179,7 @@ export const executeCleanRealDayProviderAcquisition = async (params: {
           targets: params.targets,
           includeGitHub: !closedRequestedUtcDay,
           scanExecution: params.scanExecution,
+          xMissingOnly: params.xMissingOnly,
         });
 
   return runCleanRealDayProviderAcquisitionPlan({
@@ -186,6 +196,7 @@ export const executeCleanRealDayProviderAcquisition = async (params: {
           liveRuntime.executeScan,
           freshnessReferenceAt,
           liveRuntime.scanExecution,
+          liveRuntime.missingOnlyFetcher,
         ),
       );
     },
@@ -269,17 +280,22 @@ export const buildLiveRuntime = (params: {
   readonly targets: readonly CleanRealDaySourceBindingTarget[];
   readonly includeGitHub: boolean;
   readonly scanExecution?: CollectionScanExecution;
+  readonly xMissingOnly?: boolean;
 }): {
   readonly executeScan: ExecuteScanUseCase;
   readonly scanExecution: CollectionScanExecution;
+  readonly missingOnlyFetcher?: XMissingOnlyFetcher;
 } => {
   const clock = new SystemClock();
   const ids = new CryptoIdGenerator();
-  const scanExecution = composeCollectionScanExecution(
+  const baseScanExecution = composeCollectionScanExecution(
     params.connection, ids, clock, params.scanExecution,
   );
-  const executeScan = new ExecuteScanUseCase(
-    new CircuitBreakerSourceFetcherAdapter(
+  const scanExecution = params.xMissingOnly ? {
+    ...baseScanExecution,
+    scanCursors: { findBySourceBinding: async () => null, save: async () => {} },
+  } : baseScanExecution;
+  const fetcher = new CircuitBreakerSourceFetcherAdapter(
       new RegistrySourceFetcherAdapter(
         new InMemorySourceProviderRegistry(
           buildProviders(clock, params.includeGitHub),
@@ -290,10 +306,27 @@ export const buildLiveRuntime = (params: {
       ),
       clock,
       { failureThreshold: 3, cooldownSeconds: 60 },
-    ),
-    new PrismaSourceItemRepository(params.connection),
+    );
+  const missingOnlyFetcher = params.xMissingOnly ? new XMissingOnlyFetcher(
+    fetcher, params.targets, (scope, candidates) => readExistingXIdentities(params.connection, scope, candidates),
+  ) : undefined;
+  const feedClient = cleanRealDayFeedProjectionClient(params.connection);
+  const projectionClient = params.xMissingOnly ? {
+    ...feedClient,
+    $transaction: <T>(operation: (transaction: FeedProjectionClient) => Promise<T>, options: {
+      readonly isolationLevel: "RepeatableRead" | "Serializable";
+      readonly maxWait?: number;
+      readonly timeout?: number;
+    }) => {
+      if (options.isolationLevel !== "Serializable") throw new Error("Missing-only X feed requires Serializable writes");
+      return feedClient.$transaction(transaction => operation(xInsertOnlyFeedTransaction(transaction)), { isolationLevel: "Serializable" });
+    },
+  } : feedClient;
+  const executeScan = new ExecuteScanUseCase(
+    missingOnlyFetcher ?? fetcher,
+    new PrismaSourceItemRepository(params.connection, params.xMissingOnly ? "insert-missing" : "update-existing"),
     new PrismaFeedProjectionAdapter(
-      cleanRealDayFeedProjectionClient(params.connection),
+      projectionClient,
       ids,
     ),
     new PrismaScanAttemptRepository(params.connection),
@@ -308,15 +341,15 @@ export const buildLiveRuntime = (params: {
     ids,
     clock,
     undefined,
-    new ArticleContentSourceItemEnrichmentAdapter(new HttpReadabilityArticleContentExtractor()),
+    params.xMissingOnly ? noopSourceItemEnrichment : new ArticleContentSourceItemEnrichmentAdapter(new HttpReadabilityArticleContentExtractor()),
     new ConversationUnitProjectionAdapter(
       new PrismaConversationUnitRepository(params.connection, ids),
       ids,
     ),
-    new PrismaSourceCandidateMemoryRepository(params.connection, ids),
+    params.xMissingOnly ? NOOP_SOURCE_CANDIDATE_MEMORY : new PrismaSourceCandidateMemoryRepository(params.connection, ids),
     new PrismaSourceEngagementProjectionAdapter(params.connection, ids),
   );
-  return { executeScan, scanExecution };
+  return { executeScan, scanExecution, ...(missingOnlyFetcher === undefined ? {} : { missingOnlyFetcher }) };
 };
 
 export const runCleanRealDayLiveTargetWithDatabaseAccess = <Result>(
@@ -342,6 +375,7 @@ const executeLiveTargetScan = async (
   executeScan: ExecuteScanUseCase,
   targetWindowEndedAt: Date,
   scanExecution: CollectionScanExecution,
+  missingOnlyFetcher?: XMissingOnlyFetcher,
 ): Promise<ProviderScanResult> => {
   const bindingFingerprint = fingerprint(target.sourceBindingId);
   if (target.providerKey === "x-twitter" && !xCollectorConfigured()) {
@@ -386,6 +420,8 @@ const executeLiveTargetScan = async (
     retryBudget: 0,
     leaseTtlSeconds: 600,
   });
+  const existingCount = missingOnlyFetcher?.skippedByScan.get(scanJobId) ?? 0;
+  missingOnlyFetcher?.skippedByScan.delete(scanJobId);
   if (!result.ok) {
     const rateLimited =
       result.error instanceof SourceFetchError &&
@@ -420,16 +456,16 @@ const executeLiveTargetScan = async (
     bindingFingerprint,
     acquisitionMode: "live_collection",
     status: "succeeded",
-    fetched: result.value.fetched,
+    fetched: result.value.fetched + existingCount,
     inserted: result.value.inserted,
     projected: result.value.projected,
-    skippedDuplicates: result.value.skippedDuplicates,
+    skippedDuplicates: result.value.skippedDuplicates + existingCount,
     warningCount: result.value.warnings.length,
     observability: successfulProviderCollectionObservation({
       telemetry: result.value.telemetry,
-      fetched: result.value.fetched,
+      fetched: result.value.fetched + existingCount,
       inserted: result.value.inserted,
-      storageDuplicates: result.value.skippedDuplicates,
+      storageDuplicates: result.value.skippedDuplicates + existingCount,
       targetWindowEndedAt,
     }),
   };

@@ -31,7 +31,7 @@ export async function saveSourceItemBatchWithinTransaction(params: {
   readonly transaction: PrismaIngestionClient;
   readonly command: SaveSourceItemsCommand;
   readonly githubObservedAt?: Date;
-  readonly writeMode: 'update-existing' | 'insert-only';
+  readonly writeMode: 'update-existing' | 'insert-only' | 'insert-missing';
   readonly archiveOnly: boolean;
 }): Promise<SaveSourceItemsResult> {
   const { transaction, command, githubObservedAt, writeMode, archiveOnly } = params;
@@ -58,6 +58,17 @@ export async function saveSourceItemBatchWithinTransaction(params: {
 
   for (const item of command.items) {
     const raw = item.toSnapshot();
+    const retained = existingByProviderItemId.get(raw.externalId);
+    if (writeMode === 'insert-missing' && retained !== undefined) {
+      const persistedItem = sourceItemFromPrisma(retained);
+      savedItems.push({ externalId: raw.externalId, sourceItemId: retained.id, persistedItem,
+        ...(retained.sourceBindingId === raw.sourceBindingId ? {} : {
+          projectionItem: SourceItem.rehydrate({ ...persistedItem.toSnapshot(), sourceBindingId: raw.sourceBindingId }),
+        }),
+        inserted: false, mutationKind: 'unchanged', skipEngagementRefresh: true });
+      skippedDuplicates += 1;
+      continue;
+    }
     let snapshot = archiveOnly || command.providerKey === GITHUB_TRENDING_PAGE_PROVIDER_KEY ? raw : captureNativeText(raw, command.providerKey, raw.ingestedAt);
     const existing = existingByProviderItemId.get(snapshot.externalId);
     if (existing !== undefined && existing.sourceBindingId === snapshot.sourceBindingId) {

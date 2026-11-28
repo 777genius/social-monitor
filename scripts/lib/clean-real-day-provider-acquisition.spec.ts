@@ -5,7 +5,9 @@ import {
 
 import type { CleanRealDayCollectionReport } from "./clean-real-day-collection-report";
 import {
+  buildLiveRuntime,
   cleanRealDayFeedProjectionClient,
+  executeCleanRealDayProviderAcquisition,
   requestedUtcDayIsClosed,
   runCleanRealDayProviderAcquisitionPlan,
   runCleanRealDayLiveTargetWithDatabaseAccess,
@@ -21,6 +23,32 @@ import {
 } from "../run-reader-summary-clean-real-day-collection";
 
 describe("clean real-day provider acquisition", () => {
+  it("does not use or advance the live cursor for a missing-only historical X run", async () => {
+    const liveCursors = { findBySourceBinding: jest.fn(), save: jest.fn() };
+    const runtime = buildLiveRuntime({
+      connection: {} as never, targets: [target("x-twitter")], includeGitHub: false, xMissingOnly: true,
+      scanExecution: {
+        scanCursors: liveCursors,
+        reporter: { reportSucceeded: jest.fn(), reportFailed: jest.fn() },
+        scanJobIdForAttempt: () => "scan", correlationId: "correlation", causationId: "cause",
+      },
+    });
+    await expect(runtime.scanExecution.scanCursors.findBySourceBinding({} as never)).resolves.toBeNull();
+    await runtime.scanExecution.scanCursors.save({} as never);
+    expect(liveCursors.findBySourceBinding).not.toHaveBeenCalled();
+    expect(liveCursors.save).not.toHaveBeenCalled();
+    expect(runtime.missingOnlyFetcher).toBeDefined();
+  });
+
+  it("refuses missing-only mode for other providers or a not-yet-closed day", async () => {
+    const base = { connection: {} as never, durableSnapshotReader: {} as never,
+      requestedUtcDay: "2026-11-25", targetWindowEndedAt: new Date("2026-11-25T09:00:00Z"),
+      runStartedAt: new Date("2026-11-28T00:00:00Z"), waitForXReadiness: false, xMissingOnly: true };
+    await expect(executeCleanRealDayProviderAcquisition({ ...base, targets: [target("reddit")] }))
+      .rejects.toThrow("closed X-only targets");
+    await expect(executeCleanRealDayProviderAcquisition({ ...base, requestedUtcDay: "2026-11-28",
+      targets: [target("x-twitter")] })).rejects.toThrow("closed X-only targets");
+  });
   it("switches GitHub to reuse exactly when the requested UTC day closes", () => {
     const endedAt = new Date("2026-07-24T00:00:00.000Z");
 

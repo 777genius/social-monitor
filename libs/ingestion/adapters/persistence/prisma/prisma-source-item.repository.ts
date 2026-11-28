@@ -23,7 +23,7 @@ export class PrismaSourceItemRepository implements SourceItemRepositoryPort {
   private readonly articleCaptures: PrismaArticleCaptureRepository;
   constructor(
     private readonly prisma: PrismaIngestionClient,
-    private readonly writeMode: "update-existing" | "insert-only" = "update-existing",
+    private readonly writeMode: "update-existing" | "insert-only" | "insert-missing" = "update-existing",
   ) {
     this.articleCaptures = new PrismaArticleCaptureRepository(prisma);
   }
@@ -54,7 +54,10 @@ export class PrismaSourceItemRepository implements SourceItemRepositoryPort {
   async saveBatch(
     command: SaveSourceItemsCommand,
   ): Promise<SaveSourceItemsResult> {
-    if (this.writeMode === "insert-only") {
+    if (this.writeMode !== "update-existing") {
+      if (this.writeMode === "insert-missing" && command.providerKey !== "x-twitter") {
+        throw new Error("Missing-only source writes require X");
+      }
       if (this.transaction() === undefined) {
         throw new Error("Insert-only source item writes require a Serializable transaction");
       }
@@ -105,7 +108,7 @@ export class PrismaSourceItemRepository implements SourceItemRepositoryPort {
     operation: (transaction: PrismaIngestionClient) => Promise<Result>,
   ): Promise<Result> {
     const transaction = this.transaction();
-    if (transaction === undefined && this.writeMode === "insert-only") {
+    if (transaction === undefined && this.writeMode !== "update-existing") {
       throw new Error("Insert-only source item writes require a Serializable transaction");
     }
     return transaction === undefined

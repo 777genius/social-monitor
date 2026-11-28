@@ -213,3 +213,58 @@ describe("PrismaSourceItemRepository insert-only mode", () => {
     expect(fixture.updates).toBe(1);
   });
 });
+
+describe('PrismaSourceItemRepository missing-only X mode', () => {
+  const xScope = { ...scope, providerKey: 'x-twitter' };
+  const xItem = (externalId: string, id: string): SourceItem => SourceItem.ingest({
+    id, ...xScope, sourceBindingId: binding, externalId,
+    canonicalUrl: `https://x.com/example/status/${externalId.split(':')[1]}`,
+    title: 'Sparse title', body: 'Sparse incoming body', publishedAt: now, ingestedAt: now,
+    metadata: { marker: 'incoming' },
+  });
+  const xExisting = (externalId: string, id: string, sourceBindingId = binding): PrismaSourceItemRecord => ({
+    ...existing(externalId, id, sourceBindingId), providerKey: 'x-twitter',
+    canonicalUrl: `https://x.com/example/status/${externalId.split(':')[1]}`,
+    authorHandle: 'original-author', metadata: { marker: 'original', likes: 42 },
+  });
+
+  it('preserves retained source data while allowing a missing feed to use it', async () => {
+    const fixture = new TransactionalFixture();
+    const original = xExisting('x-twitter:100', '00000000-0000-7000-8000-000000000100', otherBinding);
+    fixture.rows.set(original.providerItemId, original);
+    const repository = new PrismaSourceItemRepository(fixture.client(), 'insert-missing');
+    const result = await repository.saveBatch({ ...xScope, items: [
+      xItem('x-twitter:100', '00000000-0000-7000-8000-000000000200'),
+      xItem('x-twitter:101', '00000000-0000-7000-8000-000000000201'),
+    ] });
+    expect(fixture.rows.get(original.providerItemId)).toEqual(original);
+    expect(fixture.updates).toBe(0);
+    expect(result).toMatchObject({ inserted: 1, skippedDuplicates: 1 });
+    const retained = result.items[0]!;
+    expect(retained).toMatchObject({ sourceItemId: original.id, mutationKind: 'unchanged', skipEngagementRefresh: true });
+    expect(retained.projectionItem?.toSnapshot()).toMatchObject({
+      id: original.id, sourceBindingId: binding, body: original.body,
+      authorHandle: 'original-author', metadata: { marker: 'original', likes: 42 },
+    });
+  });
+
+  it('rechecks a concurrent insert after a unique conflict without overwriting it', async () => {
+    const fixture = new TransactionalFixture();
+    const concurrent = xExisting('x-twitter:200', '00000000-0000-7000-8000-000000000300');
+    fixture.race = concurrent;
+    const repository = new PrismaSourceItemRepository(fixture.client(), 'insert-missing');
+    const result = await repository.saveBatch({ ...xScope, items: [
+      xItem('x-twitter:200', '00000000-0000-7000-8000-000000000301'),
+    ] });
+    expect(result).toMatchObject({ inserted: 0, skippedDuplicates: 1 });
+    expect(fixture.rows.get(concurrent.providerItemId)).toEqual(concurrent);
+    expect(fixture.updates).toBe(0);
+    expect(fixture.isolationLevels).toEqual(['Serializable', 'Serializable']);
+  });
+
+  it('cannot be used for another provider', async () => {
+    const repository = new PrismaSourceItemRepository(new TransactionalFixture().client(), 'insert-missing');
+    await expect(repository.saveBatch(command(incoming('hn:9', '00000000-0000-7000-8000-000000000901'))))
+      .rejects.toThrow('require X');
+  });
+});

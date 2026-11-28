@@ -20,6 +20,8 @@ export type SavedSourceItemRef = {
   readonly projectionItem?: SourceItem;
   readonly inserted: boolean;
   readonly mutationKind: "inserted" | "content_updated" | "unchanged";
+  /** A missing-only historical projection must not refresh retained metrics. */
+  readonly skipEngagementRefresh?: true;
 };
 
 export type SaveSourceItemsResult = {
