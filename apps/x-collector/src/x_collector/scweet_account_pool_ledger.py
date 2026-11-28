@@ -73,9 +73,9 @@ class ScweetAccountPoolLedger:
                     """
                     UPDATE accounts SET available_til = ?, cooldown_reason = 'auth_failed'
                     WHERE id = ? AND (available_til IS NULL OR available_til <= ?)
-                      AND (lease_id IS NULL OR (lease_expires_at IS NOT NULL AND lease_expires_at <= ?))
+                      AND lease_id IS NULL
                     """,
-                    [(timestamp + AUTH_FAILURE_COOLDOWN_SECONDS, account_id, timestamp, timestamp)
+                    [(timestamp + AUTH_FAILURE_COOLDOWN_SECONDS, account_id, timestamp)
                      for account_id in account_ids],
                 )
         except sqlite3.Error:

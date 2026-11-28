@@ -85,12 +85,16 @@ def test_403_does_not_wait_for_a_daily_depleted_account(tmp_path):
     assert leased == ["preferred"]
 
 
-def test_auth_cooldown_never_replaces_a_live_lease_or_existing_rate_limit(tmp_path):
+@pytest.mark.parametrize("expired", [False, True])
+def test_auth_cooldown_never_replaces_a_lease_or_existing_rate_limit(tmp_path, expired):
     import sqlite3
 
     repo, collector, _, reset = pool(tmp_path, healthy=True, cooling=True)
     lease = repo.acquire_leases(1, "other-run", "worker")[0]
     with sqlite3.connect(repo.db_path) as db:
+        if expired:
+            db.execute("UPDATE accounts SET lease_expires_at = ? WHERE id = ?",
+                       (datetime.now(UTC).timestamp() - 1, lease["id"]))
         before = dict(db.execute("SELECT id, available_til FROM accounts"))
     collector._account_pool_ledger.cooldown_auth_failures(frozenset(before), datetime.now(UTC))
     with sqlite3.connect(repo.db_path) as db:
