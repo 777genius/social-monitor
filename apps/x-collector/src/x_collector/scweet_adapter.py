@@ -419,9 +419,11 @@ class ScweetDailySearchCollector(DailySearchCollectorPort):
     ) -> tuple[bool, datetime | None]:
         if (
             self._account_pool_ledger is None
-            or failover_count >= MAX_ACCOUNT_FAILOVERS_PER_PASS
             or not isinstance(failure, (XCollectorRateLimitError, XCollectorAuthError))
         ):
+            return False, None
+        limit_reached = failover_count >= MAX_ACCOUNT_FAILOVERS_PER_PASS
+        if limit_reached and (not isinstance(failure, XCollectorAuthError) or not failed_accounts):
             return False, None
 
         if failed_accounts:
@@ -436,19 +438,27 @@ class ScweetDailySearchCollector(DailySearchCollectorPort):
         now = snapshot.observed_at
         eligible = tuple(account for account in snapshot.eligible_accounts
                          if account.account_id not in failed_accounts)
-        if sum(account.remaining_requests for account in eligible) >= estimated_cost:
+        available_requests = sum(account.remaining_requests for account in eligible)
+        if not limit_reached and available_requests >= estimated_cost:
             return True, None
         if not isinstance(failure, XCollectorAuthError) or not failed_accounts:
             return False, None
-        resets = [account.available_at for account in snapshot.accounts
-                  if account.account_id not in failed_accounts
-                  and account.status in snapshot.limits.reusable_statuses
-                  and account.cooldown_reason == "rate_limit"
-                  and account.available_at is not None and account.available_at > now
-                  and account.remaining_requests >= estimated_cost and account.remaining_tweets > 0
-                  and (not account.lease_id or (account.lease_expires_at is not None
-                                               and account.lease_expires_at <= now))]
-        return False, min(resets) if resets else None
+        cooling = sorted(
+            (account.available_at, account.remaining_requests)
+            for account in snapshot.accounts
+            if account.account_id not in failed_accounts
+            and account.status in snapshot.limits.reusable_statuses
+            and account.cooldown_reason == "rate_limit"
+            and account.available_at is not None and account.available_at > now
+            and account.remaining_requests > 0 and account.remaining_tweets > 0
+            and (not account.lease_id or (account.lease_expires_at is not None
+                                         and account.lease_expires_at <= now))
+        )
+        for reset_at, remaining_requests in cooling:
+            available_requests += remaining_requests
+            if available_requests >= estimated_cost:
+                return False, reset_at
+        return False, None
 
     def _budget_search_passes(
         self,

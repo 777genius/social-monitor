@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from dataclasses import replace
 
 import pytest
 
@@ -85,6 +86,56 @@ def test_403_does_not_wait_for_a_daily_depleted_account(tmp_path):
     assert leased == ["preferred"]
 
 
+def test_retry_limit_still_reports_an_alternative_rate_limit_reset(tmp_path):
+    _, collector, leased, reset = pool(tmp_path, healthy=True, cooling=True, failing_count=3)
+
+    with pytest.raises(XCollectorRateLimitError) as raised:
+        collector.collect_daily_search(request())
+
+    assert leased == ["preferred", "failing-2", "failing-3"]
+    assert raised.value.reset_at == reset
+
+
+def test_future_reset_uses_combined_available_and_cooling_budget(tmp_path):
+    import sqlite3
+
+    repo, collector, leased, reset = pool(tmp_path, healthy=True)
+    repo.upsert_account({"username": "cooling", "status": 1,
+                         "available_til": reset.timestamp(), "cooldown_reason": "rate_limit"})
+    today = datetime.now(UTC).date().isoformat()
+    with sqlite3.connect(repo.db_path) as db:
+        db.execute("UPDATE accounts SET daily_requests = 28, last_reset_date = ? WHERE username = ?",
+                   (today, "healthy"))
+        db.execute("UPDATE accounts SET daily_requests = 27, last_reset_date = ? WHERE username = ?",
+                   (today, "cooling"))
+
+    with pytest.raises(XCollectorRateLimitError) as raised:
+        collector.collect_daily_search(replace(request(), limit_per_product=80, max_items=80))
+
+    assert leased == ["preferred"]
+    assert raised.value.reset_at == reset
+
+
+def test_future_reset_waits_until_enough_cooling_accounts_have_recovered(tmp_path):
+    import sqlite3
+
+    repo, collector, leased, reset = pool(tmp_path, healthy=True)
+    for name, at in (("cooling-early", reset - timedelta(minutes=1)), ("cooling-late", reset)):
+        repo.upsert_account({"username": name, "status": 1,
+                             "available_til": at.timestamp(), "cooldown_reason": "rate_limit"})
+    today = datetime.now(UTC).date().isoformat()
+    with sqlite3.connect(repo.db_path) as db:
+        for name, spent in (("healthy", 28), ("cooling-early", 28), ("cooling-late", 29)):
+            db.execute("UPDATE accounts SET daily_requests = ?, last_reset_date = ? WHERE username = ?",
+                       (spent, today, name))
+
+    with pytest.raises(XCollectorRateLimitError) as raised:
+        collector.collect_daily_search(replace(request(), limit_per_product=80, max_items=80))
+
+    assert leased == ["preferred"]
+    assert raised.value.reset_at == reset
+
+
 @pytest.mark.parametrize("expired", [False, True])
 def test_auth_cooldown_never_replaces_a_lease_or_existing_rate_limit(tmp_path, expired):
     import sqlite3
@@ -126,7 +177,7 @@ def test_no_cooldown_without_unambiguous_locked_run_evidence(
 
 
 def pool(tmp_path, *, healthy, cooling=False, ambiguous=False, record_run=True,
-         run_status="failed", extra_run=False):
+         run_status="failed", extra_run=False, failing_count=1):
     # Import lazily: the graph compiler verifies the SDK is not eagerly loaded.
     from Scweet.exceptions import AuthError
     from Scweet.repos import AccountsRepo, RunsRepo
@@ -135,6 +186,8 @@ def pool(tmp_path, *, healthy, cooling=False, ambiguous=False, record_run=True,
     repo = AccountsRepo(db_path, daily_pages_limit=30, daily_tweets_limit=600)
     runs = RunsRepo(db_path)
     repo.upsert_account({"username": "preferred", "status": 1})
+    for n in range(2, failing_count + 1):
+        repo.upsert_account({"username": f"failing-{n}", "status": 1})
     reset = datetime.now(UTC).replace(microsecond=0) + timedelta(minutes=5)
     if healthy:
         repo.upsert_account({
@@ -156,7 +209,7 @@ def pool(tmp_path, *, healthy, cooling=False, ambiguous=False, record_run=True,
             leased.append(account["username"])
             repo.record_usage(account["lease_id"], pages=1)
             repo.release(account["lease_id"], {"status": 1})
-            if account["username"] == "preferred":
+            if account["username"] == "preferred" or account["username"].startswith("failing-"):
                 if record_run:
                     runs.finalize_run(run_id, run_status, 0)
                     if extra_run:

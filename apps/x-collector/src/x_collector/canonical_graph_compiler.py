@@ -21,7 +21,7 @@ REPOSITORY_PINS = {
     "config.py": "6a5be45e5ac39defd34e61a805aa67f3625ca6e98e3afd0e8f0588d4a277d3d5",
     "domain.py": "3dae7e0c638295e14e5b3c3e096788bf34720f6540cd36297fad3e9ec86fe9ab",
     "search_plan.py": "3a82bea0aebd1146c1a9e63ac63f8a1ffdcfb221af7ebecc03782c678a837875",
-    "scweet_adapter.py": "217f55de2c2cb4df0b162ee8620806109a6f75c012f91da6dd47fe74b44bac35",
+    "scweet_adapter.py": "0d922293996e48893d4d58e375f87ae0135ac8b635946ccbd0ffca6c5e891a5b",
     "scweet_bootstrap.py": "33be0264516bb0ce08dcd07e478e7c5e51a3a2f625722a2540c214fe7d78a30c",
     "search_budget.py": "494333b7bcbcb47282ae91502bb9f350fde092f654cf10568050478ab79e091f",
 }
