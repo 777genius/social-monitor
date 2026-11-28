@@ -400,6 +400,38 @@ function refreshableReport(): CleanRealDayCollectionReport {
 }
 
 describe("bounded X recovery artifacts", () => {
+  it("sends the same explicit segment to the X collector", () => {
+    const source = readFileSync(join(process.cwd(), "scripts/run-reader-summary-clean-real-day-collection.ts"), "utf8");
+    const ast = ts.createSourceFile("collection.ts", source, ts.ScriptTarget.Latest, true);
+    const fn = ast.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "configForTargetPublishedWindow");
+    if (fn === undefined) throw new Error("Collection window configuration not found");
+    const code = ts.transpileModule(fn.getText(ast), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+    const targetPublishedWindow = { startInclusive: "2026-11-25T04:00:00.000Z", endExclusive: "2026-11-25T12:00:00.000Z" };
+    const targetPublishedWindowConfig = { ...targetPublishedWindow, observedAt: "2026-11-28T00:00:00.000Z" };
+    const configure = runInNewContext(`${code}\nconfigForTargetPublishedWindow`, {
+      Date, xLateWindow: true, targetPublishedWindow, targetPublishedWindowConfig,
+    }) as (provider: string, config: Record<string, unknown>) => Record<string, unknown>;
+    expect(configure("x-twitter", {})).toEqual({ windowEnd: targetPublishedWindow.endExclusive,
+      windowHours: 8, targetPublishedWindow: targetPublishedWindowConfig });
+  });
+
+  it("binds an explicit X segment to the requested bounds and keeps it partial", () => {
+    const directory = mkdtempSync(join(tmpdir(), "x-segment-"));
+    const path = readerSummaryDailyCollectionArtifactPath({ directory, collectionDate: "2026-11-25" });
+    const baseline = refreshableReport();
+    const window = { startInclusive: "2026-11-25T04:00:00.000Z", endExclusive: "2026-11-25T12:00:00.000Z" };
+    const partial: CleanRealDayCollectionReport = { ...baseline,
+      inputs: { ...baseline.inputs, coverage: "PARTIAL_PROVIDER_WINDOW", targetPublishedWindow: window },
+      run: { ...baseline.run, collectionDate: "2026-11-25" }, blockingPassed: false };
+    try {
+      expect(() => writeCollectionArtifactAtomically({ path, report: partial, allowPartialProviderWindow: true,
+        partialProviderWindow: { ...window, endExclusive: "2026-11-25T13:00:00.000Z" } })).toThrow();
+      writeCollectionArtifactAtomically({ path, report: partial, allowPartialProviderWindow: true, partialProviderWindow: window });
+      expect(collectionArtifactPassesBlockingValidation(partial)).toBe(false);
+      expect(() => readExactDayCollectionArtifact({ path, collectionDate: "2026-11-25" })).toThrow();
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
+
   it("writes successful X-only scans as partial after final gate recomputation", () => {
     const source = readFileSync(join(process.cwd(), "scripts/run-reader-summary-clean-real-day-collection.ts"), "utf8");
     const ast = ts.createSourceFile("collection.ts", source, ts.ScriptTarget.Latest, true);
