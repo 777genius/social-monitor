@@ -11,7 +11,8 @@ import time
 
 INSTALL = Path('/opt/social-monitor-release')
 MODULES = ('contract', 'evidence', 'prisma_history', 'operator_adapter', 'operator_config', 'operator_github',
-           'operator_backup', 'operator_database', 'operator_probe', 'worker_host', 'frontend_authority')
+           'operator_backup', 'operator_database', 'operator_probe', 'worker_host', 'frontend_authority',
+           'operator_restore', 'exact_migration_policy')
 
 # Only the fixed installed code directory enters the isolated interpreter path.
 # Normal test imports use the canonical worktree modules; ignored copies never load.
@@ -52,6 +53,7 @@ import operator_database
 import operator_github
 import frontend_authority
 import operator_probe
+import operator_restore
 
 STANDARD = {'sha': SHA, 'ci_run_id': RUN, 'archive_sha256': DIGEST, 'image_id': DIGEST}
 REQUESTS = {'preflight': {}, 'postgres-identity': {}, 'database': STANDARD,
@@ -69,6 +71,7 @@ REQUESTS['worker-drain'] = {'container_id': r'[0-9a-f]{64}', 'image_id': DIGEST,
 REQUESTS['worker-probe'] = {**REQUESTS['probe'], 'runtime_sha256': DIGEST,
                             'restart_policy_sha256': DIGEST}
 REQUESTS['cohort-worker-probe-v1'] = REQUESTS['worker-probe']
+REQUESTS['migration-restore-proof'] = STANDARD
 
 
 def request(verb, raw):
@@ -157,6 +160,8 @@ def dispatch(verb, binding, config, runner):
         result = operator_database.database(config, runner)
     elif verb == 'backup':
         result = operator_backup.backup(config, runner, binding, now)
+    elif verb == 'migration-restore-proof':
+        result = operator_restore.proof(config, runner, binding, now)
     elif verb == 'probe':
         result = operator_probe.probe(config, runner, binding)
     elif verb == 'release-evidence':

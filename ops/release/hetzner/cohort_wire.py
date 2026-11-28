@@ -7,8 +7,29 @@ from frontend_probe_runtime import make_runtime_frontend_probe
 from frontend_verifier import write_frontend_verifier
 
 
+def staged_inputs(core, key):
+    root = core.state / 'cohort'
+    frontend = root / 'frontend' / 'candidates' / key
+    backend = root / 'backend'
+    proof = read_json(trusted(frontend / 'proof.json'))
+    item = read_json(trusted(backend / 'imports' / (key + '.json')))
+    bundle = trusted(frontend / 'bundle', directory=True)
+    require(proof.get('root') == str(bundle), 'cohort-frontend-binding')
+    archive = trusted(backend / 'inbox' / (key + '.tar'))
+    verifiers = root / 'verifiers'
+    verifiers.mkdir(mode=0o700, exist_ok=True); trusted(verifiers, directory=True); sync_dir(verifiers.parent)
+    verifier = write_frontend_verifier(bundle, proof.get('tree_sha256'), verifiers / (key + '.sh'))
+    sources = {'/usr/share/nginx/public': str(bundle / 'public'),
+               '/usr/share/nginx/admin': str(bundle / 'admin'),
+               '/run/bootstrap/verify-static-release.sh': verifier['path']}
+    return item, proof, sources, archive, verifier['sha256']
+
+
 def dispatch(core, verb, args):
     """The controller has fenced the machine and holds the shared release lock."""
+    if verb.startswith('migration-'):
+        from exact_migration_wire import dispatch_migration
+        return dispatch_migration(core, verb, args)
     require(verb in ('admit', 'activate', 'rollback', 'verify', 'receipt'), 'cohort-verb')
     if verb == 'receipt':
         require(len(args) == 1, 'cohort-key')
@@ -28,18 +49,4 @@ def dispatch(core, verb, args):
     if verb == 'verify':
         return engine.verify(key)
     engine.available(); engine.exclusive(key)
-    root = core.state / 'cohort'
-    frontend = root / 'frontend' / 'candidates' / key
-    backend = root / 'backend'
-    proof = read_json(trusted(frontend / 'proof.json'))
-    item = read_json(trusted(backend / 'imports' / (key + '.json')))
-    bundle = trusted(frontend / 'bundle', directory=True)
-    require(proof.get('root') == str(bundle), 'cohort-frontend-binding')
-    archive = trusted(backend / 'inbox' / (key + '.tar'))
-    verifiers = root / 'verifiers'
-    verifiers.mkdir(mode=0o700, exist_ok=True); trusted(verifiers, directory=True); sync_dir(verifiers.parent)
-    verifier = write_frontend_verifier(bundle, proof.get('tree_sha256'), verifiers / (key + '.sh'))
-    sources = {'/usr/share/nginx/public': str(bundle / 'public'),
-               '/usr/share/nginx/admin': str(bundle / 'admin'),
-               '/run/bootstrap/verify-static-release.sh': verifier['path']}
-    return engine.admit(key, item, proof, sources, archive, verifier['sha256'])
+    return engine.admit(key, *staged_inputs(core, key))
