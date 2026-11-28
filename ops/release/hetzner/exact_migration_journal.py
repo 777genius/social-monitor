@@ -54,19 +54,24 @@ class MigrationJournal:
         state = read_json(self.path)
         require(isinstance(state, dict) and state.get('schema') == SCHEMA
                 and state.get('item') == self.item and state.get('system_identifier') == self.system_identifier
-                and state.get('phase') in ('prepared', 'start-intent', 'migrated', 'cancelled'),
+                and state.get('phase') in ('prepared', 'start-intent', 'migrated',
+                                           'migrated-unstarted', 'cancelled'),
                 'exact-transition-journal')
         for key in ('database_before', 'delta', 'backup', 'restore'):
             require(isinstance(state.get(key), dict) and state[key]
                     and digest(state[key]) == state.get(key + '_sha256'), 'exact-transition-journal')
-        if state['phase'] in ('start-intent', 'migrated'):
+        if state['phase'] in ('start-intent', 'migrated', 'migrated-unstarted'):
             require(isinstance(state.get('runner_nonce'), str)
                     and re.fullmatch(r'[0-9a-f]{24}', state['runner_nonce'])
                     and type(state.get('runner_uid')) is int and 20000 <= state['runner_uid'] <= 60000,
                     'exact-transition-journal')
-        if state['phase'] == 'migrated':
+        if state['phase'] in ('migrated', 'migrated-unstarted'):
             require(isinstance(state.get('database_after'), dict)
                     and digest(state['database_after']) == state.get('database_after_sha256'),
+                    'exact-transition-journal')
+        if state['phase'] == 'migrated-unstarted':
+            require(isinstance(state.get('unstarted_proof'), dict)
+                    and digest(state['unstarted_proof']) == state.get('unstarted_proof_sha256'),
                     'exact-transition-journal')
         return state
 
@@ -76,6 +81,21 @@ class MigrationJournal:
         state['phase'] = 'cancelled'
         atomic(self.path, state)
         return {'phase': 'cancelled'}
+
+    def mark_unstarted(self, observation, proof):
+        state = self.read()
+        if state['phase'] == 'migrated-unstarted':
+            return {'phase': 'migrated-unstarted'}
+        require(state['phase'] == 'migrated' and proof == {
+            'transaction_absent': True, 'receipts_absent': True, 'runner_absent': True,
+            'role_absent': True, 'account_absent': True, 'sessions': 0, 'processes_absent': True},
+            'exact-transition-outcome-uncertain')
+        self.inventory(observation, 'after')
+        state['phase'] = 'migrated-unstarted'
+        state['unstarted_proof'] = proof
+        state['unstarted_proof_sha256'] = digest(proof)
+        atomic(self.path, state)
+        return {'phase': 'migrated-unstarted'}
 
     def mark_start_intent(self, observation, *, nonce, uid):
         """Persist intent once; a crash after this point never causes auto-replay."""

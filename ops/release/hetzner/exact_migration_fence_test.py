@@ -63,8 +63,9 @@ class FenceTests(unittest.TestCase):
         check(self.core, 'cohort-activate', ['a' * 40, '1'])
 
     def test_cancelled_does_not_fence_future_release(self):
-        self.phase('cancelled')
-        check(self.core, 'cohort-activate', ['a' * 40, '1'])
+        for phase in ('cancelled', 'migrated-unstarted'):
+            self.phase(phase)
+            check(self.core, 'cohort-activate', ['a' * 40, '1'])
 
 
 if __name__ == '__main__':

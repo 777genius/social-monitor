@@ -214,6 +214,7 @@
 "exact-transition-restore-proof",
 "exact-transition-runner-binding",
 "exact-transition-runner-cleanup",
+"exact-transition-runner-create",
 "exact-transition-runner-failed",
 "exact-transition-runner-foreign-container",
 "exact-transition-runner-identity",

@@ -25,7 +25,7 @@ def check(core, verb, args):
         journal = MigrationJournal(path, item, core.c['backup_identity']['system_identifier'],
                                    core.c['evidence_max_age_seconds'])
         phase = journal.read()['phase']
-        if phase == 'cancelled':
+        if phase in ('cancelled', 'migrated-unstarted'):
             continue
         if phase == 'migrated':
             transaction = root / 'transactions' / (key + '.json')

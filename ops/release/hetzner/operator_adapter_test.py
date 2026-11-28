@@ -224,7 +224,8 @@ class WireAndBoundsTests(unittest.TestCase):
             module.write_bytes(b'(\n')
             for verb in ('postgres-identity', 'frontend-authority', 'backend-release-evidence',
                          'cohort-frontend-authority', 'cohort-backend-release-evidence',
-                         'worker-capability', 'worker-drain', 'worker-probe', 'cohort-worker-probe-v1'):
+                         'worker-capability', 'worker-drain', 'worker-probe', 'cohort-worker-probe-v1',
+                         'migration-restore-proof'):
                 with self.subTest(verb=verb):
                     result = subprocess.run(['/usr/sbin/chroot', str(root),
                         '/etc/social-monitor/release/operator-adapter', verb],

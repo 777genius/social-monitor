@@ -7,7 +7,7 @@ lock for the whole operation and supplies only controller-owned staged inputs.
 """
 import re
 
-from contract import DIGEST, digest, require
+from contract import DIGEST, digest, read_json, require, trusted
 import cohort_compose
 from exact_migration_identity import IdentityLease
 from exact_migration_policy import BASE, MIGRATION_SHA256, observe_delta
@@ -85,6 +85,8 @@ class ExactMigrationCoordinator:
                 and isinstance(restore.get('proof_sha256'), str)
                 and re.fullmatch(DIGEST, restore['proof_sha256']),
                 'exact-transition-evidence-changed')
+        archive = self.cohort.archive({**self.item, 'backend_archive': str(self.archive)})
+        self.core.host.import_image(archive, self.item)
         lease = IdentityLease(nonce, uid)
         runner = PrismaRunner(self.item['image_id'], self.item['sha'], self.item['ci_run_id'],
                               lease.role, nonce, '/run/postgresql', uid=uid)
@@ -129,13 +131,42 @@ class ExactMigrationCoordinator:
     def activate(self):
         require(self.journal.read()['phase'] == 'migrated', 'exact-transition-outcome-uncertain')
         self.journal.inventory(self.observe_database(), 'after')
-        self.cohort.admit(self.key, self.item, self.frontend_proof, self.desired_sources,
-                          self.archive, self.verifier)
+        admission_path = self.cohort.path('admissions', self.key)
+        require(not admission_path.is_symlink(), 'exact-transition-binding')
+        if admission_path.exists():
+            admission = read_json(trusted(admission_path))
+            require(all(admission.get(k) == self.item.get(k) for k in
+                        ('sha', 'ci_run_id', 'archive_sha256', 'image_id')),
+                    'exact-transition-binding')
+        else:
+            self.cohort.admit(self.key, self.item, self.frontend_proof, self.desired_sources,
+                              self.archive, self.verifier)
         return self.cohort.activate(self.key)
 
     def rollback(self):
         # The migration is additive; retain it and use the existing cohort
         # rollback instead of restoring a stale database snapshot.
-        require(self.journal.read()['phase'] == 'migrated', 'exact-transition-outcome-uncertain')
-        self.journal.inventory(self.observe_database(), 'after')
+        state = self.journal.read()
+        if state['phase'] == 'migrated-unstarted':
+            return {'phase': 'migrated-unstarted'}
+        require(state['phase'] == 'migrated', 'exact-transition-outcome-uncertain')
+        after = self.observe_database()
+        self.journal.inventory(after, 'after')
+        tx = self.cohort.path('transactions', self.key)
+        receipts = (self.cohort.path('receipts', self.key),
+                    self.cohort.path('receipts', self.key + '-rollback'))
+        require(not tx.is_symlink() and all(not path.is_symlink() for path in receipts),
+                'exact-transition-outcome-uncertain')
+        if not tx.exists() and all(not path.exists() for path in receipts):
+            lease = IdentityLease(state['runner_nonce'], state['runner_uid'])
+            runner = PrismaRunner(self.item['image_id'], self.item['sha'], self.item['ci_run_id'],
+                                  lease.role, state['runner_nonce'], '/run/postgresql', uid=state['runner_uid'])
+            require(runner.owned() is None and lease.role_state() is None and lease.account() is None
+                    and lease.sessions() == 0 and not lease.processes(),
+                    'exact-transition-outcome-uncertain')
+            # This records only that this controller never began its cohort
+            # transaction. It makes no claim that unrelated runtime is healthy.
+            proof = {'transaction_absent': True, 'receipts_absent': True, 'runner_absent': True,
+                     'role_absent': True, 'account_absent': True, 'sessions': 0, 'processes_absent': True}
+            return self.journal.mark_unstarted(after, proof)
         return self.cohort.rollback(self.key)

@@ -1,4 +1,7 @@
 import unittest
+import json
+from pathlib import Path
+import tempfile
 from unittest.mock import Mock, patch
 
 from contract import Denied, digest
@@ -43,6 +46,7 @@ class CoordinatorTests(unittest.TestCase):
              patch('exact_migration_coordinator.PrismaRunner', return_value=runner):
             coordinator.migrate('1' * 24, 40001)
         lease.create.assert_called_once()
+        coordinator.core.host.import_image.assert_called_once()
         runner.run.assert_called_once()
         runner.cleanup.assert_called_once()
         lease.cleanup.assert_called_once()
@@ -80,13 +84,46 @@ class CoordinatorTests(unittest.TestCase):
             coordinator.migrate('1' * 24, 40001)
         preflight.assert_not_called()
 
+    def test_existing_admission_resumes_without_reopening_it(self):
+        coordinator, state, _ = self.setup_fixture()
+        state['phase'] = 'migrated'
+        with tempfile.TemporaryDirectory() as td:
+            admission = Path(td) / 'admission.json'
+            admission.write_text(json.dumps(coordinator.item))
+            coordinator.cohort.path.return_value = admission
+            with patch.object(coordinator, 'observe_database', return_value={'after': True}), \
+                 patch('exact_migration_coordinator.trusted', side_effect=lambda path: path):
+                coordinator.activate()
+        coordinator.cohort.admit.assert_not_called()
+        coordinator.cohort.activate.assert_called_once_with(TARGET + '-' + CI_RUN)
+
     def test_rollback_uses_existing_controller_and_retains_migration(self):
         coordinator, state, _ = self.setup_fixture()
         state['phase'] = 'migrated'
-        with patch.object(coordinator, 'observe_database', return_value={'after': True}):
-            coordinator.rollback()
+        with tempfile.TemporaryDirectory() as td:
+            tx = Path(td) / 'transaction'
+            tx.touch()
+            coordinator.cohort.path.side_effect = lambda family, key: tx if family == 'transactions' else Path(td) / key
+            with patch.object(coordinator, 'observe_database', return_value={'after': True}):
+                coordinator.rollback()
         coordinator.journal.inventory.assert_called_once_with({'after': True}, 'after')
         coordinator.cohort.rollback.assert_called_once_with(TARGET + '-' + CI_RUN)
+
+    def test_rollback_before_transaction_records_only_unstarted_outcome(self):
+        coordinator, state, _ = self.setup_fixture()
+        state.update({'phase': 'migrated', 'runner_nonce': '1' * 24, 'runner_uid': 40001})
+        lease, runner = Mock(role='sm_migrate_' + '1' * 16), Mock()
+        lease.sessions.return_value, lease.role_state.return_value = 0, None
+        lease.account.return_value, lease.processes.return_value = None, []
+        runner.owned.return_value = None
+        with tempfile.TemporaryDirectory() as td:
+            coordinator.cohort.path.side_effect = lambda family, key: Path(td) / (family + key)
+            with patch.object(coordinator, 'observe_database', return_value={'after': True}), \
+                 patch('exact_migration_coordinator.IdentityLease', return_value=lease), \
+                 patch('exact_migration_coordinator.PrismaRunner', return_value=runner):
+                coordinator.rollback()
+        coordinator.journal.mark_unstarted.assert_called_once()
+        coordinator.cohort.rollback.assert_not_called()
 
     def test_recover_quiesces_exact_identity_before_accepting_after_history(self):
         coordinator, state, _ = self.setup_fixture()

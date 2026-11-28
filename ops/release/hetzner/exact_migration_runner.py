@@ -58,9 +58,9 @@ class PrismaRunner:
                 and not directory.st_mode & 0o002, 'exact-transition-runner-socket')
         return account.pw_uid, account.pw_gid
 
-    def cleanup(self):
-        # A unique name is chosen before docker starts. Inspect label and image
-        # before removal, including the crash window before a client gets an ID.
+    def owned(self):
+        # A unique name is chosen before docker creates anything. Inspect label
+        # and image even if the create client died before returning its ID.
         listing = self.command(['ps', '-aq', '--no-trunc', '--filter', 'name=^/' + self.name + '$'])
         require(listing.returncode == 0, 'exact-transition-runner-cleanup')
         ids = listing.stdout.splitlines()
@@ -71,7 +71,13 @@ class PrismaRunner:
                 '{{.Id}} {{.Image}} {{index .Config.Labels "' + LABEL + '"}}', ids[0]])
             require(inspected.returncode == 0 and inspected.stdout.strip() ==
                     f'{ids[0]} {self.image} {self.nonce}', 'exact-transition-runner-foreign-container')
-            removed = self.command(['rm', '-f', ids[0]], timeout=30)
+            return ids[0]
+        return None
+
+    def cleanup(self):
+        ident = self.owned()
+        if ident is not None:
+            removed = self.command(['rm', '-f', ident], timeout=30)
             require(removed.returncode == 0, 'exact-transition-runner-cleanup')
         after = self.command(['ps', '-aq', '--no-trunc', '--filter', 'name=^/' + self.name + '$'])
         require(after.returncode == 0 and not after.stdout.strip(), 'exact-transition-runner-cleanup')
@@ -83,7 +89,7 @@ class PrismaRunner:
         self.image_identity()
         before = self.command(['ps', '-aq', '--no-trunc', '--filter', 'name=^/' + self.name + '$'])
         require(before.returncode == 0 and not before.stdout.strip(), 'exact-transition-runner-name')
-        args = ['run', '--pull', 'never', '--rm', '--name', self.name, '--label', LABEL + '=' + self.nonce,
+        args = ['create', '--pull', 'never', '--rm', '--name', self.name, '--label', LABEL + '=' + self.nonce,
                 '--network', 'none', '--read-only', '--cpus', '0.5', '--memory', '1g',
                 '--pids-limit', '64', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
                 '--user', f'{uid}:{gid}', '--tmpfs', f'/tmp:rw,nosuid,nodev,uid={uid},gid={gid},mode=700',
@@ -93,7 +99,11 @@ class PrismaRunner:
                 '--entrypoint', 'node', self.image, '/app/node_modules/prisma/build/index.js',
                 'migrate', 'deploy', '--schema', 'prisma/schema.prisma']
         try:
-            result = self.command(args, timeout=timeout, capture=False)
+            created = self.command(args, timeout=60)
+            ident = created.stdout.strip()
+            require(created.returncode == 0 and re.fullmatch(r'[0-9a-f]{64}', ident)
+                    and self.owned() == ident, 'exact-transition-runner-create')
+            result = self.command(['start', '--attach', ident], timeout=timeout, capture=False)
             require(result.returncode == 0, 'exact-transition-runner-failed')
         finally:
             self.cleanup()

@@ -71,6 +71,16 @@ class JournalTests(unittest.TestCase):
         with self.assertRaises(Denied):
             self.journal.read()
 
+    def test_unstarted_outcome_retains_migration_and_is_idempotent(self):
+        self.prepare()
+        self.journal.mark_start_intent(database(), nonce='a' * 24, uid=40001)
+        self.journal.mark_migrated(database(True), runner_stopped=True, role_sessions=0)
+        proof = {'transaction_absent': True, 'receipts_absent': True, 'runner_absent': True,
+                 'role_absent': True, 'account_absent': True, 'sessions': 0, 'processes_absent': True}
+        self.assertEqual(self.journal.mark_unstarted(database(True), proof), {'phase': 'migrated-unstarted'})
+        self.assertEqual(self.journal.mark_unstarted(database(True), proof), {'phase': 'migrated-unstarted'})
+        self.assertEqual(self.journal.read()['phase'], 'migrated-unstarted')
+
 
 if __name__ == '__main__':
     unittest.main()
