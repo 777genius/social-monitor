@@ -158,6 +158,7 @@ async function main(): Promise<void> {
       report,
       requireExactDatePath: exactDateArtifact,
       allowPartialProviderWindow: xLateWindow,
+      ...(xLateWindow ? { partialProviderWindow: targetPublishedWindow } : {}),
       ...(maintenanceScope === undefined
         ? {}
         : { expectedScope: maintenanceScope }),
@@ -503,7 +504,7 @@ function configForTargetPublishedWindow(
     ...config,
     ...(providerKey === "x-twitter"
       ? { windowEnd: targetPublishedWindow.endExclusive,
-          ...(xLateWindow ? { windowHours: targetCollectionDate === "2026-11-07" ? 2 : 3 } : {}) }
+          ...(xLateWindow ? { windowHours: (Date.parse(targetPublishedWindow.endExclusive) - Date.parse(targetPublishedWindow.startInclusive)) / 3_600_000 } : {}) }
       : {}),
     targetPublishedWindow: targetPublishedWindowConfig,
   };

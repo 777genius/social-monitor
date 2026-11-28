@@ -1,4 +1,4 @@
-import { xLateWindowStart } from "./x-late-window";
+import { xHistoricalWindow, xLateWindowStart } from "./x-late-window";
 import {
   collectionDateOptionOrDefault,
   nextDate,
@@ -71,6 +71,21 @@ export const readReaderSummaryCleanRealDayCollectionCli = (params: {
     collectionDateOptionOrDefault(dateOnly(params.collectionPolicyEvaluatedAt));
   const requestedProviderKeys = readProviderKeys();
   const xLateWindow = process.argv.includes("--x-late-window");
+  const xWindowStart = readOption("--x-window-start");
+  const xWindowEnd = readOption("--x-window-end");
+  const explicitXWindow = xWindowStart !== undefined || xWindowEnd !== undefined;
+  if (explicitXWindow && (!xLateWindow ||
+      ["--x-window-start", "--x-window-end"].some(
+        (name) => process.argv.filter((argument) => argument === name).length !== 1,
+      ))) {
+    throw new Error("X segment requires exactly one start and end with --x-late-window");
+  }
+  const boundedXWindow = explicitXWindow
+    ? xHistoricalWindow(targetCollectionDate, xWindowStart, xWindowEnd)
+    : undefined;
+  if (boundedXWindow !== undefined && targetCollectionDate >= dateOnly(params.collectionPolicyEvaluatedAt)) {
+    throw new Error("X segment requires a past UTC day");
+  }
   const artifactDirectory = readOption("--artifact-directory");
   const exactDateArtifactDirectory = readOption(
     "--exact-date-artifact-directory",
@@ -218,14 +233,14 @@ export const readReaderSummaryCleanRealDayCollectionCli = (params: {
   }
 
   if (xLateWindow && (
-    xLateWindowStart(targetCollectionDate) === undefined || !update || artifactOnly ||
+    (boundedXWindow === undefined && xLateWindowStart(targetCollectionDate) === undefined) || !update || artifactOnly ||
     recalculateExisting || providerCatchUp || !allowHistoricalProviderCollection ||
     !productionScheduledScope || exactDateArtifactDirectory === undefined ||
     requestedProviderKeys.length !== 1 || requestedProviderKeys[0] !== "x-twitter"
   )) {
     throw new Error("--x-late-window requires an explicitly scoped X-only historical update");
   }
-  const targetPublishedWindow = {
+  const targetPublishedWindow = boundedXWindow ?? {
     startInclusive: xLateWindow
       ? xLateWindowStart(targetCollectionDate)!
       : `${targetCollectionDate}T00:00:00.000Z`,

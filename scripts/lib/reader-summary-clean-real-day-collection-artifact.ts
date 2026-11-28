@@ -1,4 +1,4 @@
-import { xLateWindowStart } from "./x-late-window";
+import { xHistoricalWindow, xLateWindowStart, type XHistoricalWindow } from "./x-late-window";
 import {
   closeSync,
   existsSync,
@@ -118,17 +118,26 @@ export const writeCollectionArtifactAtomically = (params: {
   readonly expectedScope?: ReaderSummaryDailyMaintenanceScope;
   readonly requireExactDatePath?: boolean;
   readonly allowPartialProviderWindow?: boolean;
+  readonly partialProviderWindow?: XHistoricalWindow;
 }): void => {
   assertExpectedMaintenanceScope(params.expectedScope);
   assertSafeCollectionArtifactPath(params.path);
   const window = params.report.inputs.targetPublishedWindow;
+  const legacyStart = xLateWindowStart(params.report.run.collectionDate);
+  const expectedPartial = params.partialProviderWindow ?? (legacyStart === undefined ? undefined : {
+    startInclusive: legacyStart,
+    endExclusive: nextUtcDate(params.report.run.collectionDate),
+  });
+  if (expectedPartial !== undefined) {
+    xHistoricalWindow(params.report.run.collectionDate, expectedPartial.startInclusive, expectedPartial.endExclusive);
+  }
   const partial = params.allowPartialProviderWindow === true &&
     params.report.inputs.coverage === "PARTIAL_PROVIDER_WINDOW" &&
-    xLateWindowStart(params.report.run.collectionDate) !== undefined &&
+    expectedPartial !== undefined &&
     params.report.inputs.providerKeys.length === 1 &&
     params.report.inputs.providerKeys[0] === "x-twitter" &&
-    window.startInclusive === xLateWindowStart(params.report.run.collectionDate) &&
-    window.endExclusive === nextUtcDate(params.report.run.collectionDate) &&
+    window.startInclusive === expectedPartial.startInclusive &&
+    window.endExclusive === expectedPartial.endExclusive &&
     params.report.blockingPassed === false;
   if (!partial) assertExactDayIdentity(params.report, params.report.run.collectionDate);
   if (

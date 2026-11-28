@@ -233,3 +233,32 @@ describe("bounded late X recovery", () => {
     expect(() => withArgs(input, () => readCli())).toThrow();
   });
 });
+
+describe("explicit historical X segments", () => {
+  const args = ["--update", "--date", "2026-08-03", "--x-late-window",
+    "--x-window-start", "2026-08-03T04:00:00.000Z",
+    "--x-window-end", "2026-08-03T12:00:00.000Z",
+    "--production-scheduled-scope", "--exact-date-artifact-directory", "/tmp/partial-x",
+    "--allow-historical-provider-collection", "--providers", "x-twitter"];
+
+  it("preserves a half-open interval inside the requested day", () => {
+    expect(withArgs(args, () => readCli()).targetPublishedWindow).toEqual({
+      startInclusive: "2026-08-03T04:00:00.000Z", endExclusive: "2026-08-03T12:00:00.000Z",
+    });
+  });
+
+  it.each([
+    args.filter((value) => value !== "--x-late-window"),
+    args.map((value) => value === "x-twitter" ? "reddit,x-twitter" : value),
+    args.map((value) => value === "2026-08-03T12:00:00.000Z" ? "2026-08-04T01:00:00.000Z" : value),
+    args.map((value) => value === "2026-08-03T12:00:00.000Z" ? "2026-08-03T04:00:00.000Z" : value),
+    args.map((value) => value === "2026-08-03T04:00:00.000Z" ? "2026-08-03T04:30:00.000Z" : value),
+    args.map((value) => value === "2026-08-03T04:00:00.000Z" ? "2026-08-03T00:00:00.000Z" :
+      value === "2026-08-03T12:00:00.000Z" ? "2026-08-04T00:00:00.000Z" : value),
+    args.filter((value, index) => value !== "--x-window-end" && args[index - 1] !== "--x-window-end"),
+    [...args, "--x-window-start", "2026-08-03T05:00:00.000Z"],
+    args.map((value) => value === "2026-08-03" ? "2026-08-04" : value),
+  ])("rejects invalid scope or bounds", (...input) => {
+    expect(() => withArgs(input, () => readCli())).toThrow();
+  });
+});
