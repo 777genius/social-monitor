@@ -37,8 +37,10 @@ class MigrationJournal:
                 'exact-transition-evidence-missing')
         require(all(delta.get(key) == value for key, value in {
             'schema': 'social-monitor-exact-transition-delta-v1', 'base': BASE,
-            'target': self.item['sha'], 'ci_run_id': self.item['ci_run_id'], 'ci_run_attempt': CI_ATTEMPT,
+            'target': self.item['sha'], 'ci_run_id': self.item['ci_run_id'],
             'reviewed_head': TARGET, 'reviewed_delta_sha256': DELTA}.items())
+            and type(delta.get('ci_run_attempt')) is int and 1 <= delta['ci_run_attempt'] <= 1000
+            and (self.item['sha'] != TARGET or delta['ci_run_attempt'] == CI_ATTEMPT)
             and isinstance(delta.get('delta_sha256'), str)
             and type(delta.get('changed_path_count')) is int and delta['changed_path_count'] >= DELTA_PATH_COUNT,
             'exact-transition-delta-binding')
@@ -47,7 +49,16 @@ class MigrationJournal:
                   'database_before': observation, 'delta': delta, 'backup': backup, 'restore': restore,
                   'database_before_sha256': digest(observation), 'delta_sha256': digest(delta),
                   'backup_sha256': digest(backup), 'restore_sha256': digest(restore)}
-        atomic(self.path, record, immutable=True)
+        if self.path.exists():
+            previous = self.read()
+            require(previous['phase'] == 'cancelled', 'exact-transition-already-attempted')
+            chain = previous.get('previous_cancellations', [])
+            require(isinstance(chain, list) and len(chain) < 100, 'exact-transition-journal')
+            retained = {key: value for key, value in previous.items() if key != 'previous_cancellations'}
+            record['previous_cancellations'] = [*chain, {'sha256': digest(retained), 'record': retained}]
+            atomic(self.path, record)
+        else:
+            atomic(self.path, record, immutable=True)
         return record
 
     def read(self):
@@ -60,6 +71,12 @@ class MigrationJournal:
         for key in ('database_before', 'delta', 'backup', 'restore'):
             require(isinstance(state.get(key), dict) and state[key]
                     and digest(state[key]) == state.get(key + '_sha256'), 'exact-transition-journal')
+        chain = state.get('previous_cancellations', [])
+        require(isinstance(chain, list) and len(chain) <= 100
+                and all(isinstance(value, dict) and set(value) == {'sha256', 'record'}
+                        and isinstance(value['record'], dict) and value['record'].get('phase') == 'cancelled'
+                        and digest(value['record']) == value['sha256'] for value in chain),
+                'exact-transition-journal')
         if state['phase'] in ('start-intent', 'migrated', 'migrated-unstarted'):
             require(isinstance(state.get('runner_nonce'), str)
                     and re.fullmatch(r'[0-9a-f]{24}', state['runner_nonce'])

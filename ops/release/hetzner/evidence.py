@@ -180,6 +180,47 @@ def package_script_proof(proof, base, head, delta, reviewed_767=False, reviewed_
                 for k in ('before_sha256', 'after_sha256')), 'backend-sensitive-files')
 
 
+# Hash of the sorted 1,012 observed paths at the immutable reviewed head.
+EXACT_REVIEW_PATHS_SHA256 = 'sha256:c46571d80523c0c166dc89a066569bf1daf4f8ed07fc5624cc68756d06d77f0b'
+
+
+def exact_transition_proof(proof, delta, evidence, base, candidate, snapshot, paths):
+    # Import lazily: the observer imports this module for database validation.
+    import exact_migration_policy as exact
+    fields = {'schema', 'base', 'target', 'ci_run_id', 'ci_run_attempt', 'delta_sha256',
+              'changed_path_count', 'reviewed_head', 'reviewed_delta_sha256',
+              'continuation_sha256', 'jobs_sha256', 'non_target_snapshot_sha256'}
+    jobs = evidence.get('job_observations')
+    require(isinstance(proof, dict) and set(proof) == fields
+            and base == exact.BASE and proof['schema'] == 'social-monitor-exact-transition-delta-v1'
+            and proof['base'] == base and proof['target'] == candidate
+            and proof['reviewed_head'] == exact.TARGET and proof['reviewed_delta_sha256'] == exact.DELTA
+            and proof['delta_sha256'] == delta['delta_sha256']
+            and type(proof['changed_path_count']) is int and proof['changed_path_count'] == len(paths)
+            and paths == sorted(set(paths))
+            and isinstance(proof['ci_run_id'], str) and re.fullmatch(r'[1-9][0-9]{0,14}', proof['ci_run_id'])
+            and proof['ci_run_id'] == evidence.get('ci_run_id')
+            and type(proof['ci_run_attempt']) is int and 1 <= proof['ci_run_attempt'] <= 1000
+            and type(evidence.get('run_attempt')) is int and proof['ci_run_attempt'] == evidence['run_attempt']
+            and isinstance(jobs, list) and jobs
+            and all(isinstance(job, dict) and type(job.get('run_id')) is int
+                    and str(job['run_id']) == proof['ci_run_id']
+                    and type(job.get('run_attempt')) is int and job['run_attempt'] == proof['ci_run_attempt']
+                    and job.get('conclusion') == 'success' for job in jobs)
+            and evidence['jobs'] == [job['conclusion'] for job in jobs]
+            and proof['jobs_sha256'] == digest(jobs)
+            and proof['non_target_snapshot_sha256'] == snapshot
+            and isinstance(proof['continuation_sha256'], str)
+            and re.fullmatch(DIGEST, proof['continuation_sha256']), 'backend-sensitive-files')
+    continuation = set() if candidate == exact.TARGET else set(exact.CONTINUATION_RUNTIME) | set(exact.CONTINUATION_STATIC)
+    require(continuation.issubset(paths) and len(paths) == exact.DELTA_PATH_COUNT + len(continuation)
+            and digest([path for path in paths if path not in continuation]) == EXACT_REVIEW_PATHS_SHA256
+            and (candidate != exact.TARGET or (proof['delta_sha256'] == exact.DELTA
+                 and proof['continuation_sha256'] == digest([])
+                 and proof['ci_run_id'] == exact.CI_RUN and proof['ci_run_attempt'] == exact.CI_ATTEMPT)),
+            'backend-sensitive-files')
+
+
 def backend_compatibility(evidence, revisions, candidate, snapshot):
     """New fixed cohort policy; no assertions of independent human approval."""
     require(evidence.get('policy') == 'backend-cohort-ci-v1' and
@@ -193,6 +234,7 @@ def backend_compatibility(evidence, revisions, candidate, snapshot):
             all(status == 'success' for status in evidence['jobs']), 'backend-ci')
     deltas = evidence.get('deltas')
     require(isinstance(deltas, dict) and set(deltas) == set(revisions), 'backend-deltas')
+    exact_services = set()
     for service, base in revisions.items():
         delta = deltas[service]
         require(delta.get('base') == base and delta.get('head') == candidate and
@@ -201,6 +243,10 @@ def backend_compatibility(evidence, revisions, candidate, snapshot):
         paths = delta.get('changed_paths')
         require(isinstance(paths, list) and all(isinstance(p, str) and p and '..' not in p.split('/')
                 and not p.startswith('/') for p in paths) and (paths or base == candidate), 'backend-delta-paths')
+        exact_proof = delta.get('reviewed_exact_transition')
+        if exact_proof is not None:
+            exact_transition_proof(exact_proof, delta, evidence, base, candidate, snapshot, paths)
+            exact_services.add(service)
         reviewed = None
         review_paths = frozenset()
         reviews = (('reviewed_231421', REVIEW_BASE, REVIEW_DIGEST, REVIEW_PATHS),
@@ -211,7 +257,7 @@ def backend_compatibility(evidence, revisions, candidate, snapshot):
             proof = delta.get(field)
             if proof is None:
                 continue
-            require(reviewed is None and base == expected_base and isinstance(proof, dict) and
+            require(exact_proof is None and reviewed is None and base == expected_base and isinstance(proof, dict) and
                     set(proof) == {'base', 'head', 'delta_sha256', 'review_delta_sha256', 'continuation'} and
                     proof['base'] == base and proof['head'] == candidate and
                     proof['delta_sha256'] == delta['delta_sha256'] and
@@ -222,7 +268,7 @@ def backend_compatibility(evidence, revisions, candidate, snapshot):
                     'backend-sensitive-files')
             reviewed, review_paths = proof, expected_paths
         allowed = lambda p: package_ci_path(p) or reviewed is not None and p in review_paths
-        if 'package.json' in paths:
+        if 'package.json' in paths and exact_proof is None:
             require(all(allowed(p) for p in paths),
                     'backend-sensitive-files')
             package_script_proof(delta.get('package_scripts'), base, candidate, delta['delta_sha256'],
@@ -246,9 +292,16 @@ def backend_compatibility(evidence, revisions, candidate, snapshot):
             'apps/intelligence-worker/src/worker-shutdown-signal.fixture.cts'}
         require(not any(not p.startswith('docs/') and p != WORKER_README and
                 ((p in lifecycle and p != 'package.json') or p.startswith(denied) or p.rsplit('/', 1)[-1] == 'schema.prisma' or
-                 '/prisma/migrations/' in p) and not (reviewed is not None and p in review_paths) for p in paths), 'backend-sensitive-files')
-    return {'policy': 'backend-cohort-ci-v1', 'deltas': deltas,
-            'run_attempt': evidence['run_attempt'], 'jobs_sha256': digest(evidence['job_observations'])}
+                 '/prisma/migrations/' in p) and exact_proof is None and not (reviewed is not None and p in review_paths) for p in paths), 'backend-sensitive-files')
+    require(not exact_services or exact_services == set(revisions) == {'api', 'jev-intelligence-worker'},
+            'backend-sensitive-files')
+    result = {'policy': 'backend-cohort-ci-v1', 'deltas': deltas,
+              'run_attempt': evidence['run_attempt'], 'jobs_sha256': digest(evidence['job_observations'])}
+    if exact_services:
+        require(deltas['api']['reviewed_exact_transition'] ==
+                deltas['jev-intelligence-worker']['reviewed_exact_transition'], 'backend-sensitive-files')
+        result['exact_transition'] = True
+    return result
 
 
 def compatibility(evidence, revision, candidate):

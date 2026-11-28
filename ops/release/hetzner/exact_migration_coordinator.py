@@ -55,6 +55,7 @@ class ExactMigrationCoordinator:
         # This is the existing strict policy. No exact-delta observation or
         # caller-supplied flag can turn a rejection into compatibility.
         compatibility = cohort.evidence(self.item, revisions, snapshot_hash)
+        cohort.exact_project_relay_absent(snapshot, compatibility)
         cohort.staged(self.item, self.frontend_proof, self.desired_sources, self.verifier, compatibility)
         cohort.archive({**self.item, 'backend_archive': str(self.archive)})
         backup = self.core.backup(self.item)

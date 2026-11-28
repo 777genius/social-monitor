@@ -172,6 +172,36 @@ class CohortRelease:
         return policies.backend_compatibility(self.core.host.evidence('cohort-backend-release-evidence', binding),
                                                revisions, item['sha'], snapshot)
 
+    @staticmethod
+    def exact_project_relay_absent(snapshot, compatibility):
+        """Check the existing project/declared-non-target snapshot, not arbitrary hosts."""
+        if compatibility.get('exact_transition') is not True:
+            return
+        containers = snapshot.get('containers')
+        require(isinstance(containers, dict) and all(isinstance(item, dict)
+                and type(item.get('running')) is bool for item in containers.values()),
+                'cohort-exact-relay-state')
+        require(not any(item.get('service') == 'event-relay' and item['running']
+                        for item in containers.values()), 'cohort-exact-relay-running')
+
+    def exact_migration_journal(self, item, compatibility):
+        if compatibility.get('exact_transition') is not True:
+            return
+        from exact_migration_journal import MigrationJournal
+        key = item['sha'] + '-' + item['ci_run_id']
+        path = self.path('migrations', key)
+        require(path.is_file() and not path.is_symlink(), 'cohort-exact-migration-journal')
+        raw = read_json(trusted(path))
+        saved = raw.get('item')
+        require(isinstance(saved, dict) and all(item.get(name) == value for name, value in saved.items()),
+                'cohort-exact-migration-journal')
+        journal = MigrationJournal(path, saved, self.core.c['backup_identity']['system_identifier'],
+                                   self.core.c['evidence_max_age_seconds'])
+        state = journal.read()
+        proof = compatibility.get('deltas', {}).get('api', {}).get('reviewed_exact_transition')
+        require(state['phase'] == 'migrated' and state['delta'] == proof,
+                'cohort-exact-migration-journal')
+
     def frontend_sources(self, target, value):
         return self.host.current_sources(target, self.roots(value))
 
@@ -326,6 +356,8 @@ class CohortRelease:
         previous = self.frontend_sources(targets[FRONTEND], values[FRONTEND])
         revisions = {s: self.core.previous_revision(targets[s]['image']) for s in cohort_compose.BACKEND}
         compatibility = self.evidence(backend_item, revisions, digest(snapshot))
+        self.exact_project_relay_absent(snapshot, compatibility)
+        self.exact_migration_journal(backend_item, compatibility)
         frontend = self.staged(backend_item, frontend_proof, desired_sources, desired_verifier_sha256, compatibility)
         admission = {**backend_item, 'backend_archive': str(trusted(backend_archive)),
             'frontend': frontend, 'desired_sources': dict(desired_sources),
@@ -511,6 +543,7 @@ class CohortRelease:
         self.available(); self.exclusive(key)
         admission = read_json(self.path('admissions', key))
         require(admission['sha'] + '-' + admission['ci_run_id'] == key, 'cohort-binding')
+        self.exact_migration_journal(admission, admission['compatibility'])
         path = self.path('transactions', key)
         require(not path.is_symlink(), 'cohort-journal-missing')
         tx = read_json(path) if path.exists() else None

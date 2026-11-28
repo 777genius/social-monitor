@@ -115,7 +115,7 @@ class ContinuationTests(unittest.TestCase):
             def main(self): return target
             def run(self, run_id, sha):
                 assert (run_id, sha) == ('42', target)
-                return {'run_attempt': 1}
+                return {'run_attempt': 2}
             def delta(self, base, head, *, allow_empty=False):
                 if (base, head) == (policy.BASE, policy.TARGET):
                     return self.paths, self.checksum
@@ -138,6 +138,7 @@ class ContinuationTests(unittest.TestCase):
              patch.object(policy, 'private_bytes', return_value=b'trusted'):
             observed = policy.observe_delta(config, github, candidate)
             self.assertEqual(observed['target'], target)
+            self.assertEqual(observed['ci_run_attempt'], 2)
             self.assertEqual(observed['reviewed_delta_sha256'], policy.DELTA)
             with patch.object(policy, 'private_bytes', return_value=b'changed'), self.assertRaises(Denied):
                 policy.observe_delta(config, github, candidate)

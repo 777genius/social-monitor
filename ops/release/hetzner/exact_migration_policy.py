@@ -21,22 +21,26 @@ MIGRATION_COUNT = 113
 # This closed inventory is populated with exact non-runtime blobs; executable
 # files are compared to root-owned installed bytes, avoiding self-reference.
 CONTINUATION_RUNTIME = frozenset('ops/release/hetzner/' + name for name in (
-    'cohort_wire.py', 'contract.py', 'controller.py', 'operator_adapter.py', 'operator-adapter',
+    'cohort_wire.py', 'cohort_controller.py', 'contract.py', 'controller.py', 'evidence.py',
+    'operator_adapter.py', 'operator_github.py', 'operator-adapter',
     'exact_migration_coordinator.py', 'exact_migration_fence.py', 'exact_migration_identity.py',
     'exact_migration_journal.py', 'exact_migration_policy.py', 'exact_migration_runner.py',
     'exact_migration_wire.py', 'operator_restore.py'))
 CONTINUATION_STATIC = {
-    'ops/release/hetzner/host_denial_codes.json': '88142c49c55980ace4dffbdda2bd6f776ccd8403',
+    'ops/release/hetzner/host_denial_codes.json': '0a900ab5dfd6e79bd7bc0045c1df82cfb63d4425',
     'ops/release/hetzner/install.py': 'ae177e27f31e494730d4d553dd1c35bf0b26bd77',
     'ops/release/hetzner/exact_migration_coordinator_test.py': '7403d8df09fd79278e1e88b6b73f7895b6e0d8e1',
     'ops/release/hetzner/exact_migration_fence_test.py': 'c3692ca7ac386a9326a909fc26daa6601804d0a5',
     'ops/release/hetzner/exact_migration_identity_test.py': 'b48454d89398800cc4076888c005b35fea2060c7',
-    'ops/release/hetzner/exact_migration_journal_test.py': '0caec5cf92595fdeb373eae3100e9f0915f892fd',
-    'ops/release/hetzner/exact_migration_policy_test.py': 'a349ff299e840f935887522b3f994f7f60d0e069',
+    'ops/release/hetzner/exact_migration_journal_test.py': '5b0bb0cd9eb06a21ccce67dc034db0382620a71a',
+    'ops/release/hetzner/exact_migration_policy_test.py': '5f2a1c194370b189fe629315ad604c894cc8cc3f',
     'ops/release/hetzner/exact_migration_runner_test.py': '207ecabb8ca108fd5759ea1fb39255432f739f36',
     'ops/release/hetzner/exact_migration_wire_test.py': '7287c98e4eea5a89b22d4143e45bda6cecf5c11d',
     'ops/release/hetzner/operator_restore_test.py': '8d5c7af1a547832cafd0e0d2ce16b3a359b231d9',
     'ops/release/hetzner/operator_adapter_test.py': 'bb7088b8bd0fa1ab7069ae5a091dc2f78b6dd978',
+    'ops/release/hetzner/cohort_exact_relay_test.py': '4139468a767a09d4c3473492bb6db8d879920e24',
+    'ops/release/hetzner/operator_exact_migration_test.py': 'a44ad2a21ba0a7a90275931f5c5afc55a35c061c',
+    'ops/release/hetzner/review_exact_migration_test.py': 'bc415b5e5da86938132fc751d30c766c409b9256',
 }
 INSTALL_ROOT = Path('/opt/social-monitor-release')
 
@@ -81,7 +85,9 @@ def observe_delta(config, github, binding):
             and match(DIGEST, binding.get('non_target_snapshot_sha256')), 'exact-transition-binding')
     require(github.main() == target, 'exact-transition-stale-main')
     legacy, run = github.legacy(), github.run(run_id, target)
-    require(legacy == 'disabled_manually' and run.get('run_attempt') == CI_ATTEMPT,
+    attempt = run.get('run_attempt')
+    require(legacy == 'disabled_manually' and type(attempt) is int and 1 <= attempt <= 1000
+            and (target != TARGET or attempt == CI_ATTEMPT),
             'exact-transition-ci')
     jobs = github.jobs(run)
     paths, checksum = github.delta(BASE, TARGET)
@@ -94,7 +100,7 @@ def observe_delta(config, github, binding):
             'exact-transition-ci-race')
     config.recheck()
     return {'schema': 'social-monitor-exact-transition-delta-v1',
-            'base': BASE, 'target': target, 'ci_run_id': run_id, 'ci_run_attempt': CI_ATTEMPT,
+            'base': BASE, 'target': target, 'ci_run_id': run_id, 'ci_run_attempt': attempt,
             'delta_sha256': full_sha, 'changed_path_count': len(full_paths),
             'reviewed_head': TARGET, 'reviewed_delta_sha256': DELTA,
             'continuation_sha256': continuation_sha,

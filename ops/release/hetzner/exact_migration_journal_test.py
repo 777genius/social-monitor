@@ -81,6 +81,16 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(self.journal.mark_unstarted(database(True), proof), {'phase': 'migrated-unstarted'})
         self.assertEqual(self.journal.read()['phase'], 'migrated-unstarted')
 
+    def test_cancelled_pre_effect_can_be_prepared_again_without_new_ci(self):
+        self.prepare()
+        self.journal.cancel()
+        previous = self.journal.read()
+        self.prepare()
+        state = self.journal.read()
+        self.assertEqual(state['phase'], 'prepared')
+        from contract import digest
+        self.assertEqual(state['previous_cancellations'], [{'sha256': digest(previous), 'record': previous}])
+
 
 if __name__ == '__main__':
     unittest.main()
