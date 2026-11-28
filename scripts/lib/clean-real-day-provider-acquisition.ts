@@ -110,6 +110,7 @@ type AcquisitionPlanParams = {
     target: CleanRealDaySourceBindingTarget,
   ) => Promise<ProviderScanResult>;
   readonly waitForXReadiness: boolean;
+  readonly singleAttempt?: boolean;
 };
 
 export const runCleanRealDayProviderAcquisitionPlan = async (
@@ -117,7 +118,7 @@ export const runCleanRealDayProviderAcquisitionPlan = async (
 ): Promise<CleanRealDayCollectionReport["scans"]> => {
   const outcomes = await runTargetedProviderCollection({
     targets: params.targets,
-    retryBudget: 2,
+    retryBudget: params.singleAttempt ? 0 : 2,
     collect: (target) =>
       shouldReuseDurableSnapshot(target, params.closedRequestedUtcDay)
         ? params.collectDurableSnapshot(target)
@@ -131,7 +132,7 @@ export const runCleanRealDayProviderAcquisitionPlan = async (
     retryPlanKey: ({ target }) => successfulXCollectionRetryPlanKey(target),
     stopDuplicatePlanRetry: shouldStopSuccessfulDuplicateXRetry,
     readinessRetry: xCollectionReadinessRetryPolicy(
-      params.waitForXReadiness,
+      !params.singleAttempt && params.waitForXReadiness,
     ),
   });
 
@@ -186,6 +187,7 @@ export const executeCleanRealDayProviderAcquisition = async (params: {
     targets: params.targets,
     closedRequestedUtcDay,
     waitForXReadiness: params.waitForXReadiness,
+    singleAttempt: params.xMissingOnly,
     collectLive: (target) => {
       if (liveRuntime === undefined) {
         throw new Error("Live provider acquisition runtime is unavailable");

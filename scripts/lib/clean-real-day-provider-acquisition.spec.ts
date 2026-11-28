@@ -150,6 +150,32 @@ describe("clean real-day provider acquisition", () => {
     });
   });
 
+  it("does not retry a failed historical X segment even when readiness retries are enabled", async () => {
+    const collectLive = jest.fn(async (item: Target): Promise<PlannedScan> => ({
+      ...liveScan(item, 0),
+      status: "failed",
+      observability: unavailableProviderCollectionObservation({
+        targetItemCount: 10,
+        status: "failed",
+        acquisitionMode: "live_collection",
+        targetWindowEndedAt: new Date("2026-07-24T00:00:00.000Z"),
+      }),
+      failureFingerprint: "failure",
+    }));
+
+    const scans = await runCleanRealDayProviderAcquisitionPlan({
+      targets: [target("x-twitter")],
+      closedRequestedUtcDay: true,
+      collectLive,
+      collectDurableSnapshot: jest.fn(async () => durableScan()),
+      waitForXReadiness: true,
+      singleAttempt: true,
+    });
+
+    expect(collectLive).toHaveBeenCalledTimes(1);
+    expect(scans[0]).toMatchObject({ status: "failed", attemptCount: 1 });
+  });
+
   it("runs live acquisition inside its DB-derived tenant workspace access", async () => {
     const scope = {
       tenantId: "93d91443-5598-4f2e-baa5-a85cbe30b9c4",
