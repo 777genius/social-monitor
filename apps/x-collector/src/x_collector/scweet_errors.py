@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -20,8 +21,14 @@ def classify_scweet_error(
     scweet_db_path: str | None = None,
 ) -> Exception:
     message = str(exc).lower()
+    # The SDK is loaded lazily; an actual SDK exception implies this module is
+    # already present. Preserve that contract while using its typed diagnosis.
+    scweet_errors = sys.modules.get("Scweet.exceptions")
+    auth_error = getattr(scweet_errors, "AuthError", None)
 
-    if any(token in message for token in ["auth", "cookie", "token", "401"]):
+    if (isinstance(auth_error, type) and isinstance(exc, auth_error)) or any(
+        token in message for token in ["auth", "cookie", "token", "401"]
+    ):
         return XCollectorAuthError("Scweet authentication failed")
 
     if any(
