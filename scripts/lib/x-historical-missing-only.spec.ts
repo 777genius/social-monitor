@@ -64,13 +64,13 @@ describe('historical X missing-only collection', () => {
     const query = jest.fn(async () => [{ external_id: 'x-twitter:1' }]);
     const candidates = [{ externalId: 'x-twitter:1', feedKey: 'https://x.com/example/status/1' }];
     await expect(readExistingXIdentities({ $queryRaw: query } as never, scope, candidates)).resolves.toEqual(['x-twitter:1']);
-    const [strings, json, tenantFeed, feedWorkspace, interest, tenantSource, workspace] = query.mock.calls[0] as unknown as [TemplateStringsArray, ...string[]];
+    const [strings, json, tenantFeed, feedWorkspace, interest, tenantSource, workspace, providerKey] = query.mock.calls[0] as unknown as [TemplateStringsArray, ...string[]];
     expect(strings.join('?')).toContain('source.provider_item_id=candidate."externalId"');
     expect(strings.join('?')).toContain('feed.dedupe_key=candidate."feedKey"');
     expect(strings.join('?')).toContain('feed.source_item_id=source.id');
     expect(JSON.parse(json!)).toEqual(candidates);
-    expect([tenantSource, workspace, tenantFeed, feedWorkspace, interest]).toEqual([
-      scope.tenantId, scope.workspaceId, scope.tenantId, scope.workspaceId, scope.interestId,
+    expect([tenantSource, workspace, providerKey, tenantFeed, feedWorkspace, interest]).toEqual([
+      scope.tenantId, scope.workspaceId, scope.providerKey, scope.tenantId, scope.workspaceId, scope.interestId,
     ]);
   });
 
