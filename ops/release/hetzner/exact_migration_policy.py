@@ -31,7 +31,7 @@ CONTINUATION_STATIC = {
     'ops/release/hetzner/install.py': 'ae177e27f31e494730d4d553dd1c35bf0b26bd77',
     'ops/release/hetzner/exact_migration_coordinator_test.py': '7403d8df09fd79278e1e88b6b73f7895b6e0d8e1',
     'ops/release/hetzner/exact_migration_fence_test.py': 'c3692ca7ac386a9326a909fc26daa6601804d0a5',
-    'ops/release/hetzner/exact_migration_identity_test.py': 'b48454d89398800cc4076888c005b35fea2060c7',
+    'ops/release/hetzner/exact_migration_identity_test.py': 'd570828711c28bfdffae9d414c168d3a7bb01f68',
     'ops/release/hetzner/exact_migration_journal_test.py': '5b0bb0cd9eb06a21ccce67dc034db0382620a71a',
     'ops/release/hetzner/exact_migration_policy_test.py': 'a5122de4bc9200d6ba39f15ed6eb556b6d642234',
     'ops/release/hetzner/exact_migration_runner_test.py': '207ecabb8ca108fd5759ea1fb39255432f739f36',

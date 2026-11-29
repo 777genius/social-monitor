@@ -22,7 +22,8 @@ class IdentityTests(unittest.TestCase):
     def test_busy_identity_disables_login_and_refuses_removal(self):
         lease = self.lease()
         calls = []
-        with patch.object(lease, 'role_state', return_value=True), \
+        with patch.object(lease, 'require_sql_quiescent'), \
+             patch.object(lease, 'role_state', return_value=True), \
              patch.object(lease, 'sql', side_effect=lambda db, query: calls.append((db, query))), \
              patch.object(lease, 'sessions', return_value=1), \
              patch.object(lease, 'command') as system, self.assertRaises(Denied):
@@ -42,11 +43,41 @@ class IdentityTests(unittest.TestCase):
 
     def test_empty_recovery_is_idempotent(self):
         lease = self.lease()
-        with patch.object(lease, 'role_state', return_value=None), \
+        with patch.object(lease, 'require_sql_quiescent'), \
+             patch.object(lease, 'role_state', return_value=None), \
              patch.object(lease, 'account', return_value=None), \
              patch.object(lease, 'command') as system:
             lease.cleanup()
         system.assert_not_called()
+
+    def test_sql_runs_psql_directly_as_postgres_with_lease_marker(self):
+        lease = self.lease()
+        account = SimpleNamespace(pw_uid=101, pw_gid=102)
+        with patch('exact_migration_identity.pwd.getpwnam', return_value=account) as lookup, \
+             patch('exact_migration_identity.os.getgrouplist', return_value=[102, 103]), \
+             patch('exact_migration_identity.subprocess.run',
+                   return_value=SimpleNamespace(returncode=0, stdout='0\n')) as run:
+            self.assertEqual(lease.sql('postgres', 'SELECT 0;'), '0')
+        lookup.assert_called_once_with('postgres')
+        self.assertEqual(run.call_args.args[0], ['/usr/bin/psql', '-X', '-qAt', '-v',
+                                                'ON_ERROR_STOP=1', '-d', 'postgres'])
+        options = run.call_args.kwargs
+        self.assertEqual((options['user'], options['group'], options['extra_groups']), (101, 102, [102, 103]))
+        self.assertEqual(options['env']['PGAPPNAME'], lease.marker)
+        self.assertEqual(options['timeout'], 60)
+
+    def test_cleanup_refuses_pending_or_unproven_sql_backend(self):
+        lease = self.lease()
+        for count in ('1', '', 'invalid'):
+            with self.subTest(count=count), patch.object(lease, 'sql', return_value=count) as sql, \
+                 patch.object(lease, 'role_state') as role, patch.object(lease, 'account') as account, \
+                 patch.object(lease, 'command') as system, self.assertRaisesRegex(Denied, 'identity-busy'):
+                lease.cleanup()
+            sql.assert_called_once_with('postgres', 'SELECT count(*) FROM pg_stat_activity '
+                                        f"WHERE application_name = '{lease.marker}' AND pid <> pg_backend_pid();")
+            role.assert_not_called()
+            account.assert_not_called()
+            system.assert_not_called()
 
     def test_bad_uid_and_nonce_are_refused(self):
         for nonce, uid in [('a' * 24, True), ('../' * 8, 40001), ('a' * 24, 65534)]:

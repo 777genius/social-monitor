@@ -4,6 +4,7 @@ No CLI is exposed. The caller must hold the release lock, have validated all
 admission prerequisites, and persist nonce/UID intent before calling create.
 Any uncertain result requires explicit recovery using that same journal.
 """
+import os
 from pathlib import Path
 import pwd
 import re
@@ -21,18 +22,33 @@ class IdentityLease:
         self.marker = 'social-monitor-exact-migration-' + nonce
 
     @staticmethod
-    def command(args, *, data=None):
+    def command(args, *, data=None, application_name=None):
+        env = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C',
+               'PGOPTIONS': '-c default_transaction_read_only=off'}
+        identity = {}
+        if application_name is not None:
+            account = pwd.getpwnam('postgres')
+            env['PGAPPNAME'] = application_name
+            # Execute psql directly: subprocess.run kills and waits for this
+            # child on timeout, rather than leaving a runuser descendant alive.
+            identity = {'user': account.pw_uid, 'group': account.pw_gid,
+                        'extra_groups': os.getgrouplist('postgres', account.pw_gid)}
         result = subprocess.run(args, input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True, timeout=60, check=False,
-            env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C',
-                 'PGOPTIONS': '-c default_transaction_read_only=off'})
+            text=True, timeout=60, check=False, env=env, **identity)
         require(result.returncode == 0, 'exact-transition-identity-command')
         return result.stdout.strip()
 
     def sql(self, database, statement):
         require(database in ('postgres', 'social_monitor'), 'exact-transition-identity-command')
-        return self.command(['/usr/sbin/runuser', '-u', 'postgres', '--', '/usr/bin/psql',
-                             '-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-d', database], data=statement)
+        return self.command(['/usr/bin/psql', '-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-d', database],
+                            data=statement, application_name=self.marker)
+
+    def require_sql_quiescent(self):
+        # Killing the client is not proof that its backend has stopped. A
+        # pending provisioning transaction can still be invisible in pg_roles.
+        count = self.sql('postgres', 'SELECT count(*) FROM pg_stat_activity '
+                         f"WHERE application_name = '{self.marker}' AND pid <> pg_backend_pid();")
+        require(count == '0', 'exact-transition-identity-busy')
 
     def role_state(self):
         value = self.sql('postgres', "SELECT rolcanlogin::text || '|' || "
@@ -107,6 +123,7 @@ COMMIT;''')
                 'exact-transition-identity-in-use')
 
     def cleanup(self):
+        self.require_sql_quiescent()
         state = self.role_state()
         if state is not None:
             # First stop new peer logins. Existing sessions are never terminated
