@@ -10,11 +10,16 @@ from x_collector.account_pool import (
     AccountPoolLimits,
     AccountPoolSnapshot,
 )
-from x_collector.domain import DailySearchRequest, SearchProduct
+from x_collector.domain import (
+    DailySearchRequest,
+    SearchProduct,
+    XCollectorUnavailableError,
+)
 from x_collector.scweet_adapter import (
     ScweetDailySearchCollector,
     XCollectorRateLimitError,
 )
+from x_collector.scweet_errors import classify_scweet_error
 
 
 NOW = datetime(2026, 7, 11, 12, tzinfo=UTC)
@@ -48,6 +53,16 @@ class StaticAccountLedger:
 class RateLimitedScweet:
     def search(self, *_: object, **__: object) -> list[dict[str, object]]:
         raise RuntimeError("rate limit reset=1783772100")
+
+
+class UnauthorizedScweet:
+    def search(self, *_: object, **__: object) -> list[dict[str, object]]:
+        from Scweet.exceptions import AuthError as ScweetAuthError
+
+        raise ScweetAuthError(
+            "Scweet run failed to make progress; request status=403",
+            diagnostics={"events": [{"status_code": 403}]},
+        )
 
 
 class SuccessfulScweet:
@@ -102,6 +117,38 @@ def test_rate_limit_is_not_retried_without_remaining_capacity() -> None:
         collector.collect_daily_search(request())
 
     assert len(created) == 1
+
+
+def test_scweet_auth_failure_fails_over_to_remaining_account() -> None:
+    instances = [UnauthorizedScweet(), SuccessfulScweet()]
+    created: list[object] = []
+
+    def factory() -> object:
+        instance = instances[min(len(created), len(instances) - 1)]
+        created.append(instance)
+        return instance
+
+    collector = ScweetDailySearchCollector(
+        factory,
+        FixedClock(),
+        account_pool_ledger=StaticAccountLedger((account(1), account(2))),
+        scweet_api_page_size=20,
+        scweet_n_splits=1,
+    )
+
+    result = collector.collect_daily_search(request())
+
+    assert [post.tweet_id for post in result.posts] == ["success"]
+    assert len(created) == 2
+    assert any(warning.code == "x_collector.account_failover" for warning in result.warnings)
+
+
+def test_proxy_403_is_not_treated_as_account_auth_failure() -> None:
+    from Scweet.exceptions import ProxyError as ScweetProxyError
+
+    error = ScweetProxyError("proxy returned status=403")
+
+    assert isinstance(classify_scweet_error(error, clock=FixedClock()), XCollectorUnavailableError)
 
 
 def account(

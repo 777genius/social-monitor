@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import fcntl
+import math
 import sqlite3
 from pathlib import Path
 from threading import Lock
@@ -52,6 +53,25 @@ class ScweetRunIdentityTracker:
             self._release_locks()
 
         return self
+
+    def single_failed_run_observed(self) -> bool:
+        """Identify one terminal failure while still holding the search lock."""
+        if not self._tracking or self._before is None or self._db_path is None:
+            return False
+        try:
+            with sqlite3.connect(self._db_path, timeout=30.0) as connection:
+                rows = connection.execute(
+                    "SELECT run_id, status, started_at, finished_at FROM runs",
+                ).fetchall()
+        except sqlite3.Error:
+            return False
+        added = [row for row in rows if row[0] is not None and str(row[0]) not in self._before]
+        if len(added) != 1:
+            return False
+        _, status, started, finished = added[0]
+        return (status == "failed" and type(started) in (int, float)
+                and type(finished) in (int, float) and math.isfinite(started)
+                and math.isfinite(finished) and 0 < started <= finished)
 
     def __exit__(
         self,

@@ -56,7 +56,7 @@ from .scweet_account_pool_ledger import (
     SCWEET_REUSABLE_ACCOUNT_STATUSES,
     ScweetAccountPoolLedger,
 )
-from .scweet_errors import classify_scweet_error
+from .scweet_errors import classify_scweet_error, scweet_auth_failed_account_ids
 from .scweet_run_maintenance import reconcile_stale_scweet_runs
 from .scweet_run_identity import ScweetRunIdentityTracker
 from .search_plan import ScweetSearchPass
@@ -344,6 +344,7 @@ class ScweetDailySearchCollector(DailySearchCollectorPort):
             n_splits=self._scweet_n_splits,
         )
         failover_count = 0
+        failed_accounts: frozenset[int] = frozenset()
 
         while True:
             usage = self._account_usage_observer.begin_pass(
@@ -354,13 +355,21 @@ class ScweetDailySearchCollector(DailySearchCollectorPort):
             run_identity = ScweetRunIdentityTracker(self._scweet_db_path)
             try:
                 with run_identity:
-                    records = run_scweet_search_pass(
-                        scweet,
-                        request=request,
-                        search_pass=search_pass,
-                        since=since,
-                        until=until,
-                    )
+                    try:
+                        records = run_scweet_search_pass(
+                            scweet,
+                            request=request,
+                            search_pass=search_pass,
+                            since=since,
+                            until=until,
+                        )
+                    except Exception as exc:
+                        newly_failed = scweet_auth_failed_account_ids(exc)
+                        failed_accounts |= newly_failed
+                        if (newly_failed and self._account_pool_ledger is not None
+                                and run_identity.single_failed_run_observed()):
+                            self._account_pool_ledger.cooldown_auth_failures(newly_failed, self._clock.now())
+                        raise
                 usage = replace(
                     usage,
                     collector_run_id=run_identity.collector_run_id,
@@ -382,11 +391,19 @@ class ScweetDailySearchCollector(DailySearchCollectorPort):
                     failure_kind=collector_failure_kind(classified),
                     reset_at=collector_failure_reset_at(classified),
                 )
-                if not self._can_failover_account(
+                can_failover, reset_at = self._can_failover_account(
                     classified,
                     estimated_cost=estimated_cost,
                     failover_count=failover_count,
-                ):
+                    failed_accounts=failed_accounts,
+                )
+                if not can_failover:
+                    if reset_at is not None:
+                        raise XCollectorRateLimitError(
+                            "Scweet alternative accounts are rate-limited",
+                            retry_after_ms=max(1, int((reset_at - self._clock.now()).total_seconds() * 1000)),
+                            reset_at=reset_at,
+                        ) from exc
                     raise classified from exc
 
                 failover_count += 1
@@ -398,21 +415,50 @@ class ScweetDailySearchCollector(DailySearchCollectorPort):
         *,
         estimated_cost: int,
         failover_count: int,
-    ) -> bool:
+        failed_accounts: frozenset[int],
+    ) -> tuple[bool, datetime | None]:
         if (
             self._account_pool_ledger is None
-            or failover_count >= MAX_ACCOUNT_FAILOVERS_PER_PASS
             or not isinstance(failure, (XCollectorRateLimitError, XCollectorAuthError))
         ):
-            return False
+            return False, None
+        limit_reached = failover_count >= MAX_ACCOUNT_FAILOVERS_PER_PASS
+        if limit_reached and (not isinstance(failure, XCollectorAuthError) or not failed_accounts):
+            return False, None
 
-        self._prepare_account_pool()
+        if failed_accounts:
+            # Scweet updates last_used when it releases a lease. Do not reset
+            # that order here, or a failed preferred account is selected again.
+            self._account_pool_ledger.apply_profile_cooldowns(self._clock.now())
+        else:
+            self._prepare_account_pool()
         snapshot = self._account_pool_ledger.snapshot(self._clock.now())
-        return (
-            snapshot is not None
-            and len(snapshot.eligible_accounts) > 0
-            and snapshot.total_remaining_requests >= estimated_cost
+        if snapshot is None:
+            return False, None
+        now = snapshot.observed_at
+        eligible = tuple(account for account in snapshot.eligible_accounts
+                         if account.account_id not in failed_accounts)
+        available_requests = sum(account.remaining_requests for account in eligible)
+        if not limit_reached and available_requests >= estimated_cost:
+            return True, None
+        if not isinstance(failure, XCollectorAuthError) or not failed_accounts:
+            return False, None
+        cooling = sorted(
+            (account.available_at, account.remaining_requests)
+            for account in snapshot.accounts
+            if account.account_id not in failed_accounts
+            and account.status in snapshot.limits.reusable_statuses
+            and account.cooldown_reason == "rate_limit"
+            and account.available_at is not None and account.available_at > now
+            and account.remaining_requests > 0 and account.remaining_tweets > 0
+            and (not account.lease_id or (account.lease_expires_at is not None
+                                         and account.lease_expires_at <= now))
         )
+        for reset_at, remaining_requests in cooling:
+            available_requests += remaining_requests
+            if available_requests >= estimated_cost:
+                return False, reset_at
+        return False, None
 
     def _budget_search_passes(
         self,
