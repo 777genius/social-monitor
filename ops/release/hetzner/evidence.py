@@ -180,8 +180,8 @@ def package_script_proof(proof, base, head, delta, reviewed_767=False, reviewed_
                 for k in ('before_sha256', 'after_sha256')), 'backend-sensitive-files')
 
 
-# Hash of the sorted 1,012 observed paths at the immutable reviewed head.
-EXACT_REVIEW_PATHS_SHA256 = 'sha256:c46571d80523c0c166dc89a066569bf1daf4f8ed07fc5624cc68756d06d77f0b'
+# Hash of the sorted 1,018 observed paths at the immutable reviewed head.
+EXACT_REVIEW_PATHS_SHA256 = 'sha256:e876340a9fcb84e454661aa7c924d243e82414af90b9ddf511a8e238a40bea8a'
 
 
 def exact_transition_proof(proof, delta, evidence, base, candidate, snapshot, paths):

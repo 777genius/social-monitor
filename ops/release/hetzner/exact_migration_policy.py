@@ -10,11 +10,11 @@ import evidence as policies
 from operator_config import match, private_bytes
 
 BASE = '353ff7c3ae605b3b1c30ece91b4f861b322c9a7b'
-TARGET = 'dc618bab523e8faa6f8ab4d0c84ac91fc1f1c77e'
-CI_RUN = '46187157714'
+TARGET = 'd5e94b4264112583235b42fe2fd9fa1450b2af50'
+CI_RUN = '46218075163'
 CI_ATTEMPT = 1
-DELTA = 'sha256:fe5110187c68ce33928457af6929191d47516c5cd1fcf73cdce7b08c64882c25'
-DELTA_PATH_COUNT = 1012
+DELTA = 'sha256:14946cedd1bc3f6ddb739bd64946312b6d7d852b845d1bf5048863c6d88db839'
+DELTA_PATH_COUNT = 1018
 MIGRATION = '20261123103000_reader_summary_weekly_gateway_sdk_identity'
 MIGRATION_SHA256 = '6fe1b808ad3446e76d22cc26a06fcd1141fc2510838b9a87bc474a1f9996238d'
 MIGRATION_COUNT = 113
@@ -33,7 +33,7 @@ CONTINUATION_STATIC = {
     'ops/release/hetzner/exact_migration_fence_test.py': 'c3692ca7ac386a9326a909fc26daa6601804d0a5',
     'ops/release/hetzner/exact_migration_identity_test.py': 'b48454d89398800cc4076888c005b35fea2060c7',
     'ops/release/hetzner/exact_migration_journal_test.py': '5b0bb0cd9eb06a21ccce67dc034db0382620a71a',
-    'ops/release/hetzner/exact_migration_policy_test.py': '5f2a1c194370b189fe629315ad604c894cc8cc3f',
+    'ops/release/hetzner/exact_migration_policy_test.py': 'a5122de4bc9200d6ba39f15ed6eb556b6d642234',
     'ops/release/hetzner/exact_migration_runner_test.py': '207ecabb8ca108fd5759ea1fb39255432f739f36',
     'ops/release/hetzner/exact_migration_wire_test.py': '7287c98e4eea5a89b22d4143e45bda6cecf5c11d',
     'ops/release/hetzner/operator_restore_test.py': '8d5c7af1a547832cafd0e0d2ce16b3a359b231d9',

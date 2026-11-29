@@ -68,7 +68,7 @@ class ExactObservationTests(unittest.TestCase):
     def test_exact_input_produces_bound_observation_only(self):
         result = self.observe()
         self.assertEqual(result['delta_sha256'], policy.DELTA)
-        self.assertEqual(result['changed_path_count'], 1012)
+        self.assertEqual(result['changed_path_count'], 1018)
         self.assertEqual(result['non_target_snapshot_sha256'], binding()['non_target_snapshot_sha256'])
         self.assertNotIn('compatible', result)
         self.assertEqual(self.github.main_calls, 2)
