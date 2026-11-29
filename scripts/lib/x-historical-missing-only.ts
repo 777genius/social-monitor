@@ -28,7 +28,7 @@ export const readExistingXIdentities = async (
         AND (feed.dedupe_key=candidate."feedKey" OR EXISTS (
           SELECT 1 FROM source_items source
           WHERE source.tenant_id=${scope.tenantId}::uuid AND source.workspace_id=${scope.workspaceId}::uuid
-            AND source.provider_key='x-twitter' AND source.provider_item_id=candidate."externalId"
+            AND source.provider_key=${scope.providerKey} AND source.provider_item_id=candidate."externalId"
             AND feed.workspace_id=source.workspace_id AND feed.source_item_id=source.id
         ))
     )`;
