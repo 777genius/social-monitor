@@ -59,7 +59,7 @@ export class PrismaSourceItemRepository implements SourceItemRepositoryPort {
         throw new Error("Missing-only source writes require X");
       }
       if (this.transaction() === undefined) {
-        throw new Error("Insert-only source item writes require a Serializable transaction");
+        throw new Error("Non-update-existing source item writes require a Serializable transaction");
       }
       const externalIds = command.items.map((item) => item.toSnapshot().externalId);
       if (new Set(externalIds).size !== externalIds.length) {
@@ -109,7 +109,7 @@ export class PrismaSourceItemRepository implements SourceItemRepositoryPort {
   ): Promise<Result> {
     const transaction = this.transaction();
     if (transaction === undefined && this.writeMode !== "update-existing") {
-      throw new Error("Insert-only source item writes require a Serializable transaction");
+      throw new Error("Non-update-existing source item writes require a Serializable transaction");
     }
     return transaction === undefined
       ? operation(this.prisma)
