@@ -66,6 +66,29 @@ describe("recorded provider failures in collection", () => {
     expect(collectionProviderFailureRetryAt(retryable, "reddit", 1_000_000)).toBeUndefined();
   });
 
+  it.each(["auth_failed", "invalid_query"] as const)(
+    "preserves non-retryable %s classification without scheduling a cooldown",
+    (kind) => {
+      const sourceError = new SourceFetchError({
+        providerKey: "x-twitter",
+        kind,
+        retryable: false,
+        message: "provider configuration failure",
+        retryAfterMs: 60_000,
+      });
+      const recorded = recordedScanFailure(
+        "scan",
+        "provider configuration failure",
+        "dead_lettered",
+        buildScanFailureMetadata(sourceError),
+      );
+      expect(collectionProviderFailureKind(recorded, "x-twitter")).toBe(kind);
+      expect(
+        collectionProviderFailureRetryAt(recorded, "x-twitter", 1_000_000),
+      ).toBeUndefined();
+    },
+  );
+
   it("keeps unavailable distinct and refuses unrelated or malformed metadata", () => {
     const unavailable = new SourceFetchError({ providerKey: "x-twitter", kind: "unavailable",
       retryable: true, message: "unavailable" });
