@@ -48,7 +48,7 @@ async function main(): Promise<void> {
       'utf8',
     );
     const constraintSql = migrationSql.match(
-      /ADD CONSTRAINT "scan_attempt_failure_metadata_object"[\\s\\S]*?;/u,
+      /ADD CONSTRAINT "scan_attempt_failure_metadata_object"[\s\S]*?;/u,
     )?.[0];
     assert(constraintSql, 'scan metadata migration must define the failed-only JSONB constraint');
     const constraintState = await schemaPool.query(
