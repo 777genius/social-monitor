@@ -65,6 +65,22 @@ describe("recorded provider failures in collection", () => {
     expect(collectionProviderFailureRetryAt(recorded, "x-twitter", now)).toBe(now + 120_000);
   });
 
+  it("fails closed when a relative cooldown cannot produce a safe timestamp", () => {
+    const now = Date.parse("2026-11-30T00:00:00.000Z");
+    const sourceError = new SourceFetchError({
+      providerKey: "x-twitter",
+      kind: "rate_limited",
+      retryable: true,
+      message: "limited",
+      retryAfterMs: Number.MAX_SAFE_INTEGER,
+      rateLimitResetAt: new Date(now - 60_000),
+    });
+    const recorded = recordedScanFailure(
+      "scan", "provider unavailable", "dead_lettered", buildScanFailureMetadata(sourceError),
+    );
+    expect(collectionProviderFailureRetryAt(recorded, "x-twitter", now)).toBeUndefined();
+  });
+
   it("uses retry-after only when the reset is absent and rejects non-retryable failures", () => {
     const retryable = new SourceFetchError({
       providerKey: "x-twitter", kind: "rate_limited", retryable: true, message: "limited",
