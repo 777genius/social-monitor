@@ -52,6 +52,7 @@ import {
 import { selectPreferredProviderScanResult } from "./provider-scan-result-selection";
 import { providerMeetsProductionBlockingPolicy } from "./production-collection-quality-policy";
 import { runTargetedProviderCollection } from "./targeted-provider-collection";
+import { retryScheduledXOnce, xRateLimitRetryAt } from "./scheduled-x-deferred-retry";
 import {
   fingerprint,
   message,
@@ -82,7 +83,7 @@ export type CleanRealDaySourceBindingTarget = {
 type ProviderScanResult = Omit<
   CleanRealDayCollectionReport["scans"][number],
   "attemptCount"
->;
+> & { readonly deferredXRetryAt?: number };
 
 type FeedProjectionClient = ConstructorParameters<
   typeof PrismaFeedProjectionAdapter
@@ -110,6 +111,7 @@ type AcquisitionPlanParams = {
     target: CleanRealDaySourceBindingTarget,
   ) => Promise<ProviderScanResult>;
   readonly waitForXReadiness: boolean;
+  readonly scheduledXRetryDeadline?: number;
   readonly singleAttempt?: boolean;
 };
 
@@ -136,13 +138,36 @@ export const runCleanRealDayProviderAcquisitionPlan = async (
     ),
   });
 
-  return outcomes.map((outcome) => ({
-    ...outcome.result,
-    attemptCount: outcome.attempts.length,
-    ...(outcome.retryStopReason === undefined
-      ? {}
-      : { retryStopReason: outcome.retryStopReason }),
-  }));
+  let scheduledRetryUsed = false;
+  const scans: CleanRealDayCollectionReport["scans"][number][] = [];
+  for (const outcome of outcomes) {
+    let result = outcome.result;
+    let attemptCount = outcome.attempts.length;
+    const latestAttempt = outcome.attempts[outcome.attempts.length - 1];
+    const deferredXRetryAt = latestAttempt?.deferredXRetryAt ?? result.deferredXRetryAt;
+    if (!scheduledRetryUsed && !params.singleAttempt &&
+        outcome.target.providerKey === "x-twitter" &&
+        latestAttempt?.status === "failed" && deferredXRetryAt !== undefined &&
+        !params.closedRequestedUtcDay && !params.waitForXReadiness) {
+      const retried = await retryScheduledXOnce({
+        resetAt: deferredXRetryAt,
+        deadlineAt: params.scheduledXRetryDeadline,
+        collect: () => params.collectLive(outcome.target),
+      });
+      if (retried !== undefined) {
+        scheduledRetryUsed = true;
+        attemptCount += 1;
+        result = selectPreferredProviderScanResult(result, retried);
+      }
+    }
+    const { deferredXRetryAt: _deferredXRetryAt, ...reportResult } = result;
+    scans.push({
+      ...reportResult,
+      attemptCount,
+      ...(outcome.retryStopReason === undefined ? {} : { retryStopReason: outcome.retryStopReason }),
+    });
+  }
+  return scans;
 };
 
 export const executeCleanRealDayProviderAcquisition = async (params: {
@@ -153,6 +178,7 @@ export const executeCleanRealDayProviderAcquisition = async (params: {
   readonly targetWindowEndedAt: Date;
   readonly runStartedAt: Date;
   readonly waitForXReadiness: boolean;
+  readonly scheduledXRetryDeadline?: number;
   readonly scanExecution?: CollectionScanExecution;
   readonly xMissingOnly?: boolean;
 }): Promise<CleanRealDayCollectionReport["scans"]> => {
@@ -187,6 +213,7 @@ export const executeCleanRealDayProviderAcquisition = async (params: {
     targets: params.targets,
     closedRequestedUtcDay,
     waitForXReadiness: params.waitForXReadiness,
+    scheduledXRetryDeadline: params.scheduledXRetryDeadline,
     singleAttempt: params.xMissingOnly,
     collectLive: (target) => {
       if (liveRuntime === undefined) {
@@ -266,6 +293,7 @@ const acquireDurableGitHubSnapshot = async (params: {
       projected: 0,
       skippedDuplicates: 0,
       warningCount: 0,
+      ...(deferredXRetryAt === undefined ? {} : { deferredXRetryAt }),
       observability: unavailableProviderCollectionObservation({
         targetItemCount: 10,
         status: "failed",
@@ -427,6 +455,9 @@ const executeLiveTargetScan = async (
   if (!result.ok) {
     const failureKind = collectionProviderFailureKind(result.error, target.providerKey);
     const rateLimited = failureKind === "rate_limited";
+    const deferredXRetryAt = target.providerKey === "x-twitter"
+      ? xRateLimitRetryAt(result.error, Date.now())
+      : undefined;
     return {
       providerKey: target.providerKey,
       bindingFingerprint,
