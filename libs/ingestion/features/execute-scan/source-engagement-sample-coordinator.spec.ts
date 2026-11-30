@@ -63,6 +63,19 @@ describe("source engagement sample coordinator", () => {
     expect(result.engagementSamples[0]?.refreshReadModels).toBe(false);
   });
 
+  it("repairs a missing feed without refreshing an existing source's engagement", () => {
+    const retained = sourceItem("retained");
+    const result = prepareSourceEngagementSamples({
+      providerKey: "x-twitter",
+      persistedItems: [retained],
+      savedItems: [{ externalId: "x-twitter:1", sourceItemId: "source-1", persistedItem: retained,
+        inserted: false, mutationKind: "unchanged", skipEngagementRefresh: true }],
+      candidateScreening: screening("new"),
+    });
+    expect(result.sourceItemsForFullProjection).toEqual([retained]);
+    expect(result.engagementSamples).toEqual([]);
+  });
+
   it("carries a Reddit providerScore-only post into engagement projection", () => {
     const item = sourceItem("reddit-provider-score", {
       externalId: "reddit:provider-score",
