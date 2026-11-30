@@ -160,7 +160,8 @@ export const runCleanRealDayProviderAcquisitionPlan = async (
         result = selectPreferredProviderScanResult(result, retried);
       }
     }
-    const { deferredXRetryAt: _deferredXRetryAt, ...reportResult } = result;
+    const reportResult = { ...result };
+    delete reportResult.deferredXRetryAt;
     scans.push({
       ...reportResult,
       attemptCount,
