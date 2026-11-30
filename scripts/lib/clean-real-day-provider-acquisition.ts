@@ -293,7 +293,6 @@ const acquireDurableGitHubSnapshot = async (params: {
       projected: 0,
       skippedDuplicates: 0,
       warningCount: 0,
-      ...(deferredXRetryAt === undefined ? {} : { deferredXRetryAt }),
       observability: unavailableProviderCollectionObservation({
         targetItemCount: 10,
         status: "failed",
@@ -468,6 +467,7 @@ const executeLiveTargetScan = async (
       projected: 0,
       skippedDuplicates: 0,
       warningCount: 0,
+      ...(deferredXRetryAt === undefined ? {} : { deferredXRetryAt }),
       observability: unavailableProviderCollectionObservation({
         targetItemCount: configuredProviderCollectionTargetItemCount(
           target.config,
