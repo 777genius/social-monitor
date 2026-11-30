@@ -88,7 +88,8 @@ def main():
                 assert accepted(original, data) == (kind in ('unavailable', 'unknown')), ('partial', provider, kind)
                 checks += 2
         two_failed = partial_report(('x-twitter', 'reddit'))
-        assert accepted(candidate, two_failed), 'two failed providers with three successes'
+        next(row for row in two_failed['scans'] if row['providerKey'] == 'reddit')['observability']['failureKind'] = 'auth_failed'
+        assert accepted(candidate, two_failed), 'mixed rate-limit and auth failures with three successes'
         checks += 1
         three_failed = partial_report(('x-twitter', 'reddit', 'rss'))
         assert not accepted(candidate, three_failed), 'three failed providers with two successes'
