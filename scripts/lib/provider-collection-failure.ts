@@ -95,6 +95,7 @@ export const collectionProviderFailureRetryAt = (
   if (failure?.kind !== "rate_limited" || failure.retryable !== true || !Number.isSafeInteger(now)) {
     return undefined;
   }
+  // A stale absolute reset must not shorten a still-active relative cooldown.
   const retryAfterAt =
     failure.retryAfterMs === undefined
       ? undefined
