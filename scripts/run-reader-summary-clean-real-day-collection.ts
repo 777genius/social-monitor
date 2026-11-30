@@ -60,6 +60,7 @@ import {
   type CleanRealDaySourceBindingTarget as SourceBindingTarget,
 } from "./lib/clean-real-day-provider-acquisition";
 import { requireScanPolicyTargets } from "./lib/clean-real-day-scan-policy-targets";
+import { parseScheduledXRetryDeadline } from "./lib/scheduled-x-deferred-retry";
 import {
   configuredProviderCollectionTargetItemCount,
   providerCollectionFreshnessReferenceAt,
@@ -347,6 +348,9 @@ async function tryRunCollection(): Promise<
       targetWindowEndedAt: new Date(targetPublishedWindow.endExclusive),
       runStartedAt: startedAt,
       waitForXReadiness: spendXReadinessBudget,
+      scheduledXRetryDeadline: !providerCatchUp && !xLateWindow
+        ? parseScheduledXRetryDeadline(process.env.SOCIAL_MONITOR_X_DEFERRED_RETRY_DEADLINE_MS)
+        : undefined,
       xMissingOnly: xLateWindow,
     });
     const completedAt = new Date();
