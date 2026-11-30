@@ -48,20 +48,28 @@ async function main(): Promise<void> {
       'utf8',
     );
     const constraintSql = migrationSql.match(
-      /ADD CONSTRAINT "scan_attempt_failure_metadata_object"[\s\S]*?;/u,
+      /ADD CONSTRAINT "scan_attempt_failure_metadata_object"[\s\S]*?NOT VALID;/u,
+    )?.[0];
+    const validationSql = migrationSql.match(
+      /ALTER TABLE public\."scan_attempts"\s+VALIDATE CONSTRAINT "scan_attempt_failure_metadata_object";/u,
     )?.[0];
     assert(constraintSql, 'scan metadata migration must define the failed-only JSONB constraint');
+    assert(validationSql, 'scan metadata migration must validate the constraint separately');
     const constraintState = await schemaPool.query(
-      `SELECT EXISTS (
-         SELECT 1 FROM pg_constraint
-         WHERE conname = 'scan_attempt_failure_metadata_object'
-           AND conrelid = 'public.scan_attempts'::regclass
-       ) AS present`,
+      `SELECT convalidated FROM pg_constraint
+       WHERE conname = 'scan_attempt_failure_metadata_object'
+         AND conrelid = 'public.scan_attempts'::regclass`,
     );
-    if (constraintState.rows[0]?.present !== true) {
-      await schemaPool.query(
-        `ALTER TABLE public."scan_attempts" ${constraintSql}`,
-      );
+    if (constraintState.rows[0] === undefined) {
+      await schemaPool.query(`ALTER TABLE public."scan_attempts" ${constraintSql}`);
+    }
+    const validationState = await schemaPool.query(
+      `SELECT convalidated FROM pg_constraint
+       WHERE conname = 'scan_attempt_failure_metadata_object'
+         AND conrelid = 'public.scan_attempts'::regclass`,
+    );
+    if (validationState.rows[0]?.convalidated !== true) {
+      await schemaPool.query(validationSql);
     }
     await runWithTenantDatabaseAccess(scope, () => queue.enqueueRetry(command));
     await runWithTenantDatabaseAccess(scope, () => queue.enqueueRetry(command));
