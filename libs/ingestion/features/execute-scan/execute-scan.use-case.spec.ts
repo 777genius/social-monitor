@@ -783,6 +783,20 @@ describe("ExecuteScanUseCase", () => {
     );
 
     expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toMatchObject({
+        details: {
+          reason: "scan_failure_recorded",
+          failureMetadata: {
+            providerKey: "x-twitter",
+            kind: "rate_limited",
+            retryable: true,
+            retryAfterMs: 900_000,
+            rateLimitResetAt: "2026-06-05T12:15:00.000Z",
+          },
+        },
+      });
+    }
     const failureReason = (
       await attempts.findByScanJob({
         tenantId: tenantId("tenant-1"),
