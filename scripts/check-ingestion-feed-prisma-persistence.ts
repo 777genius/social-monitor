@@ -419,6 +419,37 @@ async function main(): Promise<void> {
     "scan attempt counters must round-trip",
   );
 
+  const failureMetadata: JsonObject = {
+    providerKey: "x-twitter",
+    kind: "rate_limited",
+    retryable: true,
+    retryAfterMs: 900_000,
+    rateLimitResetAt: "2026-06-07T00:15:00.000Z",
+  };
+  const failedAttempt = ScanAttempt.start({
+    scanJobId: "00000000-0000-7000-8000-000000000407",
+    tenantId: tenant,
+    workspaceId: workspace,
+    sourceBindingId,
+    attemptNumber: 1,
+    startedAt: clock.now(),
+  }).fail({
+    finishedAt: new Date("2026-06-07T00:00:05.000Z"),
+    failureReason: "provider=x-twitter kind=rate_limited",
+    terminalFailure: true,
+    failureMetadata,
+  });
+  await scanAttempts.save(failedAttempt);
+  const persistedFailure = await scanAttempts.findByScanJob({
+    tenantId: tenant,
+    workspaceId: workspace,
+    scanJobId: failedAttempt.toSnapshot().scanJobId,
+  });
+  assert(
+    JSON.stringify(persistedFailure?.toSnapshot().failureMetadata) === JSON.stringify(failureMetadata),
+    "scan attempt provider failure metadata must round-trip through PostgreSQL JSONB",
+  );
+
   const lease = await scanLeases.acquire({
     tenantId: tenant,
     workspaceId: workspace,
