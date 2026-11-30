@@ -273,7 +273,9 @@ def backend_release(config, runner, binding):
                        ('reviewed_767', core_policies.REVIEW_767_BASE, core_policies.REVIEW_767_HEAD,
                         core_policies.REVIEW_767_DIGEST, core_policies.REVIEW_767_PATHS),
                        ('reviewed_764', core_policies.REVIEW_764_BASE, core_policies.REVIEW_764_HEAD,
-                        core_policies.REVIEW_764_DIGEST, core_policies.REVIEW_764_PATHS))
+                        core_policies.REVIEW_764_DIGEST, core_policies.REVIEW_764_PATHS),
+                       ('reviewed_caaf', core_policies.REVIEW_CAAF_BASE, core_policies.REVIEW_CAAF_HEAD,
+                        core_policies.REVIEW_CAAF_DIGEST, core_policies.REVIEW_CAAF_PATHS))
             for field, expected_base, reviewed_head, expected_digest, expected_paths in reviews:
                 if reviewed is not None:
                     break
