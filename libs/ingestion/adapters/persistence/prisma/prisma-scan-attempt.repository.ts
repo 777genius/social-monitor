@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { Prisma } from '../../../../../prisma/generated/client/client';
 import { withPrismaWriteRetry } from '@social-monitor/platform-persistence';
 import type { ScanAttempt } from '../../../domain';
 import type { FindScanAttemptQuery, ScanAttemptRepositoryPort } from '../../../ports';
