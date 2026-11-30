@@ -25,7 +25,8 @@ export async function retryScheduledXOnce<T>(params: {
   const now = params.now ?? Date.now;
   const reset = params.resetAt;
   const deadline = params.deadlineAt;
-  if (!Number.isSafeInteger(reset) || !Number.isSafeInteger(deadline) ||
+  if (reset === undefined || deadline === undefined ||
+      !Number.isSafeInteger(reset) || !Number.isSafeInteger(deadline) ||
       reset < 0 || deadline <= 0) return undefined;
 
   const earliestStart = reset + resetBufferMs;
@@ -36,7 +37,8 @@ export async function retryScheduledXOnce<T>(params: {
   if (retryAt > deadline || !Number.isSafeInteger(delay) ||
       delay < 0 || delay > maxTimerDelayMs) return undefined;
 
-  await (params.wait ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))(delay);
+  const wait = params.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  await wait(delay);
   const resumed = now();
   // A stalled process or clock adjustment must not start after the deadline.
   if (!Number.isSafeInteger(resumed) || resumed < earliestStart || resumed > deadline) {
