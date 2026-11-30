@@ -252,9 +252,11 @@ export const scanAttemptFromPrisma = (
     projected: record.projected,
     failureReason: record.failureReason ?? undefined,
     failureMetadata:
-      record.failureMetadata === undefined || record.failureMetadata === null
-        ? undefined
-        : emptyJsonObjectAsUndefined(normalizeJsonObject(record.failureMetadata)),
+      typeof record.failureMetadata === "object" &&
+      record.failureMetadata !== null &&
+      !Array.isArray(record.failureMetadata)
+        ? emptyJsonObjectAsUndefined(normalizeJsonObject(record.failureMetadata))
+        : undefined,
     terminalFailure: record.terminalFailure ?? false,
   } satisfies ScanAttemptProps);
 
