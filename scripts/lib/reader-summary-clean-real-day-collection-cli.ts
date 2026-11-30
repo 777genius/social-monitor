@@ -30,6 +30,7 @@ export type ReaderSummaryCleanRealDayCollectionCli = Readonly<{
   recalculateExisting: boolean;
   waitForXReadiness: boolean;
   providerCatchUp: boolean;
+  scheduledCurrentSlot: boolean;
   allowHistoricalProviderCollection: boolean;
   allowUnprovenExistingRowsForExactFullCollection: boolean;
   collectionPolicyEvaluatedAt: Date;
@@ -252,6 +253,11 @@ export const readReaderSummaryCleanRealDayCollectionCli = (params: {
     recalculateExisting,
     waitForXReadiness,
     providerCatchUp,
+    scheduledCurrentSlot:
+      productionScheduledScope &&
+      !providerCatchUp &&
+      !xLateWindow &&
+      targetCollectionDate === dateOnly(params.collectionPolicyEvaluatedAt),
     allowHistoricalProviderCollection,
     allowUnprovenExistingRowsForExactFullCollection,
     collectionPolicyEvaluatedAt: params.collectionPolicyEvaluatedAt,
