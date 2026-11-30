@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { withPrismaWriteRetry } from '@social-monitor/platform-persistence';
 import type { ScanAttempt } from '../../../domain';
 import type { FindScanAttemptQuery, ScanAttemptRepositoryPort } from '../../../ports';
@@ -23,7 +24,7 @@ export class PrismaScanAttemptRepository implements ScanAttemptRepositoryPort {
         skippedDuplicates: snapshot.skippedDuplicates,
         projected: snapshot.projected,
         failureReason: snapshot.failureReason ?? null,
-        failureMetadata: snapshot.failureMetadata ?? null,
+        failureMetadata: snapshot.failureMetadata ?? Prisma.DbNull,
         terminalFailure: snapshot.terminalFailure ?? false,
       },
       create: {
@@ -40,7 +41,7 @@ export class PrismaScanAttemptRepository implements ScanAttemptRepositoryPort {
         skippedDuplicates: snapshot.skippedDuplicates,
         projected: snapshot.projected,
         failureReason: snapshot.failureReason ?? null,
-        failureMetadata: snapshot.failureMetadata ?? null,
+        failureMetadata: snapshot.failureMetadata ?? Prisma.DbNull,
         terminalFailure: snapshot.terminalFailure ?? false,
       },
     }));
