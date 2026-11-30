@@ -63,10 +63,10 @@ grep -F -- '-e ROLLING_AUTH_READY=true' "$TEST_ROOT/docker.log" >/dev/null
 grep -F -- 'daily-runner sh -lc' "$TEST_ROOT/docker.log" >/dev/null
 grep -F -- '--exact-date-artifact-directory "$collection_staging_directory"' "$CONTAINER_RUNNER" >/dev/null
 grep -F -- '--production-scheduled-scope' "$CONTAINER_RUNNER" >/dev/null
-grep -F -- 'command.match(/--timeout-ms\\s+(\\d+)/)' "$CONTAINER_RUNNER" >/dev/null
+grep -F -- 'command.match(/--timeout-ms\s+(\d+)/)' "$CONTAINER_RUNNER" >/dev/null
 grep -F -- 'const reserveMs = 600_000;' "$CONTAINER_RUNNER" >/dev/null
 grep -F -- 'SOCIAL_MONITOR_X_DEFERRED_RETRY_DEADLINE_MS="$x_retry_deadline_ms"' "$CONTAINER_RUNNER" >/dev/null
-collection_timeout=$(node -e 'const command = require(process.argv[1]).scripts["run:reader-summary-clean-real-day-collection"]; const match = command.match(/--timeout-ms\\s+(\\d+)/); if (!match) process.exit(1); process.stdout.write(match[1]);' "$REPO/package.json")
+collection_timeout=$(node -e 'const command = require(process.argv[1]).scripts["run:reader-summary-clean-real-day-collection"]; const match = command.match(/--timeout-ms\s+(\d+)/); if (!match) process.exit(1); process.stdout.write(match[1]);' "$REPO/package.json")
 [[ $collection_timeout == 4500000 ]]
 grep -F -- 'reader-summary-clean-real-day-collection.$ROLLING_COLLECTION_DATE.v1.json' "$CONTAINER_RUNNER" >/dev/null
 grep -F -- 'collection_directory/runs/$ROLLING_RUN_ID' "$CONTAINER_RUNNER" >/dev/null
