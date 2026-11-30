@@ -4,19 +4,39 @@ import { join, relative, resolve, sep } from 'node:path';
 
 type PrismaRuntimeModule<TPrismaClientConstructor> = {
   readonly PrismaClient?: TPrismaClientConstructor;
+  readonly Prisma?: {
+    readonly DbNull?: unknown;
+  };
 };
 
 const runtimeRequire = createRequire(join(process.cwd(), 'package.json'));
 
 export function loadPrismaRuntimeClient<TPrismaClientConstructor>(): TPrismaClientConstructor {
-  const modulePath = resolvePrismaRuntimeClientModule();
-  const runtimeModule = runtimeRequire(modulePath) as PrismaRuntimeModule<TPrismaClientConstructor>;
+  const { runtimeModule, modulePath } = loadPrismaRuntimeModule<TPrismaClientConstructor>();
 
   if (runtimeModule.PrismaClient === undefined) {
     throw new Error(`Generated Prisma client at ${displayPath(modulePath)} does not export PrismaClient`);
   }
 
   return runtimeModule.PrismaClient;
+}
+
+export function loadPrismaDbNull(): unknown {
+  const { runtimeModule, modulePath } = loadPrismaRuntimeModule<unknown>();
+  const dbNull = runtimeModule.Prisma?.DbNull;
+  if (dbNull === undefined) {
+    throw new Error(`Generated Prisma client at ${displayPath(modulePath)} does not export Prisma.DbNull`);
+  }
+  return dbNull;
+}
+
+function loadPrismaRuntimeModule<TPrismaClientConstructor>(): {
+  readonly runtimeModule: PrismaRuntimeModule<TPrismaClientConstructor>;
+  readonly modulePath: string;
+} {
+  const modulePath = resolvePrismaRuntimeClientModule();
+  const runtimeModule = runtimeRequire(modulePath) as PrismaRuntimeModule<TPrismaClientConstructor>;
+  return { runtimeModule, modulePath };
 }
 
 function resolvePrismaRuntimeClientModule(): string {
