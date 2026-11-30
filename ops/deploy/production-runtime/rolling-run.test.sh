@@ -71,6 +71,7 @@ exact_collection=$TEST_ROOT/artifacts/rolling-summary/collections/reader-summary
 node "$REPO/ops/deploy/production-runtime/rolling-summary-receipt.mjs" \
   validate-collection "$exact_collection" 2026-08-15
 grep -Fx 'collection-created 20260815T081500000Z 2026-08-15' "$TEST_ROOT/docker.log" >/dev/null
+grep -Fx 'collection-x-retry-deadline 20260815T081500000Z 1796040000000' "$TEST_ROOT/docker.log" >/dev/null
 grep -F -- "--providers \"\$required_providers\"" "$CONTAINER_RUNNER" >/dev/null
 grep -F -- 'npm run capture:durable-reader-summary' "$CONTAINER_RUNNER" >/dev/null
 grep -F -- 'DURABLE_READER_SUMMARY_MODEL=agent-runtime' "$CONTAINER_RUNNER" >/dev/null
