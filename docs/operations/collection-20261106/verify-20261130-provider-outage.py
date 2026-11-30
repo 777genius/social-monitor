@@ -27,19 +27,23 @@ def main():
     if len(sys.argv) != 2:
         raise SystemExit(f'usage: {sys.argv[0]} EXACT_PREIMAGE')
     source = Path(sys.argv[1])
-    if source.is_symlink() or not source.is_file() or sha(source) != BEFORE:
+    if source.is_symlink() or not source.is_file():
         raise SystemExit('preimage mismatch')
     with tempfile.TemporaryDirectory(prefix='provider-outage-test-') as name:
         root = Path(name)
+        # Verify the private snapshot that will actually be sourced. Never
+        # copy the external input a second time after checking its digest.
+        original = root / 'original.sh'
+        shutil.copyfile(source, original)
+        if sha(original) != BEFORE:
+            raise SystemExit('preimage mismatch')
         candidate = root / REL
         candidate.parent.mkdir(parents=True)
-        shutil.copyfile(source, candidate)
+        shutil.copyfile(original, candidate)
         subprocess.run(['patch', '--batch', '--fuzz=0', '-p1', '-i', str(PATCH)],
                        cwd=root, check=True, stdout=subprocess.DEVNULL)
         if sha(candidate) != AFTER:
             raise SystemExit('postimage mismatch')
-        original = root / 'original.sh'
-        shutil.copyfile(source, original)
         base = {
             'schemaVersion': 1, 'artifactFormat': 'reader-summary-clean-real-day-collection-v1',
             'generatedBy': 'npm run run:reader-summary-clean-real-day-collection',
@@ -73,7 +77,7 @@ def main():
         artifact = root / 'report.json'
         def accepted(policy, data, mode='current-slot', day='2026-11-30'):
             artifact.write_text(json.dumps(data))
-            command = 'source "$1"; partial_artifact "$2" "$3" "$4"'
+            command = 'source "$1" && partial_artifact "$2" "$3" "$4"'
             return subprocess.run(['bash', '-c', command, '_', str(policy), str(artifact), day, mode],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
         checks = 0
