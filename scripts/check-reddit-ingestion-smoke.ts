@@ -1,3 +1,4 @@
+import { deepStrictEqual } from 'node:assert/strict';
 import { MonitoringSourceConfigReaderAdapter } from '../libs/ingestion/adapters/source/monitoring-source-config-reader.adapter';
 import { InMemoryFeedProjectionAdapter } from '../apps/ingestion-worker/src/adapters/feed/in-memory-feed-projection.adapter';
 import { InMemorySourceProviderRegistry } from '../libs/ingestion/adapters/source/in-memory-source-provider.registry';
@@ -22,7 +23,7 @@ import { InMemorySourceBindingRepository } from '../libs/monitoring/adapters/per
 import { AesGcmSourceBindingConfigProtector } from '../libs/monitoring/adapters/security/aes-gcm-source-binding-config-protector';
 import { SourceBinding } from '../libs/monitoring/domain';
 import { sourceBindingScanQuery } from '../libs/monitoring/features/shared/source-binding-scan-query';
-import { FixedClock, type IdGenerator, tenantId, workspaceId } from '@social-monitor/shared-kernel';
+import { DomainError, FixedClock, type IdGenerator, tenantId, workspaceId } from '@social-monitor/shared-kernel';
 import { InMemoryMetricsRecorder } from '@social-monitor/platform-metrics';
 
 const assert: (condition: unknown, message: string) => asserts condition = (condition, message) => {
@@ -124,11 +125,12 @@ async function main(): Promise<void> {
 
   const scanFailures = new InMemoryScanFailureQueueAdapter(new InMemoryMetricsRecorder());
   const scanReporter = new CapturingScanExecutionReporter();
+  const scanAttempts = new InMemoryScanAttemptRepository();
   const executeScanResult = await new ExecuteScanUseCase(
     fetcherWithoutAppToken,
     new InMemorySourceItemRepository(),
     new InMemoryFeedProjectionAdapter(new InMemoryFeedItemReadRepository()),
-    new InMemoryScanAttemptRepository(),
+    scanAttempts,
     new InMemoryScanCursorRepository(),
     scanReporter,
     scanFailures,
@@ -150,11 +152,22 @@ async function main(): Promise<void> {
     retryBudget: 3,
   });
   assert(!executeScanResult.ok, 'missing Reddit token scan must fail');
-  assert(executeScanResult.error instanceof SourceFetchError, 'scan failure must preserve source fetch error');
-  assert(executeScanResult.error.kind === 'auth_failed', 'scan failure kind must remain auth_failed');
+  const failure = executeScanResult.error;
+  assert(failure instanceof DomainError, 'scan failure must preserve the recorded domain error');
+  assert(failure.code === 'external.dependency_unavailable', 'recorded failure must preserve its error code');
+  assert(failure.details.reason === 'scan_failure_recorded', 'scan failure must be recorded');
+  assert(failure.details.disposition === 'dead_lettered', 'auth failure must be terminal');
+  const expectedMetadata = { providerKey: 'reddit', kind: 'auth_failed', retryable: false };
+  deepStrictEqual(failure.details.failureMetadata, expectedMetadata);
+  const persisted = await scanAttempts.findByScanJob({
+    tenantId: tenant, workspaceId: workspace, scanJobId: 'scan-job-reddit-auth-dead-letter-smoke',
+  });
+  assert(persisted?.toSnapshot().terminalFailure === true, 'auth failure must remain terminal in storage');
+  deepStrictEqual(persisted.toSnapshot().failureMetadata, expectedMetadata);
   assert(scanFailures.retries().length === 0, 'non-retryable Reddit auth failure must not enqueue retry');
   assert(scanFailures.deadLettered().length === 1, 'non-retryable Reddit auth failure must dead-letter immediately');
   assert(scanReporter.failed.length === 1, 'non-retryable Reddit auth failure must report scan failure');
+  deepStrictEqual(scanReporter.failed[0]?.failureMetadata, expectedMetadata);
 
   console.log('Reddit ingestion smoke OK');
 }
