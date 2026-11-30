@@ -130,7 +130,13 @@ const runReadinessRetries = async <TTarget, TResult>(
     if (remainingAttempts === 0) continue;
     const delays = policy.delaysMs.slice(-remainingAttempts);
     for (const delayMs of delays) {
-      if (!policy.shouldRetry(outcome.target, outcome.result)) {
+      // Keep the preferred result for reporting, but a more recent terminal
+      // failure must not authorize another readiness retry.
+      if (
+        !policy.shouldRetry(outcome.target, outcome.result) ||
+        (outcome.latestAttempt !== outcome.result &&
+          !policy.shouldRetry(outcome.target, outcome.latestAttempt))
+      ) {
         break;
       }
       const attemptNumber = outcome.attempts.length + 1;

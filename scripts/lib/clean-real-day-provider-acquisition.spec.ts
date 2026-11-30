@@ -140,6 +140,46 @@ describe("clean real-day provider acquisition", () => {
   });
 
 
+  it.each(["auth_failed", "invalid_query"] as const)(
+    "stops readiness retries on the latest %s failure even when retaining useful coverage",
+    async (failureKind) => {
+      jest.useFakeTimers();
+      try {
+        const x = target("x-twitter");
+        const collectLive = jest.fn()
+          .mockResolvedValueOnce(liveScan(x, 17))
+          .mockResolvedValueOnce({
+            ...liveScan(x, 0),
+            status: "failed" as const,
+            observability: unavailableProviderCollectionObservation({
+              targetItemCount: 10,
+              status: "failed",
+              failureKind,
+              targetWindowEndedAt: new Date(),
+            }),
+          })
+          .mockResolvedValue(liveScan(x, 29));
+        const pending = runCleanRealDayProviderAcquisitionPlan({
+          targets: [x],
+          closedRequestedUtcDay: false,
+          collectLive,
+          collectDurableSnapshot: jest.fn(),
+          waitForXReadiness: true,
+        });
+        await jest.runAllTimersAsync();
+        const scans = await pending;
+        expect(collectLive).toHaveBeenCalledTimes(2);
+        expect(scans[0]).toMatchObject({
+          status: "succeeded",
+          attemptCount: 2,
+          observability: { slo: { evaluatedItemCount: 17 } },
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
   it("does not use or advance the live cursor for a missing-only historical X run", async () => {
     const liveCursors = { findBySourceBinding: jest.fn(), save: jest.fn() };
     const runtime = buildLiveRuntime({
