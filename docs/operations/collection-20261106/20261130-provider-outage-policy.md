@@ -1,6 +1,6 @@
 # Current-slot provider failure classification
 
-This patch records the reviewed candidate for the host-managed provider policy. It makes the existing current-slot outage branch recognize the five typed provider failure kinds preserved by PR #808. The branch still requires at least three successful providers, at most two failed providers, and zero fetched, inserted, projected, and accepted rows for every failed scan. It classifies the attempt as partial; it never establishes full provider coverage. Historical modes are unchanged.
+This patch records the reviewed candidate for the host-managed provider policy. It makes the existing current-slot outage branch recognize the five typed provider failure kinds preserved by PR #808. The branch still requires at least three successful providers, at most two failed providers, and zero fetched, inserted, projected, skipped-duplicate, and accepted rows for every failed scan. It classifies the attempt as partial; it never establishes full provider coverage. Historical modes are unchanged.
 
 The policy file is root-owned host state, not a repository-managed deploy target. This patch alone is **not** an installer: the router, physical guard, and authority stage bind exact hashes, and their updates and rollback require the existing coordinated locked transition. A future host revision may use different pins. The candidate is not evidence that it has been installed; use the production receipt for that fact.
 
