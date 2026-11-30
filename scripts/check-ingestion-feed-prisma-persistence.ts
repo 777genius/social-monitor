@@ -1,4 +1,3 @@
-import { Prisma } from "../prisma/generated/client/client";
 import {
   FixedClock,
   type IdGenerator,
@@ -136,7 +135,7 @@ async function main(): Promise<void> {
     new InMemoryMetricsRecorder(),
     ids,
   );
-  const scanAttempts = new PrismaScanAttemptRepository(prisma);
+  const scanAttempts = new PrismaScanAttemptRepository(prisma, () => null);
   const scanLeases = new PrismaScanLeaseAdapter(prisma, ids);
   const firstItem = makeSourceItem({
     id: "00000000-0000-7000-8000-000000000301",
@@ -680,9 +679,12 @@ class FakePrismaIngestionFeedClient
         projected: args.update.projected,
         failureReason: args.update.failureReason ?? null,
         failureMetadata:
-          args.update.failureMetadata === Prisma.DbNull
-            ? null
-            : args.update.failureMetadata ?? null,
+          args.update.failureMetadata !== null &&
+          typeof args.update.failureMetadata === "object" &&
+          !Array.isArray(args.update.failureMetadata) &&
+          Object.getPrototypeOf(args.update.failureMetadata) === Object.prototype
+            ? args.update.failureMetadata
+            : null,
         terminalFailure: args.update.terminalFailure ?? false,
       };
       this.attempts.set(record.scanJobId, record);
