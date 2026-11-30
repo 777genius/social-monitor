@@ -105,6 +105,7 @@ const {
   recalculateExisting,
   waitForXReadiness,
   providerCatchUp,
+  scheduledCurrentSlot,
   allowHistoricalProviderCollection,
   allowUnprovenExistingRowsForExactFullCollection,
   collectionPolicyEvaluatedAt,
@@ -349,7 +350,7 @@ async function tryRunCollection(): Promise<
       runStartedAt: startedAt,
       waitForXReadiness: spendXReadinessBudget,
       // The native current-slot router owns this deadline; missing or invalid values fail closed.
-      scheduledXRetryDeadline: !providerCatchUp && !xLateWindow
+      scheduledXRetryDeadline: scheduledCurrentSlot
         ? parseScheduledXRetryDeadline(process.env.SOCIAL_MONITOR_X_DEFERRED_RETRY_DEADLINE_MS)
         : undefined,
       xMissingOnly: xLateWindow,
