@@ -180,6 +180,45 @@ describe("clean real-day provider acquisition", () => {
     },
   );
 
+  it.each(["unknown", "unavailable"] as const)(
+    "reports the later rate limit after an initial %s failure without coverage",
+    async (firstKind) => {
+      const x = target("x-twitter");
+      const failed = (kind: typeof firstKind | "rate_limited"): PlannedScan => ({
+        ...liveScan(x, 0),
+        status: "failed",
+        observability: unavailableProviderCollectionObservation({
+          targetItemCount: 10,
+          status: "failed",
+          rateLimited: kind === "rate_limited",
+          failureKind: kind,
+          targetWindowEndedAt: new Date(),
+        }),
+      });
+      const collectLive = jest.fn()
+        .mockResolvedValueOnce(failed(firstKind))
+        .mockResolvedValue(failed("rate_limited"));
+      const scans = await runCleanRealDayProviderAcquisitionPlan({
+        targets: [x],
+        closedRequestedUtcDay: false,
+        collectLive,
+        collectDurableSnapshot: jest.fn(),
+        waitForXReadiness: false,
+      });
+
+      expect(collectLive).toHaveBeenCalledTimes(2);
+      expect(scans[0]).toMatchObject({
+        status: "failed",
+        attemptCount: 2,
+        observability: {
+          failureKind: "rate_limited",
+          rateLimitEventCount: 1,
+          slo: { retryDisposition: "deferred", evaluatedItemCount: 0 },
+        },
+      });
+    },
+  );
+
   it("does not use or advance the live cursor for a missing-only historical X run", async () => {
     const liveCursors = { findBySourceBinding: jest.fn(), save: jest.fn() };
     const runtime = buildLiveRuntime({
