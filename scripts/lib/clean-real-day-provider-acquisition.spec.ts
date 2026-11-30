@@ -84,7 +84,8 @@ describe("clean real-day provider acquisition", () => {
     }));
     const scans = await runCleanRealDayProviderAcquisitionPlan({ targets: [x],
       closedRequestedUtcDay: false, collectLive, collectDurableSnapshot: jest.fn(),
-      waitForXReadiness: true, scheduledXRetryDeadline: Date.now() + 60_000 });
+      waitForXReadiness: true, scheduledXRetryDeadline: Date.now() + 60_000,
+      singleAttempt: true });
     expect(collectLive).toHaveBeenCalledTimes(1);
     expect(scans[0]).toMatchObject({ status: "failed", attemptCount: 1 });
   });
