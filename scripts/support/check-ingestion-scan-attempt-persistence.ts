@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { JsonObject, TenantId, WorkspaceId } from "@social-monitor/shared-kernel";
 import { ScanAttempt } from "../../libs/ingestion/domain";
 import type { ScanAttemptRepositoryPort } from "../../libs/ingestion/ports";
@@ -79,8 +80,8 @@ export async function assertScanAttemptPersistence(
     scanJobId: failedAttempt.toSnapshot().scanJobId,
   });
   assert(
-    JSON.stringify(persistedFailure?.toSnapshot().failureMetadata) === JSON.stringify(failureMetadata),
-    "scan attempt provider failure metadata must round-trip through PostgreSQL JSONB",
+    isDeepStrictEqual(persistedFailure?.toSnapshot().failureMetadata, failureMetadata),
+    "scan attempt provider failure metadata must round-trip through persistence",
   );
   const retriedAttempt = ScanAttempt.start({
     scanJobId: failedAttempt.toSnapshot().scanJobId,
