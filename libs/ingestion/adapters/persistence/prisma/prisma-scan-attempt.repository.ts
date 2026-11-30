@@ -1,5 +1,5 @@
-import { Prisma } from '../../../../../prisma/generated/client/client';
 import { withPrismaWriteRetry } from '@social-monitor/platform-persistence';
+import { loadPrismaDbNull } from '@social-monitor/platform-persistence/prisma-runtime-client';
 import type { ScanAttempt } from '../../../domain';
 import type { FindScanAttemptQuery, ScanAttemptRepositoryPort } from '../../../ports';
 import type { PrismaIngestionClient } from './prisma-ingestion-client';
@@ -11,6 +11,7 @@ export class PrismaScanAttemptRepository implements ScanAttemptRepositoryPort {
   async save(attempt: ScanAttempt): Promise<void> {
     const snapshot = attempt.toSnapshot();
     const status = scanAttemptStatusToPrisma(snapshot.status);
+    const failureMetadata = snapshot.failureMetadata ?? loadPrismaDbNull();
 
     await withPrismaWriteRetry(() => this.prisma.scanAttempt.upsert({
       where: { scanJobId: snapshot.scanJobId },
@@ -24,7 +25,7 @@ export class PrismaScanAttemptRepository implements ScanAttemptRepositoryPort {
         skippedDuplicates: snapshot.skippedDuplicates,
         projected: snapshot.projected,
         failureReason: snapshot.failureReason ?? null,
-        failureMetadata: snapshot.failureMetadata ?? Prisma.DbNull,
+        failureMetadata,
         terminalFailure: snapshot.terminalFailure ?? false,
       },
       create: {
@@ -41,7 +42,7 @@ export class PrismaScanAttemptRepository implements ScanAttemptRepositoryPort {
         skippedDuplicates: snapshot.skippedDuplicates,
         projected: snapshot.projected,
         failureReason: snapshot.failureReason ?? null,
-        failureMetadata: snapshot.failureMetadata ?? Prisma.DbNull,
+        failureMetadata,
         terminalFailure: snapshot.terminalFailure ?? false,
       },
     }));
