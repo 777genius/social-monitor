@@ -23,6 +23,7 @@ export class PrismaScanAttemptRepository implements ScanAttemptRepositoryPort {
         skippedDuplicates: snapshot.skippedDuplicates,
         projected: snapshot.projected,
         failureReason: snapshot.failureReason ?? null,
+        failureMetadata: snapshot.failureMetadata ?? null,
         terminalFailure: snapshot.terminalFailure ?? false,
       },
       create: {
@@ -39,6 +40,7 @@ export class PrismaScanAttemptRepository implements ScanAttemptRepositoryPort {
         skippedDuplicates: snapshot.skippedDuplicates,
         projected: snapshot.projected,
         failureReason: snapshot.failureReason ?? null,
+        failureMetadata: snapshot.failureMetadata ?? null,
         terminalFailure: snapshot.terminalFailure ?? false,
       },
     }));
