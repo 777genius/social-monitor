@@ -347,6 +347,7 @@ async function tryRunCollection(): Promise<
       targetWindowEndedAt: new Date(targetPublishedWindow.endExclusive),
       runStartedAt: startedAt,
       waitForXReadiness: spendXReadinessBudget,
+      xMissingOnly: xLateWindow,
     });
     const completedAt = new Date();
     const freshWindow = await readFreshWindowProof(
