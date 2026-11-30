@@ -113,6 +113,27 @@ async function main(): Promise<void> {
       failureMetadata,
       'provider failure metadata must survive a real PostgreSQL JSONB round-trip',
     );
+    // Simulate an older worker updating the row without writing failure_metadata.
+    // The database constraint must reject the mixed-version state rather than
+    // leave stale rate-limit metadata on a RUNNING attempt.
+    await assert.rejects(
+      () => runWithTenantDatabaseAccess(scope, () => connection.$queryRaw`
+        UPDATE public.scan_attempts
+        SET status = 'RUNNING',
+            attempt_number = 2,
+            started_at = ${new Date(2000)},
+            finished_at = NULL,
+            failure_reason = NULL,
+            terminal_failure = false,
+            updated_at = now()
+        WHERE scan_job_id = ${command.scanJobId}::uuid
+        RETURNING scan_job_id
+      `),
+      /scan_attempt_failure_metadata_object/u,
+    );
+    const afterLegacyWrite = await runWithTenantDatabaseAccess(scope, () => attempts.findByScanJob(command));
+    assert.equal(afterLegacyWrite?.toSnapshot().status, 'failed');
+    assert.deepEqual(afterLegacyWrite?.toSnapshot().failureMetadata, failureMetadata);
     await runWithTenantDatabaseAccess(scope, () => attempts.save(ScanAttempt.start({
       ...scope, scanJobId: command.scanJobId, sourceBindingId: command.sourceBindingId,
       attemptNumber: 2, startedAt: new Date(2000),
