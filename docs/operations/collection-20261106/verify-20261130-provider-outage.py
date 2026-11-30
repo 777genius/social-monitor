@@ -93,9 +93,17 @@ def main():
         three_failed = partial_report(('x-twitter', 'reddit', 'rss'))
         assert not accepted(candidate, three_failed), 'three failed providers with two successes'
         checks += 1
+        two_failed_one_skipped = partial_report(('x-twitter', 'reddit'))
+        next(row for row in two_failed_one_skipped['scans'] if row['providerKey'] == 'rss')['status'] = 'skipped'
+        assert not accepted(candidate, two_failed_one_skipped), 'fewer than three successful providers'
+        checks += 1
         missing_window_evidence = partial_report(('x-twitter',))
         missing_window_evidence['targetWindow']['providerCounts']['x-twitter'] = 0
         assert not accepted(candidate, missing_window_evidence), 'failed provider without retained window evidence'
+        checks += 1
+        fractional_window_evidence = partial_report(('x-twitter',))
+        fractional_window_evidence['targetWindow']['providerCounts']['x-twitter'] = 0.5
+        assert not accepted(candidate, fractional_window_evidence), 'fractional retained window evidence'
         checks += 1
         data = partial_report(('x-twitter',), 'rate_limited')
         for field in ('fetched', 'inserted', 'projected', 'skippedDuplicates'):
