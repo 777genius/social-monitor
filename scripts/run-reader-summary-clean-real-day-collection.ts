@@ -348,6 +348,7 @@ async function tryRunCollection(): Promise<
       targetWindowEndedAt: new Date(targetPublishedWindow.endExclusive),
       runStartedAt: startedAt,
       waitForXReadiness: spendXReadinessBudget,
+      // The native current-slot router owns this deadline; missing or invalid values fail closed.
       scheduledXRetryDeadline: !providerCatchUp && !xLateWindow
         ? parseScheduledXRetryDeadline(process.env.SOCIAL_MONITOR_X_DEFERRED_RETRY_DEADLINE_MS)
         : undefined,
