@@ -274,6 +274,7 @@ describe('production PostgreSQL construction and entrypoint inventory', () => {
       scripts/check-reader-summary-weekly-daily-certifications-postgres.ts
       scripts/check-reader-summary-weekly-execution-receipt-postgres.ts
       scripts/check-reader-summary-weekly-production-postgres.ts
+      scripts/check-scan-retry-claims-postgres.ts
       scripts/check-source-query-planner-real-binding-canary.ts
       scripts/check-summary-feedback-calibration-report.ts
       scripts/check-summary-memory-product-loop.ts

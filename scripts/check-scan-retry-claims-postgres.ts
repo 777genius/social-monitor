@@ -26,7 +26,7 @@ async function main(): Promise<void> {
     POSTGRES_RUNTIME_POOL_MIN: '0', POSTGRES_RUNTIME_POOL_MAX: '2',
   });
   const connection = await PrismaIngestionConnection.create(config);
-  const schemaPool = new Pool({ connectionString: url, max: 1 });
+  const schemaPool = new Pool({ connectionString: url, min: 0, max: 1 });
   const queue = new PrismaScanFailureQueueAdapter(connection, new InMemoryMetricsRecorder(), ids);
   const command: RetryScanCommand = {
     ...scope, scanJobId: ids.generate(), interestId: ids.generate(), sourceBindingId: ids.generate(),
