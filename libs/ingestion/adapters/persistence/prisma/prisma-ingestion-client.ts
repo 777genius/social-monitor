@@ -277,6 +277,7 @@ export type PrismaIngestionClient = {
         readonly skippedDuplicates: number;
         readonly projected: number;
         readonly failureReason?: string | null;
+        readonly failureMetadata?: Readonly<Record<string, unknown>> | null;
         readonly terminalFailure?: boolean;
       };
       readonly create: {
@@ -293,6 +294,7 @@ export type PrismaIngestionClient = {
         readonly skippedDuplicates: number;
         readonly projected: number;
         readonly failureReason?: string | null;
+        readonly failureMetadata?: Readonly<Record<string, unknown>> | null;
         readonly terminalFailure?: boolean;
       };
     }): Promise<PrismaScanAttemptRecord>;
