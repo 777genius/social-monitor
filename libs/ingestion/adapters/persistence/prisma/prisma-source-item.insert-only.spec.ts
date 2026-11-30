@@ -183,7 +183,7 @@ describe("PrismaSourceItemRepository insert-only mode", () => {
     const create = jest.fn();
     const repository = new PrismaSourceItemRepository({ sourceItem: { create } } as unknown as PrismaIngestionClient, "insert-only");
     await expect(repository.saveBatch(command(incoming("hn:401", "00000000-0000-7000-8000-000000000501"))))
-      .rejects.toThrow("Insert-only source item writes require a Serializable transaction");
+      .rejects.toThrow("Non-update-existing source item writes require a Serializable transaction");
     expect(create).not.toHaveBeenCalled();
   });
 
