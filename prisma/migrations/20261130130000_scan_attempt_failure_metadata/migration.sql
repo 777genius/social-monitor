@@ -8,6 +8,9 @@ SET LOCAL ROLE "social_monitor_public_schema_owner";
 ALTER TABLE public."scan_attempts"
   ADD COLUMN "failure_metadata" JSONB,
   ADD CONSTRAINT "scan_attempt_failure_metadata_object"
-    CHECK ("failure_metadata" IS NULL OR jsonb_typeof("failure_metadata") = 'object');
+    CHECK (
+      "failure_metadata" IS NULL OR
+      (jsonb_typeof("failure_metadata") = 'object' AND "status" = 'FAILED')
+    );
 
 COMMIT;
