@@ -146,7 +146,12 @@ export class ExecuteScanUseCase {
             existingSnapshot.terminalFailure !== true && scanPolicy.attemptNumber < scanPolicy.retryBudget);
           if (!recorded.ok) return err(recorded.error);
           if (existingSnapshot.terminalFailure !== true) {
-            return err(recordedScanFailure(command.scanJobId, existingSnapshot.failureReason!, recorded.value));
+            return err(recordedScanFailure(
+              command.scanJobId,
+              existingSnapshot.failureReason!,
+              recorded.value,
+              existingSnapshot.failureMetadata,
+            ));
           }
           const reported = await reportScanOutcome(command.scanJobId, () => this.scanExecutionReporter.reportFailed({
             tenantId: command.tenantId,
@@ -154,9 +159,15 @@ export class ExecuteScanUseCase {
             scanJobId: command.scanJobId,
             completedAt: existingSnapshot.finishedAt!,
             failureReason: existingSnapshot.failureReason!,
+            failureMetadata: existingSnapshot.failureMetadata,
           }));
           if (!reported.ok) return err(reported.error);
-          return err(recordedScanFailure(command.scanJobId, existingSnapshot.failureReason!, 'dead_lettered'));
+          return err(recordedScanFailure(
+            command.scanJobId,
+            existingSnapshot.failureReason!,
+            'dead_lettered',
+            existingSnapshot.failureMetadata,
+          ));
         }
         const executionDecision = decideScanAttemptExecution({
           existing: existingAttempt,
@@ -262,6 +273,7 @@ export class ExecuteScanUseCase {
         attempt = attempt.fail({
           finishedAt: this.clock.now(),
           failureReason: safeFailureReason,
+          failureMetadata,
           terminalFailure: !retryPending,
         });
         await this.scanAttempts.save(attempt);
