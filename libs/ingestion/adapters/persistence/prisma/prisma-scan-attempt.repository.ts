@@ -6,12 +6,15 @@ import type { PrismaIngestionClient } from './prisma-ingestion-client';
 import { scanAttemptFromPrisma, scanAttemptStatusToPrisma } from './prisma-ingestion-records';
 
 export class PrismaScanAttemptRepository implements ScanAttemptRepositoryPort {
-  constructor(private readonly prisma: PrismaIngestionClient) {}
+  constructor(
+    private readonly prisma: PrismaIngestionClient,
+    private readonly prismaDbNull: () => unknown = loadPrismaDbNull,
+  ) {}
 
   async save(attempt: ScanAttempt): Promise<void> {
     const snapshot = attempt.toSnapshot();
     const status = scanAttemptStatusToPrisma(snapshot.status);
-    const failureMetadata = snapshot.failureMetadata ?? loadPrismaDbNull();
+    const failureMetadata = snapshot.failureMetadata ?? this.prismaDbNull();
 
     await withPrismaWriteRetry(() => this.prisma.scanAttempt.upsert({
       where: { scanJobId: snapshot.scanJobId },
