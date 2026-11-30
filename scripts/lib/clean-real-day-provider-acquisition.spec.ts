@@ -75,6 +75,37 @@ describe("clean real-day provider acquisition", () => {
     expect(scans[0]).toMatchObject({ status: "failed", attemptCount: 1 });
   });
 
+  it("does not exceed the three-attempt budget when the third X attempt is rate-limited", async () => {
+    const x = target("x-twitter");
+    let attempt = 0;
+    const collectLive = jest.fn(async () => {
+      attempt += 1;
+      const rateLimited = attempt === 3;
+      return {
+        ...liveScan(x, 0),
+        status: "failed" as const,
+        ...(rateLimited ? { deferredXRetryAt: Date.now() - 6_000 } : {}),
+        observability: unavailableProviderCollectionObservation({
+          targetItemCount: 10,
+          status: "failed",
+          rateLimited,
+          failureKind: rateLimited ? "rate_limited" : "unavailable",
+          targetWindowEndedAt: new Date(),
+        }),
+      };
+    });
+    const scans = await runCleanRealDayProviderAcquisitionPlan({
+      targets: [x],
+      closedRequestedUtcDay: false,
+      collectLive,
+      collectDurableSnapshot: jest.fn(),
+      waitForXReadiness: false,
+      scheduledXRetryDeadline: Date.now() + 60_000,
+    });
+    expect(collectLive).toHaveBeenCalledTimes(3);
+    expect(scans[0]).toMatchObject({ status: "failed", attemptCount: 3 });
+  });
+
   it("does not add a scheduled retry when the readiness retry budget is active", async () => {
     jest.useFakeTimers();
     try {
