@@ -71,6 +71,16 @@ async function main(): Promise<void> {
     if (validationState.rows[0]?.convalidated !== true) {
       await schemaPool.query(validationSql);
     }
+    const validatedState = await schemaPool.query(
+      `SELECT convalidated FROM pg_constraint
+       WHERE conname = 'scan_attempt_failure_metadata_object'
+         AND conrelid = 'public.scan_attempts'::regclass`,
+    );
+    assert.equal(
+      validatedState.rows[0]?.convalidated,
+      true,
+      'scan failure metadata constraint must be validated after the separate transaction',
+    );
     await runWithTenantDatabaseAccess(scope, () => queue.enqueueRetry(command));
     await runWithTenantDatabaseAccess(scope, () => queue.enqueueRetry(command));
 
@@ -175,6 +185,8 @@ async function main(): Promise<void> {
       attemptNumber: 2, startedAt: new Date(2000),
     })));
     const retriedAttempt = await runWithTenantDatabaseAccess(scope, () => attempts.findByScanJob(command));
+    assert.equal(retriedAttempt?.toSnapshot().status, 'running');
+    assert.equal(retriedAttempt?.toSnapshot().attemptNumber, 2);
     assert.equal(
       retriedAttempt?.toSnapshot().failureMetadata,
       undefined,
