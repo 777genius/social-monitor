@@ -348,6 +348,8 @@ class Controller:
         verb, args = parse(command)
         self.fence()
         with Lock(self.state / 'controller.lock'):
+            from exact_migration_fence import check as check_migration_fence
+            check_migration_fence(self, verb, args)
             if verb in ('github-auth', 'github-auth-clear'):
                 if verb == 'github-auth':
                     require(not (self.state / 'latch.json').exists(), 'latched')

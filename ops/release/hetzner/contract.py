@@ -27,6 +27,8 @@ GRAMMAR['cohort-receive-frontend'] = [SHA, RUN]
 GRAMMAR['cohort-receive-frontend-auth'] = [SHA, RUN]
 GRAMMAR['cohort-receive-backend'] = [SHA, RUN, DIGEST, DIGEST, r'[1-9][0-9]{0,11}']
 GRAMMAR.update({'cohort-' + verb: [SHA, RUN] for verb in ('admit', 'activate', 'rollback', 'verify')})
+GRAMMAR.update({'cohort-migration-' + verb: [SHA, RUN] for verb in
+                ('prepare', 'run', 'recover', 'activate', 'rollback', 'cancel')})
 GRAMMAR['cohort-receipt'] = [KEY + r'(?:-rollback)?']
 GRAMMAR.update({verb: [SHA, RUN] for verb in ('github-auth', 'github-auth-clear')})
 

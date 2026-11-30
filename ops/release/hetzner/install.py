@@ -29,6 +29,9 @@ ADAPTER = Path('/etc/social-monitor/release/operator-adapter')
 USER = 'sm-release'
 FORCED = '/usr/bin/sudo -n /opt/social-monitor-release/root-executor'
 BASE_FILES = ('controller.py', 'contract.py', 'archive.py', 'bounds.py', 'evidence.py', 'prisma_history.py',
+              'exact_migration_policy.py', 'exact_migration_journal.py', 'exact_migration_identity.py',
+              'exact_migration_runner.py', 'exact_migration_coordinator.py', 'exact_migration_wire.py',
+              'exact_migration_fence.py',
               'host.py', 'worker_host.py', 'backend_host.py', 'backend_controller.py', 'compose_contract.py',
               'cohort_frontend_receive.py', 'cohort_backend_receive.py', 'frontend_ingress.py', 'frontend_bundle.py', 'frontend_tree.py',
               'cohort_controller.py', 'cohort_host.py', 'cohort_compose.py', 'cohort_wire.py', 'frontend_host.py',
@@ -39,7 +42,7 @@ BASE_FILES = ('controller.py', 'contract.py', 'archive.py', 'bounds.py', 'eviden
 # Until the operator lane supplies this closure in the approved SHA, install denies.
 OPERATOR_FILES = ('operator-adapter', 'operator_adapter.py', 'operator_config.py',
                   'operator_github.py', 'frontend_authority.py', 'operator_backup.py', 'operator_database.py',
-                  'operator_probe.py')
+                  'operator_probe.py', 'operator_restore.py')
 WHEEL = 'pyyaml-6.0.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl'
 WHEEL_HASH = 'ba1cc08a7ccde2d2ec775841541641e4548226580ab850948cbfda66a1befcdc'
 SAFE_ENV = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C',

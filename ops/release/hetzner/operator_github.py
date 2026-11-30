@@ -256,6 +256,16 @@ def backend_release(config, runner, binding):
         if base not in observed:
             paths, checksum = ([], digest([])) if base == sha else gh.delta(base, sha)
             reviewed, review_field = None, None
+            from exact_migration_policy import (BASE as EXACT_BASE, TARGET as EXACT_REVIEW_HEAD,
+                                                CONTINUATION_RUNTIME, CONTINUATION_STATIC, observe_delta)
+            exact_paths = set(CONTINUATION_RUNTIME) | set(CONTINUATION_STATIC)
+            if base == EXACT_BASE and (sha == EXACT_REVIEW_HEAD or exact_paths.issubset(paths)):
+                continuation, _ = gh.delta(EXACT_REVIEW_HEAD, sha, allow_empty=True)
+                if sha == EXACT_REVIEW_HEAD or set(continuation) == exact_paths:
+                    reviewed = observe_delta(config, gh, binding)
+                    require(reviewed['delta_sha256'] == checksum
+                            and reviewed['changed_path_count'] == len(paths), 'operator-reviewed-delta')
+                    review_field = 'reviewed_exact_transition'
             reviews = (('reviewed_231421', core_policies.REVIEW_BASE, core_policies.REVIEW_HEAD,
                         core_policies.REVIEW_DIGEST, core_policies.REVIEW_PATHS),
                        ('reviewed_746', core_policies.REVIEW_746_BASE, core_policies.REVIEW_746_HEAD,
@@ -265,6 +275,8 @@ def backend_release(config, runner, binding):
                        ('reviewed_764', core_policies.REVIEW_764_BASE, core_policies.REVIEW_764_HEAD,
                         core_policies.REVIEW_764_DIGEST, core_policies.REVIEW_764_PATHS))
             for field, expected_base, reviewed_head, expected_digest, expected_paths in reviews:
+                if reviewed is not None:
+                    break
                 if base != expected_base or not expected_paths.issubset(paths):
                     continue
                 reviewed_paths, reviewed_digest = gh.delta(base, reviewed_head)
@@ -275,7 +287,7 @@ def backend_release(config, runner, binding):
                             'review_delta_sha256': reviewed_digest, 'continuation': continuation}
                 review_field = field
             package = None
-            if 'package.json' in paths:
+            if 'package.json' in paths and review_field != 'reviewed_exact_transition':
                 package = (gh.package_scripts(base, sha, checksum, reviewed_767=True) if review_field == 'reviewed_767'
                            else gh.package_scripts(base, sha, checksum, reviewed_764=True) if review_field == 'reviewed_764'
                            else gh.package_scripts(base, sha, checksum))
