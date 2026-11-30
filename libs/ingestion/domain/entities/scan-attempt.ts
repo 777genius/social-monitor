@@ -1,4 +1,4 @@
-import type { JsonObject, TenantId, WorkspaceId } from '@social-monitor/shared-kernel';
+import { normalizeJsonObject, type JsonObject, type TenantId, type WorkspaceId } from '@social-monitor/shared-kernel';
 
 export type ScanAttemptStatus = 'running' | 'succeeded' | 'failed';
 
@@ -45,7 +45,10 @@ export class ScanAttempt {
     return new ScanAttempt({
       ...props,
       failureReason: props.failureReason?.trim(),
-      failureMetadata: props.failureMetadata,
+      failureMetadata:
+        props.failureMetadata === undefined
+          ? undefined
+          : normalizeJsonObject(props.failureMetadata),
     });
   }
 
