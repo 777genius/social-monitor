@@ -146,6 +146,7 @@ export const runCleanRealDayProviderAcquisitionPlan = async (
     const latestAttempt = outcome.attempts[outcome.attempts.length - 1];
     const deferredXRetryAt = latestAttempt?.deferredXRetryAt ?? result.deferredXRetryAt;
     if (!scheduledRetryUsed && !params.singleAttempt &&
+        attemptCount < 3 &&
         outcome.target.providerKey === "x-twitter" &&
         latestAttempt?.status === "failed" && deferredXRetryAt !== undefined &&
         !params.closedRequestedUtcDay && !params.waitForXReadiness) {
