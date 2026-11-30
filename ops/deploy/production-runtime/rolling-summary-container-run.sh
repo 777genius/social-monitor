@@ -54,8 +54,9 @@ rm -f "$collection_staging_source" \
 
 collection_exit=0
 if [ "${SOCIAL_MONITOR_ROLLING_CONTAINER_TEST_MODE:-0}" = 1 ]; then
-  "$SOCIAL_MONITOR_ROLLING_CONTAINER_TEST_COLLECTION_COMMAND" \
-    "$collection_staging_source" "$ROLLING_COLLECTION_DATE" || collection_exit=$?
+  SOCIAL_MONITOR_X_DEFERRED_RETRY_DEADLINE_MS="$x_retry_deadline_ms" \
+    "$SOCIAL_MONITOR_ROLLING_CONTAINER_TEST_COLLECTION_COMMAND" \
+      "$collection_staging_source" "$ROLLING_COLLECTION_DATE" || collection_exit=$?
 else
   SOCIAL_MONITOR_X_DEFERRED_RETRY_DEADLINE_MS="$x_retry_deadline_ms" \
     npm run run:reader-summary-clean-real-day-collection -- \
