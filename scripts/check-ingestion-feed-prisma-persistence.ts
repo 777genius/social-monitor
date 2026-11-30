@@ -449,6 +449,24 @@ async function main(): Promise<void> {
     JSON.stringify(persistedFailure?.toSnapshot().failureMetadata) === JSON.stringify(failureMetadata),
     "scan attempt provider failure metadata must round-trip through PostgreSQL JSONB",
   );
+  const retriedAttempt = ScanAttempt.start({
+    scanJobId: failedAttempt.toSnapshot().scanJobId,
+    tenantId: tenant,
+    workspaceId: workspace,
+    sourceBindingId,
+    attemptNumber: 2,
+    startedAt: new Date("2026-06-07T00:01:00.000Z"),
+  });
+  await scanAttempts.save(retriedAttempt);
+  const clearedFailure = await scanAttempts.findByScanJob({
+    tenantId: tenant,
+    workspaceId: workspace,
+    scanJobId: failedAttempt.toSnapshot().scanJobId,
+  });
+  assert(
+    clearedFailure?.toSnapshot().failureMetadata === undefined,
+    "starting a new scan attempt must clear the prior failure metadata",
+  );
 
   const lease = await scanLeases.acquire({
     tenantId: tenant,
