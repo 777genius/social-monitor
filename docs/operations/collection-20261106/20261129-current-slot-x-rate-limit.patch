@@ -1,0 +1,62 @@
+--- a/usr/local/sbin/social-monitor-posts-provider-policy.sh
++++ b/usr/local/sbin/social-monitor-posts-provider-policy.sh
+@@ -65,7 +65,7 @@
+        else null end) as $lag |
+       ($window < $observation.targetItemCount) as $short |
+       ($lag != null and $lag > $slo.maxFreshnessLagSeconds) as $stale |
+-      ($observation.rateLimitEventCount == 1) as $limited |
++      (($observation.rateLimitEventCount == 1) or ($mode == "current-slot" and ($observation.rateLimitEventCount | positive_integer))) as $limited |
+       ($coverage == "partial" and $mode == "current-slot" and
+        $provider == "hacker-news" and $short and $stale) as $stale_hn |
+       ((($mode == "current-slot") or ($mode == "historical-reddit-x" and
+@@ -598,7 +598,7 @@
+        else null end) as $lag |
+       ($window < $observation.targetItemCount) as $short |
+       ($lag != null and $lag > $slo.maxFreshnessLagSeconds) as $stale |
+-      ($observation.rateLimitEventCount == 1) as $limited |
++      (($observation.rateLimitEventCount == 1) or ($mode == "current-slot" and ($observation.rateLimitEventCount | positive_integer))) as $limited |
+       ($coverage == "partial" and $mode == "current-slot" and
+        $provider == "hacker-news" and $short and $stale) as $stale_hn |
+       ($coverage == "partial" and $mode == "current-slot" and
+--- a/usr/local/sbin/social-monitor-posts-once
++++ b/usr/local/sbin/social-monitor-posts-once
+@@ -34,7 +34,7 @@
+ role=social_monitor_collection
+ provider_policy=/usr/local/sbin/social-monitor-posts-provider-policy.sh
+ [[ -f $provider_policy && ! -L $provider_policy &&
+-   $(sha256sum "$provider_policy" | cut -d' ' -f1) == 5e24c5dd50081eab89209edcc49fb2de863e317e05dcc1fcd7b802e9952ad2c5 ]] || exit 78
++   $(sha256sum "$provider_policy" | cut -d' ' -f1) == d3a1b10016bef13d510037c3e833ca018755dd1dfa77d937724691ec9021ae01 ]] || exit 78
+ source "$provider_policy"; x_late_root=/usr/local/lib/social-monitor/x-late-window; if [[ $1 != watchdog ]]; then [[ -f $x_late_root/mode.sh && ! -L $x_late_root/mode.sh && $(stat -c '%u:%g:%a:%h' "$x_late_root/mode.sh") == 0:0:644:1 && $(sha256sum "$x_late_root/mode.sh" | cut -d' ' -f1) == 26badad8e469e95f24b1c5f8673766c79f971c22acc81b49407932276e56aa5b && -f $x_late_root/ledger_admission.py && ! -L $x_late_root/ledger_admission.py && $(stat -c '%u:%g:%a:%h' "$x_late_root/ledger_admission.py") == 0:0:644:1 && $(sha256sum "$x_late_root/ledger_admission.py" | cut -d' ' -f1) == 2da46f30afefde21d3e2d933a550819863dd6db3d62eef2a82345b1958fe64b0 ]] && source "$x_late_root/mode.sh" || exit 78; fi
+ rss_import_module=/usr/local/sbin/social-monitor-posts-rss-import.sh
+ [[ -f $rss_import_module && ! -L $rss_import_module &&
+--- a/usr/local/lib/social-monitor/current-source-guard/physical_operator_epoch.py
++++ b/usr/local/lib/social-monitor/current-source-guard/physical_operator_epoch.py
+@@ -83,7 +83,7 @@
+     Path('/usr/local/lib/social-monitor/historical-reddit-x/collection-reddit-x-entrypoint.sh'): 'f4cb4f5967eabd02e0e8e68ccc119b6d5d7cf2462838740f1e0b54c4bc2e1c72',
+     Path('/var/lib/platform/social-monitor/github-archive-sep24-qualified-input-20261013-r1/2026-09-24/packet.json'): '839558da0e3585596bf8c4661f89809186d7f085d005f802d777a2ee38c96e9e',
+     Path('/var/lib/platform/social-monitor/github-archive-sep24-qualified-input-20261013-r1/2026-09-24/archive.json'): '548a545c9bd8e3f9cba27e379af97ada38a8030815d662511e667e8ed42c2466',
+-    Path('/var/lib/platform/social-monitor/github-archive-nov06-7f4e8d13/2026-11-06/packet.json'): 'f2207308ca52289d864269b699768ccb18d563d12fbcc809248d59b433c11dc7', Path('/var/lib/platform/social-monitor/github-archive-nov06-7f4e8d13/2026-11-06/archive.json'): 'c4d35bd47ccccf00ca4c1db744d516059bec92f8c3ed1ba3060ae463e4fcc8a0', Path('/var/lib/platform/social-monitor/github-archive-nov23-7f4e8d13/2026-11-23/packet.json'): 'f810646b39ec499f1a973c7c29ec73a153a37eccc68a722d22426f96e5dcb752', Path('/var/lib/platform/social-monitor/github-archive-nov23-7f4e8d13/2026-11-23/archive.json'): 'd829736d675cc1908ddec6d6a4edde08a182e14e5d8010a1f4ec4f1e6eb2e884', Path('/var/lib/platform/social-monitor/github-archive-week-7f4e8d13/2026-11-27/packet.json'): '0d45f8d88c4cce126e175dc67d993c1b0153d997b7b98cfb88088a646f1e57f1', Path('/var/lib/platform/social-monitor/github-archive-week-7f4e8d13/2026-11-27/archive.json'): '2c5439adbb093ab2adee4f53a00112c291f218aae6e104090fcfcdf1f0603baf', Path('/var/lib/platform/social-monitor/github-archive-week-7f4e8d13/2026-11-22/packet.json'): 'b828d7e7a075908757f0a1f13d5f00c0e478def248854a435fe3a3ac4c28d63a', Path('/var/lib/platform/social-monitor/github-archive-week-7f4e8d13/2026-11-22/archive.json'): 'af72c24b1e5b2daa278b060eedff32fc3033edaf1196ce78f1bee828c2c40f5d', Path('/usr/local/sbin/social-monitor-posts-provider-policy.sh'): '5e24c5dd50081eab89209edcc49fb2de863e317e05dcc1fcd7b802e9952ad2c5',
++    Path('/var/lib/platform/social-monitor/github-archive-nov06-7f4e8d13/2026-11-06/packet.json'): 'f2207308ca52289d864269b699768ccb18d563d12fbcc809248d59b433c11dc7', Path('/var/lib/platform/social-monitor/github-archive-nov06-7f4e8d13/2026-11-06/archive.json'): 'c4d35bd47ccccf00ca4c1db744d516059bec92f8c3ed1ba3060ae463e4fcc8a0', Path('/var/lib/platform/social-monitor/github-archive-nov23-7f4e8d13/2026-11-23/packet.json'): 'f810646b39ec499f1a973c7c29ec73a153a37eccc68a722d22426f96e5dcb752', Path('/var/lib/platform/social-monitor/github-archive-nov23-7f4e8d13/2026-11-23/archive.json'): 'd829736d675cc1908ddec6d6a4edde08a182e14e5d8010a1f4ec4f1e6eb2e884', Path('/var/lib/platform/social-monitor/github-archive-week-7f4e8d13/2026-11-27/packet.json'): '0d45f8d88c4cce126e175dc67d993c1b0153d997b7b98cfb88088a646f1e57f1', Path('/var/lib/platform/social-monitor/github-archive-week-7f4e8d13/2026-11-27/archive.json'): '2c5439adbb093ab2adee4f53a00112c291f218aae6e104090fcfcdf1f0603baf', Path('/var/lib/platform/social-monitor/github-archive-week-7f4e8d13/2026-11-22/packet.json'): 'b828d7e7a075908757f0a1f13d5f00c0e478def248854a435fe3a3ac4c28d63a', Path('/var/lib/platform/social-monitor/github-archive-week-7f4e8d13/2026-11-22/archive.json'): 'af72c24b1e5b2daa278b060eedff32fc3033edaf1196ce78f1bee828c2c40f5d', Path('/usr/local/sbin/social-monitor-posts-provider-policy.sh'): 'd3a1b10016bef13d510037c3e833ca018755dd1dfa77d937724691ec9021ae01',
+     Path('/usr/local/sbin/social-monitor-posts-github-archive-import.sh'): '7cd5cc0e8c0fb7fac1dea1b87a6b6abfe663f3213345bd0d9824b5639eb43bd2',
+     Path('/usr/local/lib/social-monitor/current-source-guard/github-archive-qualified-partitions.json'): 'f747e57a465e27a8f7758cae5bd8fc6946a456a4e2c3e0a4d5e4dfc74a2a104d',
+     Path('/usr/local/lib/social-monitor/current-source-guard/github-archive-qualified-import-entrypoint.sh'): '102868564bd62b27555bc4fd058ff7789635aa97e452a27d9fde7af218efd7d9',
+@@ -102,7 +102,7 @@
+     LIB / 'installed_frontier_policy.py': '51580ab128fa1a13ecc1fc02a07fc46b315287eb6f855c6c4bdc33ac3d55b37e',
+     FENCE: 'a1c49b8fe3e3daf4de49be4ca9d8dcae6beaa3f202b87a03343680f25960b8f2',
+     CONTAINED: '5dc1dcceaeafad0622c4ed72154eb80bbc9f70177c73a9d1698c9e33aeb63758',
+-    ROUTER: '1b9e7455ae3eb31d6771d1294b070bad7c45770c6cb5dacc6d88a9c64aa8e858', Path('/usr/local/lib/social-monitor/x-late-window/mode.sh'): '26badad8e469e95f24b1c5f8673766c79f971c22acc81b49407932276e56aa5b', Path('/usr/local/lib/social-monitor/x-late-window/ledger_admission.py'): '2da46f30afefde21d3e2d933a550819863dd6db3d62eef2a82345b1958fe64b0', Path('/usr/local/lib/social-monitor/x-late-window/compose.disabled.yml'): '70537a413615a9167289571c8307d1661b77430f3859922b9011ac14a967168c', Path('/usr/local/lib/social-monitor/x-late-window/collection-entrypoint.sh'): 'd4c6c02d35a5f407cda1e5c76ced91714f0be5cc364fba8c8317a1a6bb4b869b',
++    ROUTER: '0fb4d79106b3dac7eac6a76fa237b4fa09cf2067238b8ab4283f0060c8df8f76', Path('/usr/local/lib/social-monitor/x-late-window/mode.sh'): '26badad8e469e95f24b1c5f8673766c79f971c22acc81b49407932276e56aa5b', Path('/usr/local/lib/social-monitor/x-late-window/ledger_admission.py'): '2da46f30afefde21d3e2d933a550819863dd6db3d62eef2a82345b1958fe64b0', Path('/usr/local/lib/social-monitor/x-late-window/compose.disabled.yml'): '70537a413615a9167289571c8307d1661b77430f3859922b9011ac14a967168c', Path('/usr/local/lib/social-monitor/x-late-window/collection-entrypoint.sh'): 'd4c6c02d35a5f407cda1e5c76ced91714f0be5cc364fba8c8317a1a6bb4b869b',
+     Path('/usr/local/sbin/social-monitor-posts-rss-import.sh'): '30e4502328581f1ef28cb46ec3a0cfd6e934dc33b13da4dfa33fec786abb166f',
+     Path('/usr/local/sbin/social-monitor-posts-hn-archive-import.sh'): '396e3291e717dfba169f110310cc6630ac2fa7ecd6f30f8ccfabbac780bbb501',
+     Path('/usr/local/lib/social-monitor/current-source-guard/hn-archive-feed-key-derive.cjs'): 'ef5068dddcb63e44b423fd8026d436993c275b981c90c79ef835abb7739d6bff',
+--- a/usr/local/sbin/social-monitor-posts-current-authority-stage
++++ b/usr/local/sbin/social-monitor-posts-current-authority-stage
+@@ -60,7 +60,7 @@
+     'render_guard': 'bbff4c1516e1f9dcb3382bbb65fa0a442e1958b56da383cabf8715c9a8508fab',
+     'verify_guard': 'fcd48a94b2cd4bd74de295333cf26a65b0963d410b1fc5d8394d6c70ec5560ab',
+     'current_authority_mechanism': 'a6f84ae39cc84a457444a9252aabc2e7c1fc77d06b8c13f27056cdde6290501a',
+-    'physical_operator_epoch': 'c81f1422a180aa9ede4dea36c8dc6981afcc9cbbde3b3109ab5a391a70b0af7d',
++    'physical_operator_epoch': '9c65b669691ec323d3a746a307dc87e874706a7c9100472be18b17390a64229a',
+     'generation_authority_handoff': '790dd0ba71d2617158a4f6d7af24b19ad7656137b869b051781fbb16c0324357',
+     'retained_capture_contract': '1a06b2272c560686cb9aa4a72b89022b693c93f1474931ab7e832e0a60003770',
+     'retained_capture_files': 'acf494f9e9eeea8e8ab4dd2a543d7301adb71803c63c63215a67c26a6f2422c0',

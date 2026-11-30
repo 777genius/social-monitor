@@ -29,3 +29,16 @@ November 9 patch SHA-256 bindings (preimage → installed):
 | `/usr/local/sbin/social-monitor-posts-once` | `647e9d0851e81b4516ba32413d797b615020c83b0db7b18265bb74c9922e78df` | `fba2ce86cba51d7ae71149a535acd30c44682bf278daf93b42250ecde3924448` |
 | `/usr/local/lib/social-monitor/current-source-guard/physical_operator_epoch.py` | `2d4bb08e394c9b2cc6289d02a5928ada53d59ccbe866f3a1734ed37d881424e8` | `f515748a5a9164a832623c8862560a4b4496eb461b510e55cf8530993abcb65d` |
 | `/usr/local/sbin/social-monitor-posts-current-authority-stage` | `529985c2cfbfe4909d98ac73454b48e3a1696d914c8df873282a7136ebc744a5` | `a1d2b523f6be7eb51506bfdb5906bb29c132a665cece2891e7c67e172ed8efae` |
+
+`20261129-current-slot-x-rate-limit.patch` records the installed current-slot policy correction. A successfully collected X scan with multiple explicit rate-limit events can be reconciled as partial when the existing coverage and consistency checks pass. It cannot be certified as full, and the historical Reddit/X rules are unchanged. The four pins must move together; this record neither deploys the policy nor makes these host files repository-managed. The retained 08:00 attempt was reconciled from backup and isolated-restore evidence without repeating collection.
+
+November 29 patch SHA-256 bindings (preimage → installed):
+
+| File | Preimage | Installed |
+| --- | --- | --- |
+| `/usr/local/sbin/social-monitor-posts-provider-policy.sh` | `5e24c5dd50081eab89209edcc49fb2de863e317e05dcc1fcd7b802e9952ad2c5` | `d3a1b10016bef13d510037c3e833ca018755dd1dfa77d937724691ec9021ae01` |
+| `/usr/local/sbin/social-monitor-posts-once` | `1b9e7455ae3eb31d6771d1294b070bad7c45770c6cb5dacc6d88a9c64aa8e858` | `0fb4d79106b3dac7eac6a76fa237b4fa09cf2067238b8ab4283f0060c8df8f76` |
+| `/usr/local/lib/social-monitor/current-source-guard/physical_operator_epoch.py` | `c81f1422a180aa9ede4dea36c8dc6981afcc9cbbde3b3109ab5a391a70b0af7d` | `9c65b669691ec323d3a746a307dc87e874706a7c9100472be18b17390a64229a` |
+| `/usr/local/sbin/social-monitor-posts-current-authority-stage` | `3c0ac9a5c9b175bf2325eb59ea9108231e8582d4f5c67a94587e8aab334b00f0` | `f1faf2bf92ec16be98733147143ecc59380e4d949d348ce1a2a90e06e95a44cb` |
+
+To verify the record, provide the four exact preimages under a fixture root that mirrors their absolute paths and run `python3 docs/operations/collection-20261106/verify-20261129-patch.py FIXTURE_ROOT`. Verification copies the fixture into a temporary directory, checks preimage hashes, applies the patch there, checks all postimage hashes, and checks that reversing the patch reproduces the preimages. It does not modify the fixture or the host files. An isolated worker also ran 25 behavioral checks, including synthetic variants of the retained 08:00 artifact.
