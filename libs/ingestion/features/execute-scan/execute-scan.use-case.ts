@@ -286,7 +286,7 @@ export class ExecuteScanUseCase {
           if (!reported.ok) return err(reported.error);
         }
 
-        return err(recordedScanFailure(command.scanJobId, safeFailureReason, recorded.value));
+        return err(recordedScanFailure(command.scanJobId, safeFailureReason, recorded.value, failureMetadata));
       }
     }, this.scanLeases, lease);
   }
