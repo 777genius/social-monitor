@@ -127,6 +127,7 @@ const runReadinessRetries = async <TTarget, TResult>(
       0,
       policy.maxTotalAttempts - outcome.attempts.length,
     );
+    if (remainingAttempts === 0) continue;
     const delays = policy.delaysMs.slice(-remainingAttempts);
     for (const delayMs of delays) {
       if (!policy.shouldRetry(outcome.target, outcome.result)) {
