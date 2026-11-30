@@ -99,12 +99,14 @@ export const collectionProviderFailureRetryAt = (
     failure.retryAfterMs === undefined
       ? undefined
       : now + failure.retryAfterMs;
-  const safeRetryAfterAt =
-    retryAfterAt !== undefined && Number.isSafeInteger(retryAfterAt)
-      ? retryAfterAt
-      : undefined;
-  if (failure.rateLimitResetAt !== undefined && safeRetryAfterAt !== undefined) {
-    return Math.max(failure.rateLimitResetAt, safeRetryAfterAt);
+  if (
+    failure.retryAfterMs !== undefined &&
+    (retryAfterAt === undefined || !Number.isSafeInteger(retryAfterAt))
+  ) {
+    return undefined;
   }
-  return failure.rateLimitResetAt ?? safeRetryAfterAt;
+  if (failure.rateLimitResetAt !== undefined && retryAfterAt !== undefined) {
+    return Math.max(failure.rateLimitResetAt, retryAfterAt);
+  }
+  return failure.rateLimitResetAt ?? retryAfterAt;
 };
