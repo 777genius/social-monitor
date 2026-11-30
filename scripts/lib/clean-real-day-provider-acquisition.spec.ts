@@ -75,19 +75,37 @@ describe("clean real-day provider acquisition", () => {
     expect(scans[0]).toMatchObject({ status: "failed", attemptCount: 1 });
   });
 
-  it("does not perform a scheduled retry when the readiness budget is active", async () => {
-    const x = target("x-twitter");
-    const collectLive = jest.fn(async () => ({ ...liveScan(x, 0), status: "failed" as const,
-      deferredXRetryAt: Date.now() - 6_000,
-      observability: unavailableProviderCollectionObservation({ targetItemCount: 10,
-        status: "failed", rateLimited: true, failureKind: "rate_limited", targetWindowEndedAt: new Date() }),
-    }));
-    const scans = await runCleanRealDayProviderAcquisitionPlan({ targets: [x],
-      closedRequestedUtcDay: false, collectLive, collectDurableSnapshot: jest.fn(),
-      waitForXReadiness: true, scheduledXRetryDeadline: Date.now() + 60_000,
-      singleAttempt: true });
-    expect(collectLive).toHaveBeenCalledTimes(1);
-    expect(scans[0]).toMatchObject({ status: "failed", attemptCount: 1 });
+  it("does not add a scheduled retry when the readiness retry budget is active", async () => {
+    jest.useFakeTimers();
+    try {
+      const x = target("x-twitter");
+      const collectLive = jest.fn(async () => ({
+        ...liveScan(x, 0),
+        status: "failed" as const,
+        deferredXRetryAt: Date.now() - 6_000,
+        observability: unavailableProviderCollectionObservation({
+          targetItemCount: 10,
+          status: "failed",
+          rateLimited: true,
+          failureKind: "rate_limited",
+          targetWindowEndedAt: new Date(),
+        }),
+      }));
+      const pending = runCleanRealDayProviderAcquisitionPlan({
+        targets: [x],
+        closedRequestedUtcDay: false,
+        collectLive,
+        collectDurableSnapshot: jest.fn(),
+        waitForXReadiness: true,
+        scheduledXRetryDeadline: Number.MAX_SAFE_INTEGER,
+      });
+      await jest.runAllTimersAsync();
+      const scans = await pending;
+      expect(collectLive).toHaveBeenCalledTimes(3);
+      expect(scans[0]).toMatchObject({ status: "failed", attemptCount: 3 });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
 
