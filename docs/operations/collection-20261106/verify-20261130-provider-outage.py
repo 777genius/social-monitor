@@ -22,6 +22,8 @@ def sha(path):
 
 
 def main():
+    if not __debug__:
+        raise SystemExit('Python assertions must be enabled for policy verification')
     if len(sys.argv) != 2:
         raise SystemExit(f'usage: {sys.argv[0]} EXACT_PREIMAGE')
     source = Path(sys.argv[1])
