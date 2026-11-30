@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+import { Pool } from 'pg';
 
 import { PrismaIngestionConnection } from '@social-monitor/ingestion/adapters/persistence/prisma/prisma-ingestion-connection';
 import { PrismaScanFailureQueueAdapter } from '@social-monitor/ingestion/adapters/persistence/prisma/prisma-scan-failure-queue.adapter';
@@ -23,6 +26,7 @@ async function main(): Promise<void> {
     POSTGRES_RUNTIME_POOL_MIN: '0', POSTGRES_RUNTIME_POOL_MAX: '2',
   });
   const connection = await PrismaIngestionConnection.create(config);
+  const schemaPool = new Pool({ connectionString: url, max: 1 });
   const queue = new PrismaScanFailureQueueAdapter(connection, new InMemoryMetricsRecorder(), ids);
   const command: RetryScanCommand = {
     ...scope, scanJobId: ids.generate(), interestId: ids.generate(), sourceBindingId: ids.generate(),
@@ -35,6 +39,30 @@ async function main(): Promise<void> {
     limit: 1, now: new Date(milliseconds), visibilityTimeoutSeconds: 300,
   });
   try {
+    // The workflow's disposable reliability database is materialized with
+    // prisma db push, which does not apply SQL CHECK constraints. Install the
+    // exact constraint fragment from this PR's migration when absent so this
+    // PostgreSQL E2E exercises the real rollout fence on both fresh and migrated DBs.
+    const migrationSql = readFileSync(
+      'prisma/migrations/20261130130000_scan_attempt_failure_metadata/migration.sql',
+      'utf8',
+    );
+    const constraintSql = migrationSql.match(
+      /ADD CONSTRAINT "scan_attempt_failure_metadata_object"[\\s\\S]*?;/u,
+    )?.[0];
+    assert(constraintSql, 'scan metadata migration must define the failed-only JSONB constraint');
+    const constraintState = await schemaPool.query(
+      `SELECT EXISTS (
+         SELECT 1 FROM pg_constraint
+         WHERE conname = 'scan_attempt_failure_metadata_object'
+           AND conrelid = 'public.scan_attempts'::regclass
+       ) AS present`,
+    );
+    if (constraintState.rows[0]?.present !== true) {
+      await schemaPool.query(
+        `ALTER TABLE public."scan_attempts" ${constraintSql}`,
+      );
+    }
     await runWithTenantDatabaseAccess(scope, () => queue.enqueueRetry(command));
     await runWithTenantDatabaseAccess(scope, () => queue.enqueueRetry(command));
 
@@ -146,6 +174,7 @@ async function main(): Promise<void> {
     );
     console.log('Scan retry and terminal outcome PostgreSQL claim, contention, renewal, expiry, fencing, shutdown release, scope, acknowledgement, failure metadata round-trip and clearing checks passed.');
   } finally {
+    await schemaPool.end();
     await runWithTenantDatabaseAccess(scope, () => connection.scanFailureQueueEntry.deleteMany({ where: scope }));
     await runWithTenantDatabaseAccess(scope, () => connection.$queryRaw`
       DELETE FROM scan_jobs WHERE tenant_id = ${scope.tenantId}::uuid AND workspace_id = ${scope.workspaceId}::uuid RETURNING id`);
