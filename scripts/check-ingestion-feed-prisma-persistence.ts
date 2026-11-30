@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import {
   FixedClock,
   type IdGenerator,
@@ -678,6 +679,10 @@ class FakePrismaIngestionFeedClient
         skippedDuplicates: args.update.skippedDuplicates,
         projected: args.update.projected,
         failureReason: args.update.failureReason ?? null,
+        failureMetadata:
+          args.update.failureMetadata === Prisma.DbNull
+            ? null
+            : args.update.failureMetadata ?? null,
         terminalFailure: args.update.terminalFailure ?? false,
       };
       this.attempts.set(record.scanJobId, record);
