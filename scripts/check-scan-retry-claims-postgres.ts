@@ -90,12 +90,40 @@ async function main(): Promise<void> {
     assert.equal((await queue.claimRetries(claimAt(900_001))).length, 0, 'Acknowledged work must stay removed');
     await assertScanTerminalOutcomeContention(config, scope, ids);
     const attempts = new PrismaScanAttemptRepository(connection);
+    const failureMetadata = {
+      providerKey: 'x-twitter',
+      kind: 'rate_limited',
+      retryable: true,
+      retryAfterMs: 900_000,
+      rateLimitResetAt: '2026-06-05T12:15:00.000Z',
+    } as const;
     await runWithTenantDatabaseAccess(scope, () => attempts.save(ScanAttempt.start({
       ...scope, scanJobId: command.scanJobId, sourceBindingId: command.sourceBindingId,
       attemptNumber: 1, startedAt: new Date(0),
-    }).fail({ finishedAt: new Date(1000), failureReason: 'Terminal fixture failure', terminalFailure: true })));
-    assert.equal((await runWithTenantDatabaseAccess(scope, () => attempts.findByScanJob(command)))?.toSnapshot().terminalFailure, true);
-    console.log('Scan retry and terminal outcome PostgreSQL claim, contention, renewal, expiry, fencing, shutdown release, scope and acknowledgement checks passed.');
+    }).fail({
+      finishedAt: new Date(1000),
+      failureReason: 'Terminal fixture failure',
+      terminalFailure: true,
+      failureMetadata,
+    })));
+    const persistedAttempt = await runWithTenantDatabaseAccess(scope, () => attempts.findByScanJob(command));
+    assert.equal(persistedAttempt?.toSnapshot().terminalFailure, true);
+    assert.deepEqual(
+      persistedAttempt?.toSnapshot().failureMetadata,
+      failureMetadata,
+      'provider failure metadata must survive a real PostgreSQL JSONB round-trip',
+    );
+    await runWithTenantDatabaseAccess(scope, () => attempts.save(ScanAttempt.start({
+      ...scope, scanJobId: command.scanJobId, sourceBindingId: command.sourceBindingId,
+      attemptNumber: 2, startedAt: new Date(2000),
+    })));
+    const retriedAttempt = await runWithTenantDatabaseAccess(scope, () => attempts.findByScanJob(command));
+    assert.equal(
+      retriedAttempt?.toSnapshot().failureMetadata,
+      undefined,
+      'a new attempt must clear the previous failure metadata in PostgreSQL',
+    );
+    console.log('Scan retry and terminal outcome PostgreSQL claim, contention, renewal, expiry, fencing, shutdown release, scope, acknowledgement, failure metadata round-trip and clearing checks passed.');
   } finally {
     await runWithTenantDatabaseAccess(scope, () => connection.scanFailureQueueEntry.deleteMany({ where: scope }));
     await runWithTenantDatabaseAccess(scope, () => connection.$queryRaw`
