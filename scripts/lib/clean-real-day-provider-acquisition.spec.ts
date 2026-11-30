@@ -23,6 +23,73 @@ import {
 } from "../run-reader-summary-clean-real-day-collection";
 
 describe("clean real-day provider acquisition", () => {
+  it("retries only a scheduled X rate limit with a reset inside the deadline", async () => {
+    const x = target("x-twitter");
+    const rateLimited = {
+      ...liveScan(x, 0),
+      status: "failed" as const,
+      deferredXRetryAt: Date.now() - 6_000,
+      observability: unavailableProviderCollectionObservation({
+        targetItemCount: 10, status: "failed", rateLimited: true,
+        failureKind: "rate_limited", targetWindowEndedAt: new Date(),
+      }),
+    };
+    const collectLive = jest.fn().mockResolvedValueOnce(rateLimited).mockResolvedValueOnce(liveScan(x, 10));
+    const scans = await runCleanRealDayProviderAcquisitionPlan({
+      targets: [x], closedRequestedUtcDay: false, collectLive,
+      collectDurableSnapshot: jest.fn(), waitForXReadiness: false,
+      scheduledXRetryDeadline: Date.now() + 60_000,
+    });
+    expect(collectLive).toHaveBeenCalledTimes(2);
+    expect(scans[0]).toMatchObject({ providerKey: "x-twitter", status: "succeeded", attemptCount: 2 });
+    expect(scans[0]).not.toHaveProperty("deferredXRetryAt");
+  });
+
+  it("leaves X partial when its reset exceeds the scheduled deadline", async () => {
+    const x = target("x-twitter");
+    const collectLive = jest.fn(async () => ({ ...liveScan(x, 0), status: "failed" as const,
+      deferredXRetryAt: Date.now() + 120_000,
+      observability: unavailableProviderCollectionObservation({ targetItemCount: 10,
+        status: "failed", rateLimited: true, failureKind: "rate_limited", targetWindowEndedAt: new Date() }),
+    }));
+    const scans = await runCleanRealDayProviderAcquisitionPlan({ targets: [x],
+      closedRequestedUtcDay: false, collectLive, collectDurableSnapshot: jest.fn(),
+      waitForXReadiness: false, scheduledXRetryDeadline: Date.now() + 60_000 });
+    expect(collectLive).toHaveBeenCalledTimes(1);
+    expect(scans[0]).toMatchObject({ status: "failed", attemptCount: 1 });
+  });
+
+  it.each([
+    { closedRequestedUtcDay: false, scheduledXRetryDeadline: undefined },
+    { closedRequestedUtcDay: true, scheduledXRetryDeadline: Date.now() + 60_000 },
+  ])("does not retry without a deadline or for closed dates: %o", async (options) => {
+    const x = target("x-twitter");
+    const collectLive = jest.fn(async () => ({ ...liveScan(x, 0), status: "failed" as const,
+      deferredXRetryAt: Date.now() - 6_000,
+      observability: unavailableProviderCollectionObservation({ targetItemCount: 10,
+        status: "failed", rateLimited: true, failureKind: "rate_limited", targetWindowEndedAt: new Date() }),
+    }));
+    const scans = await runCleanRealDayProviderAcquisitionPlan({ targets: [x], ...options,
+      collectLive, collectDurableSnapshot: jest.fn(), waitForXReadiness: false });
+    expect(collectLive).toHaveBeenCalledTimes(1);
+    expect(scans[0]).toMatchObject({ status: "failed", attemptCount: 1 });
+  });
+
+  it("does not perform a scheduled retry when the readiness budget is active", async () => {
+    const x = target("x-twitter");
+    const collectLive = jest.fn(async () => ({ ...liveScan(x, 0), status: "failed" as const,
+      deferredXRetryAt: Date.now() - 6_000,
+      observability: unavailableProviderCollectionObservation({ targetItemCount: 10,
+        status: "failed", rateLimited: true, failureKind: "rate_limited", targetWindowEndedAt: new Date() }),
+    }));
+    const scans = await runCleanRealDayProviderAcquisitionPlan({ targets: [x],
+      closedRequestedUtcDay: false, collectLive, collectDurableSnapshot: jest.fn(),
+      waitForXReadiness: true, scheduledXRetryDeadline: Date.now() + 60_000 });
+    expect(collectLive).toHaveBeenCalledTimes(1);
+    expect(scans[0]).toMatchObject({ status: "failed", attemptCount: 1 });
+  });
+
+
   it("does not use or advance the live cursor for a missing-only historical X run", async () => {
     const liveCursors = { findBySourceBinding: jest.fn(), save: jest.fn() };
     const runtime = buildLiveRuntime({
