@@ -18,9 +18,35 @@ describe("clean real-day collection CLI", () => {
     expect(cli.targetDiscoveryScopePredicate).toBe("");
     expect(cli.targetDiscoveryScopeValues).toEqual([]);
     expect(cli.exactDateArtifact).toBe(false);
+    expect(cli.scheduledCurrentSlot).toBe(false);
   });
 
   it("binds scheduled collection output to the production scope and requested date", () => {
+    const cli = withArgs(
+      [
+        "--update",
+        "--date",
+        "2026-08-04",
+        "--exact-date-artifact-directory",
+        "/durable/rolling-summary/collections",
+        "--production-scheduled-scope",
+      ],
+      () => readCli(),
+    );
+
+    expect(cli.outputPath).toBe(
+      "/durable/rolling-summary/collections/reader-summary-clean-real-day-collection.2026-08-04.v1.json",
+    );
+    expect(cli.exactDateArtifact).toBe(true);
+    expect(cli.scheduledCurrentSlot).toBe(true);
+    expect(cli.maintenanceScope).toEqual(readerSummaryProductionHistoryScope);
+    expect(cli.targetDiscoveryScopeValues).toEqual([
+      readerSummaryProductionHistoryScope.tenantId,
+      readerSummaryProductionHistoryScope.workspaceId,
+    ]);
+  });
+
+  it("does not enable current-slot retry for a non-current production date", () => {
     const cli = withArgs(
       [
         "--update",
@@ -32,16 +58,7 @@ describe("clean real-day collection CLI", () => {
       ],
       () => readCli(),
     );
-
-    expect(cli.outputPath).toBe(
-      "/durable/rolling-summary/collections/reader-summary-clean-real-day-collection.2026-08-25.v1.json",
-    );
-    expect(cli.exactDateArtifact).toBe(true);
-    expect(cli.maintenanceScope).toEqual(readerSummaryProductionHistoryScope);
-    expect(cli.targetDiscoveryScopeValues).toEqual([
-      readerSummaryProductionHistoryScope.tenantId,
-      readerSummaryProductionHistoryScope.workspaceId,
-    ]);
+    expect(cli.scheduledCurrentSlot).toBe(false);
   });
 
   it("rejects an unscoped production scheduled flag", () => {
