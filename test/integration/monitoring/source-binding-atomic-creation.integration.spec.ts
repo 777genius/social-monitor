@@ -13,6 +13,7 @@ import type {
 } from '@social-monitor/monitoring/ports';
 import { BIND_SOURCE_CREATION_SCOPE } from '@social-monitor/monitoring/application/contracts/source-binding-creation-commit';
 import { BindSourceUseCase } from '@social-monitor/monitoring/features/bind-source/bind-source.use-case';
+import { resolveMonitoringCapacityLimits } from '../../../libs/monitoring/interfaces/rest/monitoring-capacity-limit-provider';
 
 const tenant = tenantId('tenant-test');
 const workspace = workspaceId('workspace-test');
@@ -86,6 +87,23 @@ const fixture = async (params: {
 };
 
 describe('BindSourceUseCase', () => {
+  it('creates an eighth source by default and rejects the ninth without side effects', async () => {
+    const names = Array.from({ length: 9 }, (_, index) => `provider-${index + 1}`);
+    const profiles = Object.fromEntries(names.map((name) => [name, profile(name)]));
+    const f = await fixture({ profiles, limit: resolveMonitoringCapacityLimits({}).maxEnabledSourcesPerInterest });
+    for (const name of names.slice(0, 8)) {
+      expect(await f.useCase.execute(command(name, `bind-${name}`)))
+        .toMatchObject({ ok: true, value: { created: true } });
+    }
+    expect(await f.useCase.execute(command('provider-9', 'bind-ninth')))
+      .toMatchObject({ ok: false, error: { code: 'operation.quota_exceeded' } });
+    const stored = await f.bindings.listByInterest({ tenantId: tenant, workspaceId: workspace,
+      interestId: 'interest-1', limit: 10 });
+    expect(stored.sourceBindings).toHaveLength(8);
+    expect(f.outbox.all()).toHaveLength(8);
+    expect(f.state.receipts.size).toBe(8);
+  });
+
   it('atomically publishes a protected source binding, event and scoped receipt', async () => {
     const f = await fixture();
     const result = await f.useCase.execute(command('rss', 'bind-1', {

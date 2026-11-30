@@ -8,6 +8,7 @@ import { InMemorySourceBindingStatusChangeStore } from '../../../libs/monitoring
 import { SOURCE_BINDING_STATUS_CHANGE_SCOPE } from '../../../libs/monitoring/application/contracts/source-binding-status-change-commit';
 import { SourceBinding } from '../../../libs/monitoring/domain';
 import { ChangeSourceBindingStatusUseCase } from '../../../libs/monitoring/features/change-source-binding-status/change-source-binding-status.use-case';
+import { resolveMonitoringCapacityLimits } from '../../../libs/monitoring/interfaces/rest/monitoring-capacity-limit-provider';
 
 const tenant = tenantId('tenant-1');
 const workspace = workspaceId('workspace-1');
@@ -41,6 +42,22 @@ const fixture = () => {
 };
 
 describe('atomic source-binding pause/resume and quota parity', () => {
+  it('allows the eighth enabled source by default and refuses the ninth', async () => {
+    const f = fixture();
+    for (let index = 1; index <= 7; index++) await f.add(`enabled-${index}`);
+    await f.add('eighth', 'provider-eighth', false);
+    await f.add('ninth', 'provider-ninth', false);
+    const useCase = f.useCase(resolveMonitoringCapacityLimits({}).maxEnabledSourcesPerInterest);
+
+    const resumed = await useCase.execute(f.change('eighth', 'enabled', 'resume-eighth'));
+    expect(resumed).toMatchObject({ ok: true, value: { status: 'enabled', changed: true } });
+    const rejected = await useCase.execute(f.change('ninth', 'enabled', 'resume-ninth'));
+    expect(rejected).toMatchObject({ ok: false, error: { code: 'operation.quota_exceeded' } });
+    expect((await f.stored('ninth'))?.status).toBe('paused');
+    expect(f.outbox.all()).toHaveLength(1);
+    expect(f.state.receipts.size).toBe(1);
+  });
+
   it('commits pause and resume with one event and one receipt per actual change', async () => {
     const f = fixture();
     await f.add('one');
