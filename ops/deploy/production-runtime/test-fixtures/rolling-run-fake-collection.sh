@@ -11,7 +11,7 @@ retry_deadline=${SOCIAL_MONITOR_X_DEFERRED_RETRY_DEADLINE_MS:-}
   echo 'rolling X retry deadline is missing or invalid' >&2
   exit 64
 }
-printf 'collection-x-retry-deadline %s %s\n' "$run_id" "$retry_deadline"
+printf 'collection-x-retry-deadline %s %s\n' "$run_id" "$retry_deadline" >> "$log"
 if [[ ${SOCIAL_MONITOR_ROLLING_RUN_TEST_FAIL_COLLECTION_RUN_ID:-} == "$run_id" ]]; then
   printf 'collection-failed %s %s\n' "$run_id" "$collection_date" >> "$log"
   exit 1
