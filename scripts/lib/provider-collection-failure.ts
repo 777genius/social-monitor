@@ -95,12 +95,16 @@ export const collectionProviderFailureRetryAt = (
   if (failure?.kind !== "rate_limited" || failure.retryable !== true || !Number.isSafeInteger(now)) {
     return undefined;
   }
-  if (failure.rateLimitResetAt !== undefined) {
-    return failure.rateLimitResetAt;
+  const retryAfterAt =
+    failure.retryAfterMs === undefined
+      ? undefined
+      : now + failure.retryAfterMs;
+  const safeRetryAfterAt =
+    retryAfterAt !== undefined && Number.isSafeInteger(retryAfterAt)
+      ? retryAfterAt
+      : undefined;
+  if (failure.rateLimitResetAt !== undefined && safeRetryAfterAt !== undefined) {
+    return Math.max(failure.rateLimitResetAt, safeRetryAfterAt);
   }
-  if (failure.retryAfterMs === undefined) {
-    return undefined;
-  }
-  const retryAt = now + failure.retryAfterMs;
-  return Number.isSafeInteger(retryAt) ? retryAt : undefined;
+  return failure.rateLimitResetAt ?? safeRetryAfterAt;
 };
