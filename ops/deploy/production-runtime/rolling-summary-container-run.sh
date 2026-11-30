@@ -34,9 +34,8 @@ else
     const command = JSON.parse(fs.readFileSync("package.json", "utf8"))
       .scripts?.["run:reader-summary-clean-real-day-collection"];
     const timeout = typeof command === "string"
-      ? Number(command.match(/--timeout-ms\\s+(\\d+)/)?.[1])
-      : Number.NaN;
-    const reserveMs = 600_000;
+      ? Number(command.match(/--timeout-ms\s+(\d+)/)?.[1])
+      : Number.NaN;  const reserveMs = 600_000;
     if (!Number.isSafeInteger(timeout) || timeout <= reserveMs) process.exit(64);
     const deadline = Date.now() + timeout - reserveMs;
     if (!Number.isSafeInteger(deadline)) process.exit(64);
