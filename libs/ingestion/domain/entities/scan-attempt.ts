@@ -1,4 +1,4 @@
-import type { TenantId, WorkspaceId } from '@social-monitor/shared-kernel';
+import { normalizeJsonObject, type JsonObject, type TenantId, type WorkspaceId } from '@social-monitor/shared-kernel';
 
 export type ScanAttemptStatus = 'running' | 'succeeded' | 'failed';
 
@@ -16,6 +16,7 @@ export type ScanAttemptProps = {
   readonly skippedDuplicates: number;
   readonly projected: number;
   readonly failureReason?: string;
+  readonly failureMetadata?: JsonObject;
   readonly terminalFailure?: boolean;
 };
 
@@ -25,7 +26,7 @@ export class ScanAttempt {
   static start(
     props: Omit<
       ScanAttemptProps,
-      'status' | 'finishedAt' | 'fetched' | 'inserted' | 'skippedDuplicates' | 'projected' | 'failureReason' | 'terminalFailure'
+      'status' | 'finishedAt' | 'fetched' | 'inserted' | 'skippedDuplicates' | 'projected' | 'failureReason' | 'failureMetadata' | 'terminalFailure'
     >,
   ): ScanAttempt {
     return this.rehydrate({
@@ -44,6 +45,10 @@ export class ScanAttempt {
     return new ScanAttempt({
       ...props,
       failureReason: props.failureReason?.trim(),
+      failureMetadata:
+        props.failureMetadata === undefined
+          ? undefined
+          : normalizeJsonObject(props.failureMetadata),
     });
   }
 
@@ -63,16 +68,23 @@ export class ScanAttempt {
       skippedDuplicates: props.skippedDuplicates,
       projected: props.projected,
       failureReason: undefined,
+      failureMetadata: undefined,
       terminalFailure: false,
     });
   }
 
-  fail(props: { readonly finishedAt: Date; readonly failureReason: string; readonly terminalFailure?: boolean }): ScanAttempt {
+  fail(props: {
+    readonly finishedAt: Date;
+    readonly failureReason: string;
+    readonly failureMetadata?: JsonObject;
+    readonly terminalFailure?: boolean;
+  }): ScanAttempt {
     return ScanAttempt.rehydrate({
       ...this.props,
       status: 'failed',
       finishedAt: props.finishedAt,
       failureReason: props.failureReason,
+      failureMetadata: props.failureMetadata,
       terminalFailure: props.terminalFailure ?? false,
     });
   }
@@ -110,6 +122,9 @@ export class ScanAttempt {
 
     if (props.status === 'failed' && (props.failureReason ?? '').trim().length === 0) {
       throw new Error('Failed scan attempt must include failure reason');
+    }
+    if (props.failureMetadata !== undefined && props.status !== 'failed') {
+      throw new Error('Only failed scan attempts can carry failure metadata');
     }
     if (props.terminalFailure === true && props.status !== 'failed') {
       throw new Error('Only failed scan attempts can carry terminal failure');

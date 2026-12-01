@@ -783,6 +783,20 @@ describe("ExecuteScanUseCase", () => {
     );
 
     expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toMatchObject({
+        details: {
+          reason: "scan_failure_recorded",
+          failureMetadata: {
+            providerKey: "x-twitter",
+            kind: "rate_limited",
+            retryable: true,
+            retryAfterMs: 900_000,
+            rateLimitResetAt: "2026-06-05T12:15:00.000Z",
+          },
+        },
+      });
+    }
     const failureReason = (
       await attempts.findByScanJob({
         tenantId: tenantId("tenant-1"),
@@ -809,6 +823,50 @@ describe("ExecuteScanUseCase", () => {
         failureReason,
       }),
     ]);
+  });
+
+  it("replays terminal provider failures with their persisted failure metadata", async () => {
+    const attempts = new FakeScanAttemptRepository();
+    const failures = new FakeScanFailureQueue();
+    const reporter = new FakeScanExecutionReporter();
+    const useCase = new ExecuteScanUseCase(
+      new RateLimitedSourceFetcher(),
+      new FakeSourceItemRepository(),
+      new FakeFeedProjection(),
+      attempts,
+      new FakeScanCursorRepository(),
+      reporter,
+      failures,
+      new FakeScanLease(),
+      new SequenceIdGenerator(),
+      new FixedClock(new Date("2026-06-05T12:00:00.000Z")),
+    );
+    const command = makeExecuteScanCommand({
+      providerKey: "x-twitter",
+      scanJobId: "scan-job-rate-limited-replay",
+      attemptNumber: 1,
+      retryBudget: 3,
+    });
+
+    const first = await useCase.execute(command);
+    const persisted = (await attempts.findByScanJob(command))?.toSnapshot();
+    const replay = await useCase.execute(command);
+
+    const expectedMetadata = {
+      providerKey: "x-twitter",
+      kind: "rate_limited",
+      retryable: true,
+      retryAfterMs: 900_000,
+      rateLimitResetAt: "2026-06-05T12:15:00.000Z",
+    };
+    expect(first.ok).toBe(false);
+    expect(persisted?.failureMetadata).toEqual(expectedMetadata);
+    expect(replay).toMatchObject({
+      ok: false,
+      error: { details: { reason: "scan_failure_recorded", failureMetadata: expectedMetadata } },
+    });
+    expect(reporter.failed).toHaveLength(2);
+    expect(reporter.failed[1]).toMatchObject({ failureMetadata: expectedMetadata });
   });
 
   it("rejects execution before provider fetch when scan job is already leased", async () => {

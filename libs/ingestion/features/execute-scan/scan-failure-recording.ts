@@ -1,13 +1,14 @@
-import { DomainError, err, ok, type Result } from '@social-monitor/shared-kernel';
+import { DomainError, err, ok, type JsonObject, type Result } from '@social-monitor/shared-kernel';
 
 import type { FailedScanCommand, ScanFailureQueuePort } from '../../ports';
 
 export type ScanFailureDisposition = 'retry_scheduled' | 'dead_lettered' | 'superseded';
 
 export const recordedScanFailure = (scanJobId: string, message: string,
-  disposition: ScanFailureDisposition): DomainError =>
+  disposition: ScanFailureDisposition, failureMetadata?: JsonObject): DomainError =>
   new DomainError('external.dependency_unavailable', message, {
     scanJobId, reason: 'scan_failure_recorded', disposition,
+    ...(failureMetadata === undefined ? {} : { failureMetadata }),
   });
 
 export const recordScanFailure = async (queue: ScanFailureQueuePort,
