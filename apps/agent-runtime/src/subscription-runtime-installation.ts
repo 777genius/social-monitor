@@ -34,7 +34,7 @@ const approvedHoistedRuntimeCodeSha256 = Object.freeze({
   "@anthropic-ai/claude-agent-sdk": "68eeb7ef642c42e16cb13c3c0d00e2bc72960906e816f8e9bcb91ca7f3bbf3ae",
   "@modelcontextprotocol/sdk": "78cc5f2b2247e8618f779251e3eabcaa5461f5e95395e90e4ee9497bddc7780d",
   "ajv-formats": "444dbf1804b17fc0d114a28ee8fd89963c7084c08b5ebbd16c408b5e089727b4",
-  "zod": "4d7f8ca54064f57c6d93f09d2ce3b028f8d8884193147495f5f283a0916e124c",
+  "zod": "2448693342bd42ca59a12b7589106bd432189efc92e6b7e8195be96b9c28a113",
   "zod-to-json-schema": "e6f0b7c6dc6c820f1cdd16b9ef9a7f415190e3ee0bf190e9605f620344f0090a",
   // fast-uri 3.1.9: complete regular-file inventory of the official tarball,
   // independently verified against package-lock.json's SHA512 integrity.
