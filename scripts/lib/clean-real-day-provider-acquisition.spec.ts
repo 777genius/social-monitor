@@ -23,6 +23,163 @@ import {
 } from "../run-reader-summary-clean-real-day-collection";
 
 describe("clean real-day provider acquisition", () => {
+  it("retries only a scheduled X rate limit with a reset inside the deadline", async () => {
+    const x = target("x-twitter");
+    const rateLimited = {
+      ...liveScan(x, 0),
+      status: "failed" as const,
+      deferredXRetryAt: Date.now() - 6_000,
+      observability: unavailableProviderCollectionObservation({
+        targetItemCount: 10, status: "failed", rateLimited: true,
+        failureKind: "rate_limited", targetWindowEndedAt: new Date(),
+      }),
+    };
+    const collectLive = jest.fn().mockResolvedValueOnce(rateLimited).mockResolvedValueOnce(liveScan(x, 10));
+    const scans = await runCleanRealDayProviderAcquisitionPlan({
+      targets: [x], closedRequestedUtcDay: false, collectLive,
+      collectDurableSnapshot: jest.fn(), waitForXReadiness: false,
+      scheduledXRetryDeadline: Date.now() + 60_000,
+    });
+    expect(collectLive).toHaveBeenCalledTimes(2);
+    expect(scans[0]).toMatchObject({ providerKey: "x-twitter", status: "succeeded", attemptCount: 2 });
+    expect(scans[0]).not.toHaveProperty("deferredXRetryAt");
+  });
+
+  it("leaves X partial when its reset exceeds the scheduled deadline", async () => {
+    const x = target("x-twitter");
+    const collectLive = jest.fn(async () => ({ ...liveScan(x, 0), status: "failed" as const,
+      deferredXRetryAt: Date.now() + 120_000,
+      observability: unavailableProviderCollectionObservation({ targetItemCount: 10,
+        status: "failed", rateLimited: true, failureKind: "rate_limited", targetWindowEndedAt: new Date() }),
+    }));
+    const scans = await runCleanRealDayProviderAcquisitionPlan({ targets: [x],
+      closedRequestedUtcDay: false, collectLive, collectDurableSnapshot: jest.fn(),
+      waitForXReadiness: false, scheduledXRetryDeadline: Date.now() + 60_000 });
+    expect(collectLive).toHaveBeenCalledTimes(1);
+    expect(scans[0]).toMatchObject({ status: "failed", attemptCount: 1 });
+  });
+
+  it.each([
+    { closedRequestedUtcDay: false, scheduledXRetryDeadline: undefined },
+    { closedRequestedUtcDay: true, scheduledXRetryDeadline: Date.now() + 60_000 },
+  ])("does not retry without a deadline or for closed dates: %o", async (options) => {
+    const x = target("x-twitter");
+    const collectLive = jest.fn(async () => ({ ...liveScan(x, 0), status: "failed" as const,
+      deferredXRetryAt: Date.now() - 6_000,
+      observability: unavailableProviderCollectionObservation({ targetItemCount: 10,
+        status: "failed", rateLimited: true, failureKind: "rate_limited", targetWindowEndedAt: new Date() }),
+    }));
+    const scans = await runCleanRealDayProviderAcquisitionPlan({ targets: [x], ...options,
+      collectLive, collectDurableSnapshot: jest.fn(), waitForXReadiness: false });
+    expect(collectLive).toHaveBeenCalledTimes(1);
+    expect(scans[0]).toMatchObject({ status: "failed", attemptCount: 1 });
+  });
+
+  it("does not exceed the three-attempt budget when the third X attempt is rate-limited", async () => {
+    const x = target("x-twitter");
+    let attempt = 0;
+    const collectLive = jest.fn(async () => {
+      attempt += 1;
+      const rateLimited = attempt === 3;
+      return {
+        ...liveScan(x, 0),
+        status: "failed" as const,
+        ...(rateLimited ? { deferredXRetryAt: Date.now() - 6_000 } : {}),
+        observability: unavailableProviderCollectionObservation({
+          targetItemCount: 10,
+          status: "failed",
+          rateLimited,
+          failureKind: rateLimited ? "rate_limited" : "unavailable",
+          targetWindowEndedAt: new Date(),
+        }),
+      };
+    });
+    const scans = await runCleanRealDayProviderAcquisitionPlan({
+      targets: [x],
+      closedRequestedUtcDay: false,
+      collectLive,
+      collectDurableSnapshot: jest.fn(),
+      waitForXReadiness: false,
+      scheduledXRetryDeadline: Date.now() + 60_000,
+    });
+    expect(collectLive).toHaveBeenCalledTimes(3);
+    expect(scans[0]).toMatchObject({ status: "failed", attemptCount: 3 });
+  });
+
+  it("does not add a scheduled retry when the readiness retry budget is active", async () => {
+    jest.useFakeTimers();
+    try {
+      const x = target("x-twitter");
+      const collectLive = jest.fn(async () => ({
+        ...liveScan(x, 0),
+        status: "failed" as const,
+        deferredXRetryAt: Date.now() - 6_000,
+        observability: unavailableProviderCollectionObservation({
+          targetItemCount: 10,
+          status: "failed",
+          rateLimited: true,
+          failureKind: "rate_limited",
+          targetWindowEndedAt: new Date(),
+        }),
+      }));
+      const pending = runCleanRealDayProviderAcquisitionPlan({
+        targets: [x],
+        closedRequestedUtcDay: false,
+        collectLive,
+        collectDurableSnapshot: jest.fn(),
+        waitForXReadiness: true,
+        scheduledXRetryDeadline: Number.MAX_SAFE_INTEGER,
+      });
+      await jest.runAllTimersAsync();
+      const scans = await pending;
+      expect(collectLive).toHaveBeenCalledTimes(3);
+      expect(scans[0]).toMatchObject({ status: "failed", attemptCount: 3 });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+
+  it.each(["auth_failed", "invalid_query"] as const)(
+    "stops readiness retries on the latest %s failure even when retaining useful coverage",
+    async (failureKind) => {
+      jest.useFakeTimers();
+      try {
+        const x = target("x-twitter");
+        const collectLive = jest.fn()
+          .mockResolvedValueOnce(liveScan(x, 17))
+          .mockResolvedValueOnce({
+            ...liveScan(x, 0),
+            status: "failed" as const,
+            observability: unavailableProviderCollectionObservation({
+              targetItemCount: 10,
+              status: "failed",
+              failureKind,
+              targetWindowEndedAt: new Date(),
+            }),
+          })
+          .mockResolvedValue(liveScan(x, 29));
+        const pending = runCleanRealDayProviderAcquisitionPlan({
+          targets: [x],
+          closedRequestedUtcDay: false,
+          collectLive,
+          collectDurableSnapshot: jest.fn(),
+          waitForXReadiness: true,
+        });
+        await jest.runAllTimersAsync();
+        const scans = await pending;
+        expect(collectLive).toHaveBeenCalledTimes(2);
+        expect(scans[0]).toMatchObject({
+          status: "succeeded",
+          attemptCount: 2,
+          observability: { slo: { evaluatedItemCount: 17 } },
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
   it.each(["unknown", "unavailable"] as const)(
     "reports the later rate limit after an initial %s failure without coverage",
     async (firstKind) => {
