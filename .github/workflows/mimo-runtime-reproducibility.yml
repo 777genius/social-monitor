@@ -39,4 +39,5 @@ jobs:
         run: |
           set -euo pipefail
           umask 022
-          npm run check:subscription-runtime-mimo-rebuild
+          python3 -B scripts/lib/mimo_source_tar_modes_test.py
+          node scripts/check-vioxen-subscription-runtime-mimo-rebuild.mjs
