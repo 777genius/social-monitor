@@ -52,6 +52,8 @@ def main():
             'qualityGates': {'everyRequestedProviderSucceeded': False},
             'scans': [{'providerKey': p, 'status': 'succeeded'} for p in PROVIDERS],
         }
+        # Unavailable failures may have no retained-window count; partial_report
+        # separately exercises the positive-count evidence required for partial coverage.
         def report(provider, kind):
             value = copy.deepcopy(base)
             scan = next(row for row in value['scans'] if row['providerKey'] == provider)
