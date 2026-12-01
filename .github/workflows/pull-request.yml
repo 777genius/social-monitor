@@ -111,6 +111,7 @@ jobs:
           npx tsc -p ops/ci/tsconfig.historical-bootstrap.json
           npm run check:architecture
           npm run check:code-quality
+          python3 -B scripts/lib/mimo_source_tar_modes_test.py
           npm run check:source-line-cap
           npm run check:persistence-readiness
           npm run check:observability
