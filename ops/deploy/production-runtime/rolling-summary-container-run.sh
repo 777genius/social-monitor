@@ -25,7 +25,27 @@ if [ "${SOCIAL_MONITOR_ROLLING_CONTAINER_TEST_MODE:-0}" = 1 ]; then
   esac
   : "${SOCIAL_MONITOR_ROLLING_CONTAINER_TEST_COLLECTION_COMMAND:?test collection command is required}"
   : "${SOCIAL_MONITOR_ROLLING_CONTAINER_TEST_SUMMARY_COMMAND:?test summary command is required}"
+  x_retry_deadline_ms=${SOCIAL_MONITOR_ROLLING_CONTAINER_TEST_X_RETRY_DEADLINE_MS:?test X retry deadline is required}
+else
+  # The npm collection command has its own watchdog. Reserve ten minutes for
+  # one bounded X re-fetch and the durable artifact/receipt finalization.
+  x_retry_deadline_ms=$(node -e '
+    const fs = require("node:fs");
+    const command = JSON.parse(fs.readFileSync("package.json", "utf8"))
+      .scripts?.["run:reader-summary-clean-real-day-collection"];
+    const timeout = typeof command === "string"
+      ? Number(command.match(/--timeout-ms\s+(\d+)/)?.[1])
+      : Number.NaN;
+    const reserveMs = 600_000;
+    if (!Number.isSafeInteger(timeout) || timeout <= reserveMs) process.exit(64);
+    const deadline = Date.now() + timeout - reserveMs;
+    if (!Number.isSafeInteger(deadline)) process.exit(64);
+    process.stdout.write(String(deadline));
+  ')
 fi
+case "$x_retry_deadline_ms" in
+  ''|*[!0-9]*|0) echo 'rolling X retry deadline is invalid' >&2; exit 64 ;;
+esac
 
 mkdir -p "$collection_staging_directory"
 rm -f "$collection_staging_source" \
@@ -34,15 +54,17 @@ rm -f "$collection_staging_source" \
 
 collection_exit=0
 if [ "${SOCIAL_MONITOR_ROLLING_CONTAINER_TEST_MODE:-0}" = 1 ]; then
-  "$SOCIAL_MONITOR_ROLLING_CONTAINER_TEST_COLLECTION_COMMAND" \
-    "$collection_staging_source" "$ROLLING_COLLECTION_DATE" || collection_exit=$?
+  SOCIAL_MONITOR_X_DEFERRED_RETRY_DEADLINE_MS="$x_retry_deadline_ms" \
+    "$SOCIAL_MONITOR_ROLLING_CONTAINER_TEST_COLLECTION_COMMAND" \
+      "$collection_staging_source" "$ROLLING_COLLECTION_DATE" || collection_exit=$?
 else
-  npm run run:reader-summary-clean-real-day-collection -- \
-    --update \
-    --date "$ROLLING_COLLECTION_DATE" \
-    --production-scheduled-scope \
-    --exact-date-artifact-directory "$collection_staging_directory" \
-    --providers "$required_providers" || collection_exit=$?
+  SOCIAL_MONITOR_X_DEFERRED_RETRY_DEADLINE_MS="$x_retry_deadline_ms" \
+    npm run run:reader-summary-clean-real-day-collection -- \
+      --update \
+      --date "$ROLLING_COLLECTION_DATE" \
+      --production-scheduled-scope \
+      --exact-date-artifact-directory "$collection_staging_directory" \
+      --providers "$required_providers" || collection_exit=$?
 fi
 
 collection_validation_exit=0
