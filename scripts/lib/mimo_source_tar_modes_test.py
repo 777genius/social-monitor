@@ -6,6 +6,8 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
+from types import SimpleNamespace
 import mimo_source_tar_modes as gate
 
 def sha(p): return hashlib.sha256(p.read_bytes()).hexdigest()
@@ -56,6 +58,29 @@ class ModeGateTest(unittest.TestCase):
     def test_source_symlink(self):
         (self.source/'one').unlink();(self.source/'one').symlink_to('sub/two')
         with self.assertRaisesRegex(ValueError,'unsafe file'): self.check()
+    def test_extra_empty_directory(self):
+        (self.source/'extra').mkdir()
+        with self.assertRaisesRegex(ValueError,'directory inventory'): self.check()
+    def test_directory_symlink(self):
+        (self.source/'sub/two').unlink(); (self.source/'sub').rmdir(); (self.source/'sub').symlink_to(self.root)
+        with self.assertRaisesRegex(ValueError,'unsafe file'): self.check()
+    def test_directory_read_failure(self):
+        with mock.patch.object(gate.os,'listdir',side_effect=PermissionError('synthetic denial')):
+            with self.assertRaises(PermissionError): self.check()
+    def test_directory_identity_changes_during_walk(self):
+        original=gate.os.stat; calls=0
+        def changed(name,*args,**kwargs):
+            nonlocal calls
+            result=original(name,*args,**kwargs)
+            if name=='sub':
+                calls+=1
+                if calls==2:
+                    keys=('st_dev','st_ino','st_mode','st_size','st_mtime_ns','st_ctime_ns')
+                    values={k:getattr(result,k) for k in keys}; values['st_ino']+=1
+                    return SimpleNamespace(**values)
+            return result
+        with mock.patch.object(gate.os,'stat',side_effect=changed):
+            with self.assertRaisesRegex(ValueError,'directory changed'): self.check()
     def test_wrong_digest(self):
         with self.assertRaisesRegex(ValueError,'digest mismatch'): gate.verify(self.archive,self.manifest,self.source,'0'*64,sha(self.manifest))
     def test_oversized_archive(self):

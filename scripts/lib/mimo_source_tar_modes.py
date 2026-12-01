@@ -37,16 +37,36 @@ def verify(archive, manifest, source, archive_sha, manifest_sha):
             if len(modes)>10000: raise ValueError('member limit')
     if set(modes)!=set(spec['files']): raise ValueError('tar inventory mismatch')
     root=Path(source)
-    if not stat.S_ISDIR(root.lstat().st_mode): raise ValueError('source root')
-    found={}
-    for directory, dirs, files in os.walk(root,followlinks=False):
-        for name in dirs:
-            if not stat.S_ISDIR((Path(directory)/name).lstat().st_mode): raise ValueError('unsafe directory')
-        for name in files:
-            file=Path(directory)/name; info=file.lstat(); rel=file.relative_to(root).as_posix()
-            if not stat.S_ISREG(info.st_mode): raise ValueError('unsafe file')
-            found[rel]=stat.S_IMODE(info.st_mode)
-            if len(found)>10000: raise ValueError('file limit')
+    expected_dirs={str(parent) for name in modes for parent in PurePosixPath(name).parents if str(parent) != "."}
+    found={}; found_dirs=set()
+    fields=('st_dev','st_ino','st_mode','st_size','st_mtime_ns','st_ctime_ns')
+    def unchanged(a,b): return all(getattr(a,k)==getattr(b,k) for k in fields)
+    def walk(fd, prefix=""):
+        before=os.fstat(fd)
+        if not stat.S_ISDIR(before.st_mode): raise ValueError('unsafe directory')
+        for name in os.listdir(fd):
+            rel=prefix+name
+            info=os.stat(name,dir_fd=fd,follow_symlinks=False)
+            if stat.S_ISDIR(info.st_mode):
+                if rel not in expected_dirs or rel in found_dirs: raise ValueError('directory inventory mismatch')
+                found_dirs.add(rel)
+                child=os.open(name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
+                try:
+                    if not unchanged(info,os.fstat(child)): raise ValueError('directory changed')
+                    walk(child,rel+'/')
+                    if not unchanged(info,os.stat(name,dir_fd=fd,follow_symlinks=False)): raise ValueError('directory changed')
+                finally: os.close(child)
+            elif stat.S_ISREG(info.st_mode):
+                found[rel]=stat.S_IMODE(info.st_mode)
+                if len(found)>10000: raise ValueError('file limit')
+            else: raise ValueError('unsafe file')
+        if not unchanged(before,os.fstat(fd)): raise ValueError('directory changed')
+    fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    try:
+        before=os.fstat(fd); walk(fd)
+        if not unchanged(before,os.stat(root,follow_symlinks=False)): raise ValueError('source root changed')
+    finally: os.close(fd)
+    if found_dirs!=expected_dirs: raise ValueError('directory inventory mismatch')
     if found!=modes: raise ValueError('extracted mode inventory mismatch')
     return len(modes)
 
