@@ -222,6 +222,34 @@ describe("runTargetedProviderCollection", () => {
     expect(outcomes[0]?.result.accepted).toBe(20);
   });
 
+  it("never spends readiness retries after the immediate budget is exhausted", async () => {
+    const calls: number[] = [];
+    const waits: number[] = [];
+    const outcomes = await runTargetedProviderCollection({
+      targets: ["x-twitter"],
+      retryBudget: 2,
+      async collect(provider, attemptNumber): Promise<Result> {
+        calls.push(attemptNumber);
+        return { provider, disposition: "immediate", accepted: 0 };
+      },
+      retryDisposition: (result) => result.disposition,
+      retryPlanKey: () => "same-x-plan",
+      stopDuplicatePlanRetry: () => false,
+      readinessRetry: {
+        delaysMs: [10, 20],
+        maxTotalAttempts: 3,
+        shouldRetry: () => true,
+        wait: async (delayMs) => {
+          waits.push(delayMs);
+        },
+      },
+    });
+
+    expect(calls).toEqual([1, 2, 3]);
+    expect(waits).toEqual([]);
+    expect(outcomes[0]?.attempts).toHaveLength(3);
+  });
+
   it("uses the final readiness delay when immediate retries consumed the budget", async () => {
     const waits: number[] = [];
     const outcomes = await runTargetedProviderCollection({

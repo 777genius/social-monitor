@@ -95,12 +95,19 @@ export const collectionProviderFailureRetryAt = (
   if (failure?.kind !== "rate_limited" || failure.retryable !== true || !Number.isSafeInteger(now)) {
     return undefined;
   }
-  if (failure.rateLimitResetAt !== undefined) {
-    return failure.rateLimitResetAt;
-  }
-  if (failure.retryAfterMs === undefined) {
+  // A stale absolute reset must not shorten a still-active relative cooldown.
+  const retryAfterAt =
+    failure.retryAfterMs === undefined
+      ? undefined
+      : now + failure.retryAfterMs;
+  if (
+    failure.retryAfterMs !== undefined &&
+    (retryAfterAt === undefined || !Number.isSafeInteger(retryAfterAt))
+  ) {
     return undefined;
   }
-  const retryAt = now + failure.retryAfterMs;
-  return Number.isSafeInteger(retryAt) ? retryAt : undefined;
+  if (failure.rateLimitResetAt !== undefined && retryAfterAt !== undefined) {
+    return Math.max(failure.rateLimitResetAt, retryAfterAt);
+  }
+  return failure.rateLimitResetAt ?? retryAfterAt;
 };
