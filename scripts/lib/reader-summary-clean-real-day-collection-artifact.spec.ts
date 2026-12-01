@@ -475,8 +475,10 @@ describe("bounded X recovery artifacts", () => {
       run: { ...baseline.run, collectionDate: "2026-11-07" }, qualityGates: { source: sourcePassed }, blockingPassed: false };
     const xTarget = { providerKey: "x-twitter", config: {} };
     const close = async () => undefined;
-    const context = { process: { env: {} }, console: { log() {}, warn() {} }, Date,
+    const acquire = jest.fn(async () => [{ status: sourcePassed ? "succeeded" : "failed" }]);
+    const context = { process: { env: { SOCIAL_MONITOR_X_DEFERRED_RETRY_DEADLINE_MS: "1796070000000" } }, console: { log() {}, warn() {} }, Date,
       recalculateExisting: false, artifactOnly: false, update: true, xLateWindow: true, exactDateArtifact: true,
+      scheduledCurrentSlot: false,
       targetCollectionDate: "2026-11-07", targetPublishedWindow: syntheticReport.inputs.targetPublishedWindow,
       outputPath, maintenanceScope: undefined, providerCatchUp: false, requestedProviderKeys: ["x-twitter"],
       databaseUrl: "synthetic", collectionPolicyEvaluatedAt: new Date(), allowHistoricalProviderCollection: true,
@@ -487,13 +489,18 @@ describe("bounded X recovery artifacts", () => {
       readTargetWindowProof: async () => ({ providerCounts: {}, newestItemAtByProvider: {} }),
       planDailyProviderCatchUp: () => ({ barrierMessage: null, providerKeysToCollect: ["x-twitter"], requiredProviderKeys: ["x-twitter"] }),
       xTargetWindowAlreadyMeetsProductionPolicy: () => false, configuredProviderCollectionTargetItemCount: () => 100,
-      executeCleanRealDayProviderAcquisition: async () => [{ status: sourcePassed ? "succeeded" : "failed" }],
+      executeCleanRealDayProviderAcquisition: acquire,
       PrismaGitHubTrendingDurableSnapshotReader: class {}, readFreshWindowProof: async () => ({}),
       buildReport: () => syntheticReport, noRawSecretFragments: () => true, providerMeetsProductionBlockingPolicy: () => sourcePassed,
       isLocalDataSourceUnavailable: () => false, writeCollectionArtifactAtomically };
     try {
       const runMain = runInNewContext(`${code}\nmain`, context) as () => Promise<void>;
       await expect(runMain()).rejects.toThrow("collection gates failed");
+      expect(acquire).toHaveBeenCalledTimes(1);
+      expect(acquire).toHaveBeenCalledWith(expect.objectContaining({
+        scheduledXRetryDeadline: undefined,
+        xMissingOnly: true,
+      }));
       const written = JSON.parse(readFileSync(outputPath, "utf8"));
       expect(written.blockingPassed).toBe(false);
       expect(written.qualityGates.source).toBe(sourcePassed);
