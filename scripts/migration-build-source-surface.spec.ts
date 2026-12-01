@@ -102,6 +102,7 @@ const expectedScripts = [
   'scripts/lib/production-collection-scan-job-reporter.ts',
   'scripts/lib/provider-collection-observability.ts',
   'scripts/lib/provider-collection-failure.ts',
+  'scripts/lib/scheduled-x-deferred-retry.ts',
   'scripts/lib/provider-scan-result-selection.ts',
   'scripts/lib/quality-gates.ts',
   'scripts/lib/reader-summary-clean-real-day-collection-artifact.ts',
