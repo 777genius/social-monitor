@@ -1,4 +1,5 @@
 import { buildProviders, xCollectorConfigured } from "./clean-real-day-source-providers";
+import { collectionProviderFailureKind } from "./provider-collection-failure";
 import { ArticleContentSourceItemEnrichmentAdapter } from "@social-monitor/ingestion/adapters/enrichment/article-content-source-item-enrichment.adapter";
 import { HttpReadabilityArticleContentExtractor } from "@social-monitor/ingestion/adapters/enrichment/http-readability-article-content-extractor";
 import { ConversationUnitProjectionAdapter } from "@social-monitor/conversation/adapters/ingestion/conversation-unit-projection.adapter";
@@ -18,7 +19,6 @@ import { sourceReadinessProfiles } from "@social-monitor/ingestion/adapters/sour
 import { ExecuteScanUseCase } from "@social-monitor/ingestion/features/execute-scan/execute-scan.use-case";
 import {
   NOOP_SOURCE_CANDIDATE_MEMORY,
-  SourceFetchError,
   noopSourceItemEnrichment,
   type SourceQuery,
   type SourceRuntimeConfig,
@@ -425,9 +425,8 @@ const executeLiveTargetScan = async (
   const existingCount = missingOnlyFetcher?.skippedByScan.get(scanJobId) ?? 0;
   missingOnlyFetcher?.skippedByScan.delete(scanJobId);
   if (!result.ok) {
-    const rateLimited =
-      result.error instanceof SourceFetchError &&
-      result.error.kind === "rate_limited";
+    const failureKind = collectionProviderFailureKind(result.error, target.providerKey);
+    const rateLimited = failureKind === "rate_limited";
     return {
       providerKey: target.providerKey,
       bindingFingerprint,
@@ -444,10 +443,7 @@ const executeLiveTargetScan = async (
         ),
         status: "failed",
         rateLimited,
-        failureKind:
-          result.error instanceof SourceFetchError
-            ? result.error.kind
-            : "unknown",
+        failureKind,
         targetWindowEndedAt,
       }),
       failureFingerprint: fingerprint(message(result.error)),

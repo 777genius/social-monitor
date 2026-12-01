@@ -113,6 +113,7 @@ export type PrismaScanAttemptRecord = {
   readonly skippedDuplicates: number;
   readonly projected: number;
   readonly failureReason: string | null;
+  readonly failureMetadata?: unknown | null;
   readonly terminalFailure?: boolean;
 };
 
@@ -250,6 +251,12 @@ export const scanAttemptFromPrisma = (
     skippedDuplicates: record.skippedDuplicates,
     projected: record.projected,
     failureReason: record.failureReason ?? undefined,
+    failureMetadata:
+      typeof record.failureMetadata === "object" &&
+      record.failureMetadata !== null &&
+      !Array.isArray(record.failureMetadata)
+        ? emptyJsonObjectAsUndefined(normalizeJsonObject(record.failureMetadata))
+        : undefined,
     terminalFailure: record.terminalFailure ?? false,
   } satisfies ScanAttemptProps);
 

@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+import { Pool } from 'pg';
 
 import { PrismaIngestionConnection } from '@social-monitor/ingestion/adapters/persistence/prisma/prisma-ingestion-connection';
 import { PrismaScanFailureQueueAdapter } from '@social-monitor/ingestion/adapters/persistence/prisma/prisma-scan-failure-queue.adapter';
@@ -23,6 +26,7 @@ async function main(): Promise<void> {
     POSTGRES_RUNTIME_POOL_MIN: '0', POSTGRES_RUNTIME_POOL_MAX: '2',
   });
   const connection = await PrismaIngestionConnection.create(config);
+  const schemaPool = new Pool({ connectionString: url, min: 0, max: 1 });
   const queue = new PrismaScanFailureQueueAdapter(connection, new InMemoryMetricsRecorder(), ids);
   const command: RetryScanCommand = {
     ...scope, scanJobId: ids.generate(), interestId: ids.generate(), sourceBindingId: ids.generate(),
@@ -35,6 +39,48 @@ async function main(): Promise<void> {
     limit: 1, now: new Date(milliseconds), visibilityTimeoutSeconds: 300,
   });
   try {
+    // The workflow's disposable reliability database is materialized with
+    // prisma db push, which does not apply SQL CHECK constraints. Install the
+    // exact constraint fragment from this PR's migration when absent so this
+    // PostgreSQL E2E exercises the real rollout fence on both fresh and migrated DBs.
+    const migrationSql = readFileSync(
+      'prisma/migrations/20261130130000_scan_attempt_failure_metadata/migration.sql',
+      'utf8',
+    );
+    const constraintSql = migrationSql.match(
+      /ADD CONSTRAINT "scan_attempt_failure_metadata_object"[\s\S]*?NOT VALID;/u,
+    )?.[0];
+    const validationSql = migrationSql.match(
+      /ALTER TABLE public\."scan_attempts"\s+VALIDATE CONSTRAINT "scan_attempt_failure_metadata_object";/u,
+    )?.[0];
+    assert(constraintSql, 'scan metadata migration must define the failed-only JSONB constraint');
+    assert(validationSql, 'scan metadata migration must validate the constraint separately');
+    const constraintState = await schemaPool.query(
+      `SELECT convalidated FROM pg_constraint
+       WHERE conname = 'scan_attempt_failure_metadata_object'
+         AND conrelid = 'public.scan_attempts'::regclass`,
+    );
+    if (constraintState.rows[0] === undefined) {
+      await schemaPool.query(`ALTER TABLE public."scan_attempts" ${constraintSql}`);
+    }
+    const validationState = await schemaPool.query(
+      `SELECT convalidated FROM pg_constraint
+       WHERE conname = 'scan_attempt_failure_metadata_object'
+         AND conrelid = 'public.scan_attempts'::regclass`,
+    );
+    if (validationState.rows[0]?.convalidated !== true) {
+      await schemaPool.query(validationSql);
+    }
+    const validatedState = await schemaPool.query(
+      `SELECT convalidated FROM pg_constraint
+       WHERE conname = 'scan_attempt_failure_metadata_object'
+         AND conrelid = 'public.scan_attempts'::regclass`,
+    );
+    assert.equal(
+      validatedState.rows[0]?.convalidated,
+      true,
+      'scan failure metadata constraint must be validated after the separate transaction',
+    );
     await runWithTenantDatabaseAccess(scope, () => queue.enqueueRetry(command));
     await runWithTenantDatabaseAccess(scope, () => queue.enqueueRetry(command));
 
@@ -90,13 +136,65 @@ async function main(): Promise<void> {
     assert.equal((await queue.claimRetries(claimAt(900_001))).length, 0, 'Acknowledged work must stay removed');
     await assertScanTerminalOutcomeContention(config, scope, ids);
     const attempts = new PrismaScanAttemptRepository(connection);
+    const failureMetadata = {
+      providerKey: 'x-twitter',
+      kind: 'rate_limited',
+      retryable: true,
+      retryAfterMs: 900_000,
+      rateLimitResetAt: '2026-06-05T12:15:00.000Z',
+    } as const;
     await runWithTenantDatabaseAccess(scope, () => attempts.save(ScanAttempt.start({
       ...scope, scanJobId: command.scanJobId, sourceBindingId: command.sourceBindingId,
       attemptNumber: 1, startedAt: new Date(0),
-    }).fail({ finishedAt: new Date(1000), failureReason: 'Terminal fixture failure', terminalFailure: true })));
-    assert.equal((await runWithTenantDatabaseAccess(scope, () => attempts.findByScanJob(command)))?.toSnapshot().terminalFailure, true);
-    console.log('Scan retry and terminal outcome PostgreSQL claim, contention, renewal, expiry, fencing, shutdown release, scope and acknowledgement checks passed.');
+    }).fail({
+      finishedAt: new Date(1000),
+      failureReason: 'Terminal fixture failure',
+      terminalFailure: true,
+      failureMetadata,
+    })));
+    const persistedAttempt = await runWithTenantDatabaseAccess(scope, () => attempts.findByScanJob(command));
+    assert.equal(persistedAttempt?.toSnapshot().terminalFailure, true);
+    assert.deepEqual(
+      persistedAttempt?.toSnapshot().failureMetadata,
+      failureMetadata,
+      'provider failure metadata must survive a real PostgreSQL JSONB round-trip',
+    );
+    // Simulate an older worker updating the row without writing failure_metadata.
+    // The database constraint must reject the mixed-version state rather than
+    // leave stale rate-limit metadata on a RUNNING attempt.
+    await assert.rejects(
+      () => runWithTenantDatabaseAccess(scope, () => connection.$queryRaw`
+        UPDATE public.scan_attempts
+        SET status = 'RUNNING',
+            attempt_number = 2,
+            started_at = ${new Date(2000)},
+            finished_at = NULL,
+            failure_reason = NULL,
+            terminal_failure = false,
+            updated_at = now()
+        WHERE scan_job_id = ${command.scanJobId}::uuid
+        RETURNING scan_job_id
+      `),
+      /scan_attempt_failure_metadata_object/u,
+    );
+    const afterLegacyWrite = await runWithTenantDatabaseAccess(scope, () => attempts.findByScanJob(command));
+    assert.equal(afterLegacyWrite?.toSnapshot().status, 'failed');
+    assert.deepEqual(afterLegacyWrite?.toSnapshot().failureMetadata, failureMetadata);
+    await runWithTenantDatabaseAccess(scope, () => attempts.save(ScanAttempt.start({
+      ...scope, scanJobId: command.scanJobId, sourceBindingId: command.sourceBindingId,
+      attemptNumber: 2, startedAt: new Date(2000),
+    })));
+    const retriedAttempt = await runWithTenantDatabaseAccess(scope, () => attempts.findByScanJob(command));
+    assert.equal(retriedAttempt?.toSnapshot().status, 'running');
+    assert.equal(retriedAttempt?.toSnapshot().attemptNumber, 2);
+    assert.equal(
+      retriedAttempt?.toSnapshot().failureMetadata,
+      undefined,
+      'a new attempt must clear the previous failure metadata in PostgreSQL',
+    );
+    console.log('Scan retry and terminal outcome PostgreSQL claim, contention, renewal, expiry, fencing, shutdown release, scope, acknowledgement, failure metadata round-trip and clearing checks passed.');
   } finally {
+    await schemaPool.end();
     await runWithTenantDatabaseAccess(scope, () => connection.scanFailureQueueEntry.deleteMany({ where: scope }));
     await runWithTenantDatabaseAccess(scope, () => connection.$queryRaw`
       DELETE FROM scan_jobs WHERE tenant_id = ${scope.tenantId}::uuid AND workspace_id = ${scope.workspaceId}::uuid RETURNING id`);

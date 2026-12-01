@@ -21,6 +21,19 @@ describe("provider scan result selection", () => {
     expect(selectPreferredProviderScanResult(useful, rateLimited)).toBe(useful);
   });
 
+  it("reports the latest failure when neither attempt accepted evidence", () => {
+    const first = candidate({ label: "first-failure", accepted: 0, status: "failed" });
+    const rateLimited = candidate({
+      label: "rate-limited",
+      accepted: 0,
+      status: "failed",
+      rateLimited: true,
+    });
+
+    expect(selectPreferredProviderScanResult(first, rateLimited)).toBe(rateLimited);
+    expect(selectPreferredProviderScanResult(rateLimited, first)).toBe(first);
+  });
+
   it("prefers an attempt that meets the blocking coverage policy", () => {
     const partial = candidate({ label: "partial", accepted: 19 });
     const complete = candidate({ label: "complete", accepted: 20 });
