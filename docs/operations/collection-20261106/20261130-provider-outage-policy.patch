@@ -1,0 +1,11 @@
+--- a/usr/local/sbin/social-monitor-posts-provider-policy.sh
++++ b/usr/local/sbin/social-monitor-posts-provider-policy.sh
+@@ -507,7 +507,7 @@
+           # The retained day count must independently match the SLO observation.
+           def outage($report): . as $scan |
+             .status == "failed" and .acquisitionMode == "live_collection" and
+-            (.observability.failureKind == "unavailable" or .observability.failureKind == "unknown") and
++            (.observability.failureKind as $kind | ["unavailable", "unknown", "rate_limited", "auth_failed", "invalid_query"] | any(.[]; . == $kind)) and
+             (if .observability.coverageState == "unavailable" then true
+              elif .observability.coverageState == "partial" then
+                ($report.targetWindow.providerCounts[$scan.providerKey] | type == "number" and . > 0 and floor == .) and
