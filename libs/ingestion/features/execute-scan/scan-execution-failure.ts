@@ -24,17 +24,20 @@ export const buildScanFailureMetadata = (
     return undefined;
   }
 
+  const retryAfterMs = error.retryAfterMs;
+  const resetAt = error.rateLimitResetAt;
+  const validResetAt = resetAt instanceof Date && Number.isSafeInteger(resetAt.getTime()) && resetAt.getTime() >= 0;
   return emptyJsonObjectAsUndefined(
     normalizeJsonObject({
       providerKey: error.providerKey,
       kind: error.kind,
       retryable: error.retryable,
-      ...(error.retryAfterMs === undefined
-        ? {}
-        : { retryAfterMs: error.retryAfterMs }),
-      ...(error.rateLimitResetAt === undefined
-        ? {}
-        : { rateLimitResetAt: error.rateLimitResetAt.toISOString() }),
+      ...(typeof retryAfterMs === "number" && Number.isSafeInteger(retryAfterMs) && retryAfterMs > 0
+        ? { retryAfterMs }
+        : {}),
+      ...(validResetAt
+        ? { rateLimitResetAt: resetAt.toISOString() }
+        : {}),
     }),
   );
 };

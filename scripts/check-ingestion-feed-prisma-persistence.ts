@@ -14,7 +14,7 @@ import type {
 } from "../libs/feed/adapters/persistence/prisma/prisma-feed-client";
 import type { PrismaFeedItemRecord } from "../libs/feed/adapters/persistence/prisma/prisma-feed-records";
 import { resolveFeedPersistenceMode } from "../libs/feed/interfaces/rest/feed-provider-tokens";
-import { ScanAttempt, SourceItem } from "../libs/ingestion/domain";
+import { SourceItem } from "../libs/ingestion/domain";
 import { PrismaScanAttemptRepository } from "../libs/ingestion/adapters/persistence/prisma/prisma-scan-attempt.repository";
 import { PrismaScanCursorRepository } from "../libs/ingestion/adapters/persistence/prisma/prisma-scan-cursor.repository";
 import { PrismaSourceItemRepository } from "../libs/ingestion/adapters/persistence/prisma/prisma-source-item.repository";
@@ -35,6 +35,7 @@ import { updateFakeSourceItem } from "./support/update-fake-source-item";
 import { createScanFailureQueueFixture } from './support/scan-failure-queue-fixture';
 import { assert, assertThrows } from
   "./support/check-ingestion-feed-prisma-persistence-assertions";
+import { assertScanAttemptPersistence } from "./support/check-ingestion-scan-attempt-persistence";
 
 const clock = new FixedClock(new Date("2026-06-07T00:00:00.000Z"));
 const tenant = tenantId("00000000-0000-7000-8000-000000000101");
@@ -135,7 +136,7 @@ async function main(): Promise<void> {
     new InMemoryMetricsRecorder(),
     ids,
   );
-  const scanAttempts = new PrismaScanAttemptRepository(prisma);
+  const scanAttempts = new PrismaScanAttemptRepository(prisma, () => null);
   const scanLeases = new PrismaScanLeaseAdapter(prisma, ids);
   const firstItem = makeSourceItem({
     id: "00000000-0000-7000-8000-000000000301",
@@ -376,48 +377,7 @@ async function main(): Promise<void> {
     deadLetter.failureReason === "provider exhausted retry budget",
     "scan failure queue dead letter reason must round-trip",
   );
-  const startedAttempt = ScanAttempt.start({
-    scanJobId: "00000000-0000-7000-8000-000000000405",
-    tenantId: tenant,
-    workspaceId: workspace,
-    sourceBindingId,
-    attemptNumber: 1,
-    startedAt: clock.now(),
-  });
-  await scanAttempts.save(startedAttempt);
-  const runningAttempt = await scanAttempts.findByScanJob({
-    tenantId: tenant,
-    workspaceId: workspace,
-    scanJobId: startedAttempt.toSnapshot().scanJobId,
-  });
-  assert(
-    runningAttempt?.toSnapshot().status === "running",
-    "scan attempt must persist running state",
-  );
-
-  await scanAttempts.save(
-    startedAttempt.succeed({
-      finishedAt: new Date("2026-06-07T00:00:05.000Z"),
-      fetched: 2,
-      inserted: 1,
-      skippedDuplicates: 1,
-      projected: 2,
-    }),
-  );
-  const completedAttempt = await scanAttempts.findByScanJob({
-    tenantId: tenant,
-    workspaceId: workspace,
-    scanJobId: startedAttempt.toSnapshot().scanJobId,
-  });
-  const completedAttemptSnapshot = completedAttempt?.toSnapshot();
-  assert(
-    completedAttemptSnapshot?.status === "succeeded",
-    "scan attempt must persist terminal state",
-  );
-  assert(
-    completedAttemptSnapshot.inserted === 1,
-    "scan attempt counters must round-trip",
-  );
+  await assertScanAttemptPersistence(scanAttempts, { tenantId: tenant, workspaceId: workspace, sourceBindingId }, clock.now());
 
   const lease = await scanLeases.acquire({
     tenantId: tenant,
@@ -629,6 +589,13 @@ class FakePrismaIngestionFeedClient
         skippedDuplicates: args.update.skippedDuplicates,
         projected: args.update.projected,
         failureReason: args.update.failureReason ?? null,
+        failureMetadata:
+          args.update.failureMetadata !== null &&
+          typeof args.update.failureMetadata === "object" &&
+          !Array.isArray(args.update.failureMetadata) &&
+          Object.getPrototypeOf(args.update.failureMetadata) === Object.prototype
+            ? args.update.failureMetadata
+            : null,
         terminalFailure: args.update.terminalFailure ?? false,
       };
       this.attempts.set(record.scanJobId, record);

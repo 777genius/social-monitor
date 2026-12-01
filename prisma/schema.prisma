@@ -670,6 +670,7 @@ model ScanAttempt {
   skippedDuplicates Int               @default(0) @map("skipped_duplicates")
   projected         Int               @default(0)
   failureReason     String?           @map("failure_reason")
+  failureMetadata   Json?             @map("failure_metadata") @db.JsonB
   terminalFailure   Boolean           @default(false) @map("terminal_failure")
   updatedAt         DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
 

@@ -126,6 +126,7 @@ export const POSTGRES_DIRECT_CONSTRUCTION_INVENTORY = `
       scripts/check-reader-summary-weekly-daily-certifications-postgres.ts:Pool
       scripts/check-reader-summary-weekly-execution-receipt-postgres.ts:Pool
       scripts/check-reader-summary-weekly-production-postgres.ts:Pool
+      scripts/check-scan-retry-claims-postgres.ts:Pool
       scripts/check-source-query-planner-real-binding-canary.ts:Pool
       scripts/check-summary-feedback-calibration-report.ts:Pool
       scripts/check-summary-memory-product-loop.ts:Pool

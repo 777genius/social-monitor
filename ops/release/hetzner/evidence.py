@@ -4,6 +4,62 @@ import time
 from prisma_history import summarize, timestamp
 from contract import DIGEST, digest, fresh, require
 
+REVIEW_CAAF_BASE = 'd5e94b4264112583235b42fe2fd9fa1450b2af50'
+REVIEW_CAAF_HEAD = 'caaf5570abd8755f2d6d3b0ed134f5091838b6e9'
+REVIEW_CAAF_DIGEST = 'sha256:677ead07ee1f51c7a586b3fe9e1d921a48cd269ca5d1e9d84582ad0d451bdefd'
+REVIEW_CAAF_PATHS = frozenset((
+    '.github/workflows/pull-request.yml',
+    'Dockerfile',
+    'docs/operations/collection-20261106/20261129-current-slot-x-rate-limit.patch',
+    'docs/operations/collection-20261106/README.md',
+    'docs/operations/collection-20261106/verify-20261129-patch.py',
+    'libs/ingestion/adapters/persistence/prisma/prisma-source-item-batch-writer.ts',
+    'libs/ingestion/adapters/persistence/prisma/prisma-source-item.insert-only.spec.ts',
+    'libs/ingestion/adapters/persistence/prisma/prisma-source-item.repository.ts',
+    'libs/ingestion/features/execute-scan/source-engagement-sample-coordinator.spec.ts',
+    'libs/ingestion/features/execute-scan/source-engagement-sample-coordinator.ts',
+    'libs/ingestion/ports/source-item-repository.port.ts',
+    'ops/ci/jest-inventory-exclusions.txt',
+    'ops/release/hetzner/cohort_controller.py',
+    'ops/release/hetzner/cohort_exact_relay_test.py',
+    'ops/release/hetzner/cohort_wire.py',
+    'ops/release/hetzner/contract.py',
+    'ops/release/hetzner/controller.py',
+    'ops/release/hetzner/evidence.py',
+    'ops/release/hetzner/exact_migration_coordinator.py',
+    'ops/release/hetzner/exact_migration_coordinator_test.py',
+    'ops/release/hetzner/exact_migration_fence.py',
+    'ops/release/hetzner/exact_migration_fence_test.py',
+    'ops/release/hetzner/exact_migration_identity.py',
+    'ops/release/hetzner/exact_migration_identity_test.py',
+    'ops/release/hetzner/exact_migration_journal.py',
+    'ops/release/hetzner/exact_migration_journal_test.py',
+    'ops/release/hetzner/exact_migration_policy.py',
+    'ops/release/hetzner/exact_migration_policy_test.py',
+    'ops/release/hetzner/exact_migration_runner.py',
+    'ops/release/hetzner/exact_migration_runner_test.py',
+    'ops/release/hetzner/exact_migration_wire.py',
+    'ops/release/hetzner/exact_migration_wire_test.py',
+    'ops/release/hetzner/host_denial_codes.json',
+    'ops/release/hetzner/install.py',
+    'ops/release/hetzner/operator-adapter',
+    'ops/release/hetzner/operator_adapter.py',
+    'ops/release/hetzner/operator_adapter_test.py',
+    'ops/release/hetzner/operator_exact_migration_test.py',
+    'ops/release/hetzner/operator_github.py',
+    'ops/release/hetzner/operator_restore.py',
+    'ops/release/hetzner/operator_restore_test.py',
+    'ops/release/hetzner/review_exact_migration_test.py',
+    'scripts/lib/clean-real-day-provider-acquisition.spec.ts',
+    'scripts/lib/clean-real-day-provider-acquisition.ts',
+    'scripts/lib/x-historical-missing-only.postgres.spec.ts',
+    'scripts/lib/x-historical-missing-only.spec.ts',
+    'scripts/lib/x-historical-missing-only.ts',
+    'scripts/migration-build-source-surface.spec.ts',
+    'scripts/run-reader-summary-clean-real-day-collection.ts',
+))
+
+
 WORKER_README = 'apps/agent-runtime/README.md'
 PACKAGE_CHECK = 'check:source-live-certification-evidence'
 
@@ -252,7 +308,8 @@ def backend_compatibility(evidence, revisions, candidate, snapshot):
         reviews = (('reviewed_231421', REVIEW_BASE, REVIEW_DIGEST, REVIEW_PATHS),
                    ('reviewed_746', REVIEW_746_BASE, REVIEW_746_DIGEST, REVIEW_746_PATHS),
                    ('reviewed_767', REVIEW_767_BASE, REVIEW_767_DIGEST, REVIEW_767_PATHS),
-                   ('reviewed_764', REVIEW_764_BASE, REVIEW_764_DIGEST, REVIEW_764_PATHS))
+                   ('reviewed_764', REVIEW_764_BASE, REVIEW_764_DIGEST, REVIEW_764_PATHS),
+                   ('reviewed_caaf', REVIEW_CAAF_BASE, REVIEW_CAAF_DIGEST, REVIEW_CAAF_PATHS))
         for field, expected_base, expected_digest, expected_paths in reviews:
             proof = delta.get(field)
             if proof is None:
