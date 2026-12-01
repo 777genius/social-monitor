@@ -40,7 +40,7 @@
     "check:production-release-preflight": "bash ops/deploy/production-release-preflight.sh",
     "check:credential-secret-runtime-flow": "node scripts/run-with-timeout.mjs --timeout-ms 60000 --node-options --max-old-space-size=768 -- ts-node -r tsconfig-paths/register scripts/check-credential-secret-runtime-flow.ts && node --test scripts/lib/credential-secret-rotation-policy.test.mjs && node scripts/check-credential-secret-runtime-flow.mjs",
     "check:cross-process-scheduler": "node scripts/run-with-timeout.mjs --timeout-ms 60000 --node-options --max-old-space-size=1024 -- ts-node -r tsconfig-paths/register scripts/check-cross-process-scheduler-smoke.ts",
-    "check:dependencies": "node scripts/check-dependencies.mjs",
+    "check:dependencies": "node --test scripts/brace-expansion-compatibility.test.mjs && node scripts/check-dependencies.mjs",
     "check:delivery-persistence": "node scripts/run-with-timeout.mjs --timeout-ms 60000 --node-options --max-old-space-size=1024 -- ts-node -r tsconfig-paths/register scripts/check-delivery-prisma-persistence.ts",
     "check:delivery-workflow-postgres": "node scripts/run-with-timeout.mjs --timeout-ms 60000 --node-options --max-old-space-size=1024 -- ts-node -r tsconfig-paths/register scripts/check-delivery-workflow-postgres.ts",
     "check:interest-creation-postgres": "node scripts/run-with-timeout.mjs --timeout-ms 90000 --node-options --max-old-space-size=1024 -- ts-node -r tsconfig-paths/register scripts/check-interest-creation-postgres.ts",
@@ -441,7 +441,6 @@
     },
     "@prisma/dev": "0.24.17",
     "browserslist": "4.28.8",
-    "brace-expansion": "5.0.12",
     "deepmerge-ts": "8.0.2",
     "hono": "4.13.23",
     "fast-uri": "3.1.9",
@@ -450,6 +449,15 @@
     "multer": "2.5.0",
     "mysql2": "3.24.2",
     "socket.io-parser": "4.2.7",
-    "tar": "7.5.22"
+    "tar": "7.5.22",
+    "minimatch@3": {
+      "brace-expansion": "1.1.22"
+    },
+    "minimatch@9": {
+      "brace-expansion": "2.1.8"
+    },
+    "minimatch@10": {
+      "brace-expansion": "5.0.12"
+    }
   }
 }
