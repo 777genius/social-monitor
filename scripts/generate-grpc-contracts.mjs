@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const protoRoot = join(projectRoot, 'libs/contracts/grpc');
 const outputRoot = join(projectRoot, 'libs/contracts/generated/grpc');
-const protoc = join(projectRoot, 'node_modules/.bin/grpc_tools_node_protoc');
+const protoc = join(projectRoot, 'node_modules/protoc/protoc.cjs');
 const tsProtoPlugin = join(projectRoot, 'node_modules/.bin/protoc-gen-ts_proto');
 const protoFiles = [
   join(protoRoot, 'agent_runtime/v1/agent_runtime.proto'),
@@ -59,7 +59,7 @@ function runGeneration(targetRoot) {
     ...protoFiles,
   ];
 
-  const result = spawnSync(protoc, args, {
+  const result = spawnSync(process.execPath, [protoc, ...args], {
     cwd: projectRoot,
     stdio: 'inherit',
   });
