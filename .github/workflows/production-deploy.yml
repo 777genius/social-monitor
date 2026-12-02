@@ -286,6 +286,7 @@ jobs:
           READER_SUMMARY_PUBLICATION_TEST_ADMIN_DATABASE_URL: postgresql://social_monitor_publication_ci_admin:social_monitor_local_password@127.0.0.1:5432/social_monitor_publication_ci_admin
         run: |
           set -euo pipefail
+          python3 scripts/rebuild-security-vendors.py
           npm ci
           npm run prisma:generate
           npm run check:reader-summary-publication-postgres
@@ -325,6 +326,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 scripts/rebuild-security-vendors.py
           npm ci
           npm run prisma:generate
           npm run build
@@ -398,6 +400,7 @@ jobs:
               fi
             fi
           fi
+          python3 scripts/rebuild-security-vendors.py
           npm ci
           bash ops/deploy/production-release-a-transition.sh validate "$GITHUB_SHA"
           source ops/deploy/deploy-control-bridge-lib.sh

@@ -40,7 +40,7 @@
     "check:production-release-preflight": "bash ops/deploy/production-release-preflight.sh",
     "check:credential-secret-runtime-flow": "node scripts/run-with-timeout.mjs --timeout-ms 60000 --node-options --max-old-space-size=768 -- ts-node -r tsconfig-paths/register scripts/check-credential-secret-runtime-flow.ts && node --test scripts/lib/credential-secret-rotation-policy.test.mjs && node scripts/check-credential-secret-runtime-flow.mjs",
     "check:cross-process-scheduler": "node scripts/run-with-timeout.mjs --timeout-ms 60000 --node-options --max-old-space-size=1024 -- ts-node -r tsconfig-paths/register scripts/check-cross-process-scheduler-smoke.ts",
-    "check:dependencies": "node scripts/check-dependencies.mjs",
+    "check:dependencies": "python3 scripts/rebuild-security-vendors.py && python3 scripts/test-rebuild-security-vendors.py && node scripts/check-dependencies.mjs",
     "check:delivery-persistence": "node scripts/run-with-timeout.mjs --timeout-ms 60000 --node-options --max-old-space-size=1024 -- ts-node -r tsconfig-paths/register scripts/check-delivery-prisma-persistence.ts",
     "check:delivery-workflow-postgres": "node scripts/run-with-timeout.mjs --timeout-ms 60000 --node-options --max-old-space-size=1024 -- ts-node -r tsconfig-paths/register scripts/check-delivery-workflow-postgres.ts",
     "check:interest-creation-postgres": "node scripts/run-with-timeout.mjs --timeout-ms 90000 --node-options --max-old-space-size=1024 -- ts-node -r tsconfig-paths/register scripts/check-interest-creation-postgres.ts",
@@ -423,7 +423,9 @@
     "ts-proto": "^2.11.8",
     "tsconfig-paths": "^4.2.0",
     "typescript": "npm:@typescript/typescript6@6.0.2",
-    "typescript-eslint": "^8.48.0"
+    "typescript-eslint": "^8.48.0",
+    "engine.io-client": "file:vendor/engine.io-client-6.6.8+social.monitor.2.tgz",
+    "@mapbox/node-pre-gyp": "file:vendor/mapbox-node-pre-gyp-2.0.3+social.monitor.3.tgz"
   },
   "engines": {
     "node": ">=24.21.0 <25"
@@ -450,6 +452,11 @@
     "multer": "2.5.0",
     "mysql2": "3.24.2",
     "socket.io-parser": "4.2.7",
-    "tar": "7.5.22"
+    "tar": "8.0.5",
+    "engine.io-client": "$engine.io-client",
+    "socket.io-adapter": "2.5.9",
+    "engine.io": "6.6.13",
+    "@mapbox/node-pre-gyp": "$@mapbox/node-pre-gyp",
+    "ws": "8.23.1"
   }
 }

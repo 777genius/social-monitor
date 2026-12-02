@@ -68,7 +68,8 @@ const checkoutStep = (full = false) => ({ uses: checkout, with: {
   ref: '${{ github.sha }}', 'persist-credentials': false, ...(full ? { 'fetch-depth': 0 } : {}),
 } });
 const nodeStep = (cache = true) => ({ uses: node, with: { 'node-version': '24.22.3', ...(cache ? { cache: 'npm' } : {}) } });
-const setup = (full = false) => [checkoutStep(full), nodeStep(), { run: 'npm ci' }, { run: 'npm run prisma:generate' }];
+const vendorVerify = { run: 'python3 scripts/rebuild-security-vendors.py' };
+const setup = (full = false) => [checkoutStep(full), nodeStep(), vendorVerify, { run: 'npm ci' }, { run: 'npm run prisma:generate' }];
 // Exact authenticated, nonroot, runner-only prerequisite; no shard-specific admission.
 const nativePg18 = [
   "set -euo pipefail",
@@ -179,7 +180,7 @@ export function backendUnitShardingViolations(source) {
   }
   const jobs = scoped.projected.jobs ?? {};
   jobChecks(jobs.security_contracts, 'security_contracts', 'Security and public contracts', [
-    { uses: checkout }, nodeStep(), { run: 'npm ci' }, { run: 'npm run prisma:generate' },
+    { uses: checkout }, nodeStep(), vendorVerify, { run: 'npm ci' }, { run: 'npm run prisma:generate' },
     { run: ['set -euo pipefail', ...[
       'secrets', 'dependencies', 'runtime-profile-guards', 'auth-boundary', 'user-auth-boundary',
       'read-api-key-scope', 'write-api-key-scope', 'security-final-sweep', 'backend-ops-readiness',
@@ -217,6 +218,17 @@ export function backendUnitShardingViolations(source) {
     { run: proof },
   ], errors, ['needs', 'if'], 10, ciVmRunner);
   for (const [id, job] of Object.entries(jobs)) {
+    for (const [index, step] of (job?.steps ?? []).entries()) {
+      if (typeof step.run === 'string' && /\bnpm ci\b/u.test(step.run)) {
+        const previous = job.steps[index - 1];
+        if (!previous || previous.run !== vendorVerify.run || previous.if !== step.if ||
+            previous['continue-on-error'] !== undefined || previous.env !== undefined ||
+            previous['working-directory'] !== undefined || previous.shell !== undefined ||
+            Object.keys(previous).some((key) => !['name', 'run', 'if'].includes(key))) {
+          errors.push(`${id}: exact security vendor verification must immediately precede npm ci`);
+        }
+      }
+    }
     if (!['backend_unit', 'production_runtime'].includes(id) && [job?.['runs-on']].flat().includes('ubuntu-slim')) {
       errors.push(`${id}: only the lightweight backend_unit and production_runtime aggregates may use ubuntu-slim`);
     }

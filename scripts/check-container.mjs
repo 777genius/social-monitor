@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { checkVendorDockerfiles } from './ci/review-ci/security-vendor-docker-contract.mjs';
 
 const policyPath = 'ops/security/container-release-policy.json';
 const packagePath = 'package.json';
 const policy = JSON.parse(readFileSync(policyPath, 'utf8'));
 const packageJson = JSON.parse(readFileSync(packagePath, 'utf8'));
-const violations = [];
+const violations = [...checkVendorDockerfiles()];
 
 if (policy.schemaVersion !== 1) {
   violations.push(`${policyPath}: schemaVersion must be 1`);

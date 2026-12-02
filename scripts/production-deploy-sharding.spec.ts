@@ -31,7 +31,7 @@ function check(text: string) {
         with: { 'node-version': '24.22.3', cache: 'npm' } },
       { name: 'Prepare the same backend source and generated dependencies', if: condition,
         env: { DATABASE_URL: 'postgresql://fixture:social_monitor_local_password@127.0.0.1:5432/fixture' },
-        run: 'set -euo pipefail\ntest "$(git rev-parse HEAD)" = "$GITHUB_SHA"\nnpm ci\nnpm run prisma:generate\nnpm run build\n' },
+        run: 'set -euo pipefail\ntest "$(git rev-parse HEAD)" = "$GITHUB_SHA"\npython3 scripts/rebuild-security-vendors.py\nnpm ci\nnpm run prisma:generate\nnpm run build\n' },
       { name: 'Test affected backend modules', if: condition,
         env: { BACKEND_BASE: '${{ needs.plan.outputs.backend_base }}' }, run: affectedCommand },
     ],

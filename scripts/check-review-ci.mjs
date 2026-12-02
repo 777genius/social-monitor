@@ -33,11 +33,11 @@ export function releaseGateCiViolations(source, assets) {
       job.env !== undefined ||
       doc.defaults !== undefined || job.defaults !== undefined ||
       !Array.isArray(steps)) return fail;
-  const checkout = steps[0], gate = steps[1], node = steps[2], install = steps[3];
-  const prisma = steps[4], hetzner = steps[5], proof = steps[6], join = steps[7];
+  const checkout = steps[0], gate = steps[1], node = steps[2], vendor = steps[3], install = steps[4];
+  const prisma = steps[5], hetzner = steps[6], proof = steps[7], join = steps[8];
   const safe = (step, keys) => step && Object.keys(step).every((key) => keys.includes(key)) &&
     (step.shell === undefined || step.shell === "bash");
-  if (steps.length !== 8 ||
+  if (steps.length !== 9 ||
       !safe(checkout, ["name", "uses", "with"]) ||
       checkout.uses !== "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10" ||
       Object.keys(checkout.with ?? {}).length !== 2 ||
@@ -49,7 +49,7 @@ export function releaseGateCiViolations(source, assets) {
       !safe(node, ["name", "uses", "with"]) ||
       node.uses !== "actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e" ||
       Object.keys(node.with ?? {}).length !== 2 || node.with?.["node-version"] !== "24.22.3" || node.with?.cache !== "npm" ||
-      ![install, prisma, hetzner, proof].every((step) => safe(step, ["name", "run", "shell"])) ||
+      ![vendor, install, prisma, hetzner, proof].every((step) => safe(step, ["name", "run", "shell"])) ||
       !safe(join, ["name", "run", "shell", "env"]) || Object.keys(join.env ?? {}).length !== 1 ||
       join.env?.NODE_OPTIONS !== "--max-old-space-size=4096" ||
       /\$\{\{\s*secrets\./u.test(JSON.stringify({ env: doc.env, job }))) return fail;
@@ -97,7 +97,7 @@ export function releaseGateCiViolations(source, assets) {
     "node --test scripts/ci/*.test.mjs",
   ];
   const launch = "node --experimental-strip-types ops/ci/static-quality-runner.mts <<'STATIC_QUALITY'";
-  if (!exactShell(gate.run, expected) || !exactShell(install.run, ["npm ci"]) ||
+  if (!exactShell(gate.run, expected) || !exactShell(vendor.run, ["python3 scripts/rebuild-security-vendors.py"]) || !exactShell(install.run, ["npm ci"]) ||
       !exactShell(prisma.run, ["npm run prisma:generate"]) ||
       !exactShell(hetzner.run, ["set -euo pipefail", "npm run check:hetzner-release-typecheck", "npm run check:hetzner-release-tests"]) ||
       !exactShell(proof.run, ["set -euo pipefail", "npx tsc -p ops/ci/tsconfig.static-quality.json",

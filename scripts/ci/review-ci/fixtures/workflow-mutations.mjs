@@ -1,5 +1,7 @@
 // Each label states the CI regression the mutated workflow must reject.
 export const unitMutations = [
+  ['security vendor verification removed', (w) => { const s = w.jobs.security_contracts.steps; s.splice(s.findIndex((x) => x.run === 'python3 scripts/rebuild-security-vendors.py'), 1); }],
+  ['security vendor verification masked', (w) => { w.jobs.static_quality.steps.find((x) => x.run === 'python3 scripts/rebuild-security-vendors.py')['continue-on-error'] = true; }],
   // Regression: drafts run only the light lane; ready_for_review must still start the heavy jobs.
   ['heavy shards run on draft pull requests', (w) => delete w.jobs.backend_unit_shards.if],
   ['heavy build runs on draft pull requests', (w) => delete w.jobs.backend_build_contracts.if],
