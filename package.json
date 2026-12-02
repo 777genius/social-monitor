@@ -362,7 +362,8 @@
     "check:live-telegram-preview": "node scripts/run-with-timeout.mjs --timeout-ms 90000 --node-options --max-old-space-size=1024 -- ts-node -r tsconfig-paths/register scripts/check-live-telegram-preview.ts",
     "run:telegram-channel-collection": "node scripts/run-with-timeout.mjs --timeout-ms 180000 --node-options --max-old-space-size=512 -- ts-node -r tsconfig-paths/register scripts/run-telegram-channel-collection.ts",
     "typecheck": "node node_modules/@typescript/native/bin/tsc -p tsconfig.json --noEmit",
-    "check:typescript-toolchain": "node --experimental-strip-types --test scripts/ci/typescript7-config-contract.test.ts"
+    "check:typescript-toolchain": "node --experimental-strip-types --test scripts/ci/typescript7-config-contract.test.ts",
+    "check:reader-summary-outbox-integration": "node scripts/check-reader-summary-outbox-integration.mjs"
   },
   "dependencies": {
     "@agent-teams/account-gateway": "file:vendor/account-gateway/agent-teams-account-gateway-0.1.0-gm08-c610c95.tgz",

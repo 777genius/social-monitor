@@ -9,6 +9,8 @@ import {
 } from '@social-monitor/platform-events/adapters/rabbitmq';
 import { monitoringScanQueueRabbitMqOptions } from '@social-monitor/monitoring/interfaces/rest/monitoring-scan-queue.providers';
 import { deliveryCommandQueueOptions } from '@social-monitor/delivery/interfaces/rest/delivery-command-queue-options';
+import { resolveSummaryRabbitMqJobQueueOptions } from '@social-monitor/summary/interfaces/rest/summary-provider-tokens';
+import { commandRelayPublisher, lazyQueuePublisher } from './command-relay-publisher';
 import { OutboxDispatcher } from '@social-monitor/platform-events';
 import { resolvePostgresRuntimePoolConfig } from '@social-monitor/platform-persistence';
 import {
@@ -103,10 +105,10 @@ import { ScanCommandRelayLoop } from './scan-command-relay-loop';
         channel: RabbitMqQueueChannelPort,
       ) => {
         const deliveryPublisher = new RabbitMqQueuePublisher(channel, deliveryCommandQueueOptions(process.env), new SystemClock());
+        const readerSummaryPublisher = lazyQueuePublisher(() => new RabbitMqQueuePublisher(channel, resolveSummaryRabbitMqJobQueueOptions(process.env), new SystemClock()));
         return new CommandOutboxDispatcher(
           outbox,
-          { publish: (command) => command.commandType === 'delivery.attempt.send'
-              ? deliveryPublisher.publish(command) : publisher.publish(command) },
+          commandRelayPublisher({monitoring:publisher, delivery:deliveryPublisher, readerSummary:readerSummaryPublisher}),
           new CryptoIdGenerator(),
           new SystemClock(),
         );

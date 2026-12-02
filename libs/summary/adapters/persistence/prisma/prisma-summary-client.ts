@@ -238,6 +238,7 @@ export type PrismaSummaryClient = PrismaConversationClient &
           readonly id: string;
           readonly tenantId?: string | null;
           readonly workspaceId?: string | null;
+          readonly messageKind?: 'EVENT' | 'COMMAND';
           readonly eventType: string;
           readonly schemaVersion: number;
           readonly payload: Readonly<Record<string, unknown>>;
