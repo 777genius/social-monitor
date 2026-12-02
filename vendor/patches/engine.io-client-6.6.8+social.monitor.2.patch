@@ -1,0 +1,8 @@
+--- a/package/package.json
++++ b/package/package.json
+@@ -5 +5 @@
+-  "version": "6.6.8",
++  "version": "6.6.8+social.monitor.2",
+@@ -58 +58 @@
+-    "ws": "~8.21.0",
++    "ws": "^8.23.1",
