@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile, lstat } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,9 +40,12 @@ try {
   assert.equal(spec.archiveSha256, sourceSha);
   const source = join(scratch, "source"), overlay = join(scratch, "overlay"), stage = join(scratch, "stage"), output = join(scratch, "packed");
   for (const path of [source, overlay, stage, output]) await mkdir(path);
-  await extract(sourceTar, source);
+  await extract(sourceTar, source, true);
   assert.deepEqual(await inventory(source), spec.files);
-  for (const [name, mode] of Object.entries(spec.modes)) assert.equal((await lstat(join(source, name))).mode & 0o777, mode);
+  // Verify extracted modes and full inventory against the SHA-pinned source tar.
+  assert.equal(run("python3", ["-I", "-B", join(root, "scripts/lib/mimo_source_tar_modes.py"),
+    sourceTar, sourceManifestPath, source, sourceSha, sourceManifestSha]).trim(),
+  `SOURCE_MODES_VERIFIED files=${Object.keys(spec.files).length}`);
   assert.equal(sha(await readFile(join(source, "package-lock.json"))), spec.lockSha256);
   const oldArchive = join(vendor, "vioxen-subscription-runtime-0.1.0-main.40-sm-mimo.8.tgz");
   assert.equal(sha(await readFile(oldArchive)), overlaySha);
@@ -109,11 +112,11 @@ async function inventory(base) {
   await walk(base); return Object.fromEntries(Object.entries(files).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
 }
 function digest(files) { return sha(Buffer.from(Object.entries(files).map(([name, pin]) => `${name}\0${pin}\n`).join(""))); }
-async function extract(path, destination) {
+async function extract(path, destination, preserveModes = false) {
   const names = run("tar", ["-tzf", path]).trim().split("\n");
   assert.equal(new Set(names).size, names.length);
   for (const name of names) assert.ok(name && !name.startsWith("/") && !name.split("/").includes(".."));
-  run("tar", ["-xzf", path, "-C", destination]);
+  run("tar", ["-xzf", path, "-C", destination, ...(preserveModes ? ["-p"] : [])]);
 }
 async function buildEnvironment(path) {
   const home = join(path, "home"), cache = join(path, "cache"), tmp = join(path, "tmp");

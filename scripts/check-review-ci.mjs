@@ -92,7 +92,8 @@ export function releaseGateCiViolations(source, assets) {
     "npm --prefix scripts/readme-preview ci --ignore-scripts",
     "npm --prefix scripts/readme-preview run typecheck",
     "npx eslint .", "npx tsc --noEmit", "npx tsc -p ops/ci/tsconfig.historical-bootstrap.json",
-    "npm run check:architecture", "npm run check:code-quality", "npm run check:source-line-cap",
+    "npm run check:architecture", "npm run check:code-quality", "python3 -B scripts/lib/mimo_source_tar_modes_test.py",
+    "npm run check:source-line-cap",
     "npm run check:persistence-readiness", "npm run check:observability", "npm run check:review-ci",
     "node --test scripts/ci/*.test.mjs",
   ];
