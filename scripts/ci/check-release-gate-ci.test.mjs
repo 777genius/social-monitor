@@ -163,7 +163,7 @@ for (const [label, mutate] of [
     [`optional static ${command}`, replace(command, `${command} || true`)],
   ]),
   ['scans moved after fixture-creating Node tests', replace('npx eslint .', 'node --test scripts/ci/*.test.mjs')],
-  ...[2, 3, 4, 5, 6].flatMap((index) => [
+  ...[2, 3, 4, 5, 6, 7].flatMap((index) => [
     [`missing prerequisite step ${index}`, (w) => w.jobs.static_quality.steps.splice(index, 1)],
     [`optional prerequisite step ${index}`, (w) => w.jobs.static_quality.steps[index].if = false],
     [`startup injection step ${index}`, (w) => w.jobs.static_quality.steps[index].env = { BASH_ENV: 'evil.sh' }],
@@ -172,7 +172,7 @@ for (const [label, mutate] of [
     'node --experimental-strip-types --test ops/ci/static-quality-runner.test.mts',
     'node --test scripts/ci/check-release-gate-ci.test.mjs'].map((command) => [
     `missing pre-join proof ${command}`, (w) => {
-      const step = w.jobs.static_quality.steps[6];
+      const step = w.jobs.static_quality.steps[7];
       assert.ok(step.run.includes(command)); step.run = step.run.replace(`${command}\n`, '');
     },
   ]),

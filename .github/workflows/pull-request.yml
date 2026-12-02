@@ -76,6 +76,9 @@ jobs:
           node-version: '24.22.3'
           cache: npm
 
+      - name: Verify security vendor archives before installation
+        run: python3 scripts/rebuild-security-vendors.py
+
       - name: Install exact dependencies
         run: npm ci
 
@@ -166,6 +169,9 @@ jobs:
             echo "tier=full" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Verify security vendor archives before installation
+        run: python3 scripts/rebuild-security-vendors.py
+
       - name: Install exact dependencies
         run: npm ci
 
@@ -226,6 +232,10 @@ jobs:
         with:
           node-version: '24.22.3'
           cache: npm
+
+      - name: Verify security vendor archives before installation
+        if: needs.security_contracts.outputs.tier == 'full'
+        run: python3 scripts/rebuild-security-vendors.py
 
       - name: Install exact dependencies
         if: needs.security_contracts.outputs.tier == 'full'
@@ -345,6 +355,9 @@ jobs:
         with:
           node-version: '24.22.3'
           cache: npm
+
+      - name: Verify security vendor archives before installation
+        run: python3 scripts/rebuild-security-vendors.py
 
       - name: Install exact dependencies
         run: npm ci
@@ -493,6 +506,9 @@ jobs:
           node-version: '24.22.3'
           cache: npm
 
+      - name: Verify security vendor archives before installation
+        run: python3 scripts/rebuild-security-vendors.py
+
       - name: Install exact dependencies
         run: npm ci
 
@@ -546,6 +562,9 @@ jobs:
         with:
           node-version: '24.22.3'
           cache: npm
+
+      - name: Verify security vendor archives before installation
+        run: python3 scripts/rebuild-security-vendors.py
 
       - name: Install exact dependencies
         run: npm ci
@@ -654,6 +673,9 @@ jobs:
           node-version: '24.22.3'
           cache: npm
 
+      - name: Verify security vendor archives before installation
+        run: python3 scripts/rebuild-security-vendors.py
+
       - name: Install exact dependencies
         run: npm ci
 
@@ -698,6 +720,9 @@ jobs:
         with:
           node-version: '24.22.3'
           cache: npm
+
+      - name: Verify security vendor archives before installation
+        run: python3 scripts/rebuild-security-vendors.py
 
       - name: Install exact dependencies
         run: npm ci
@@ -744,6 +769,9 @@ jobs:
         with:
           node-version: '24.22.3'
           cache: npm
+
+      - name: Verify security vendor archives before installation
+        run: python3 scripts/rebuild-security-vendors.py
 
       - name: Install exact dependencies
         run: npm ci

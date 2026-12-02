@@ -171,3 +171,78 @@ test('E2E Jest launch preserves native ESM and the existing test selection', () 
   assert.match(config, /transformIgnorePatterns: \['\/node_modules\/'\]/u);
   assert.match(config, /workerIdleMemoryLimit: '1GiB'/u);
 });
+
+test('native compiler workflow verifies security forks before npm ci without bypasses', () => {
+  const source = readFileSync('.github/workflows/typescript7-configuration.yml', 'utf8');
+  const good = yaml.load(source, { schema: yaml.JSON_SCHEMA });
+  const check = (workflow) => {
+    const jobs = Object.values(workflow.jobs ?? {});
+    const installs = jobs.flatMap((job) => job.steps ?? []).filter((step) =>
+      typeof step.run === 'string' && /\bnpm ci\b/u.test(step.run));
+    return installs.length === 1 && installs[0].run === 'npm ci --ignore-scripts --no-audit --no-fund' &&
+      jobs.every((job) => (job.steps ?? []).every((step, i, steps) => {
+      if (typeof step.run !== 'string' || !/\bnpm ci\b/u.test(step.run)) return true;
+      const previous = steps[i - 1];
+      return previous?.run === 'python3 scripts/rebuild-security-vendors.py' &&
+        previous.if === undefined && previous['continue-on-error'] === undefined &&
+        Object.keys(previous).every((key) => ['name', 'run'].includes(key));
+    }));
+  };
+  assert.ok(check(good));
+  const steps = Object.values(good.jobs).find((job) => job.steps?.some((step) => /\bnpm ci\b/u.test(step.run ?? ''))).steps;
+  const index = steps.findIndex((step) => /\bnpm ci\b/u.test(step.run ?? ''));
+  const previous = steps[index - 1];
+  steps.splice(index - 1, 1);
+  assert.equal(check(good), false);
+  steps.splice(index - 1, 0, { ...previous, 'continue-on-error': true });
+  assert.equal(check(good), false);
+});
+
+test('Socket.IO resolves the reviewed engine.io-client fork and its range accepts the version', async () => {
+  const { createRequire } = await import('node:module');
+  const require = createRequire(import.meta.url);
+  const root = createRequire(join(process.cwd(), 'package.json'));
+  const socket = createRequire(root.resolve('socket.io-client/package.json'));
+  const rootEngine = root.resolve('engine.io-client/package.json');
+  const socketEngine = socket.resolve('engine.io-client/package.json');
+  const manifest = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8'));
+  const version = JSON.parse(readFileSync(rootEngine, 'utf8')).version;
+  const socketManifest = JSON.parse(readFileSync(root.resolve('socket.io-client/package.json'), 'utf8'));
+  assert.equal(manifest.overrides['engine.io-client'], '$engine.io-client');
+  assert.match(manifest.devDependencies['engine.io-client'], /^file:vendor\//u);
+  assert.equal(socketEngine, rootEngine);
+  assert.equal(require('semver').satisfies(version, socketManifest.dependencies['engine.io-client']), true);
+});
+
+test('production workflow verifies security forks before each root npm install', () => {
+  const source = readFileSync('.github/workflows/production-deploy.yml', 'utf8');
+  const check = (text) => {
+    const workflow = yaml.load(text, { schema: yaml.JSON_SCHEMA });
+    const installs = Object.values(workflow.jobs ?? {}).flatMap((job) => job.steps ?? [])
+      .filter((step) => typeof step.run === 'string' && /^\s*npm ci\s*$/mu.test(step.run));
+    return installs.length === 3 && installs.every((step) => {
+      const lines = step.run.trim().split('\n');
+      const at = lines.findIndex((line) => line.trim() === 'npm ci');
+      return lines[0].trim() === 'set -euo pipefail' && at > 0 &&
+        lines[at - 1].trim() === 'python3 scripts/rebuild-security-vendors.py' &&
+        step['continue-on-error'] === undefined;
+    });
+  };
+  assert.ok(check(source));
+  assert.equal(check(source.replace('python3 scripts/rebuild-security-vendors.py\n          npm ci', 'npm ci')), false);
+  assert.equal(check(source.replace('python3 scripts/rebuild-security-vendors.py\n          npm ci', 'python3 scripts/rebuild-security-vendors.py || true\n          npm ci')), false);
+});
+
+test('both image builds enforce the pinned security verification stage', async () => {
+  const { vendorDockerViolations } = await import('./security-vendor-docker-contract.mjs');
+  for (const path of ['Dockerfile', 'ops/nomad/api.Dockerfile']) {
+    const source = readFileSync(path, 'utf8');
+    assert.deepEqual(vendorDockerViolations(source), []);
+    for (const mutation of [
+      source.replace('COPY --from=security-vendor-verification /security-vendor-verified /security-vendor-verified', ''),
+      source.replace('python3 scripts/rebuild-security-vendors.py && touch', 'true && touch'),
+      source.replace('RUN --network=none python3 scripts/rebuild-security-vendors.py', 'RUN python3 scripts/rebuild-security-vendors.py'),
+      source.replace('sha256:ae14d4ce8771606477a81446e7ef429edd6762305fc50c84507c1041fa8285d1', 'sha256:' + '0'.repeat(64)),
+    ]) assert.notDeepEqual(vendorDockerViolations(mutation), []);
+  }
+});

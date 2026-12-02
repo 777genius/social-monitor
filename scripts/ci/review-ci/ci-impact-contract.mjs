@@ -45,7 +45,7 @@ export function projectScopedBackendWorkflow(workflow) {
     id: "select", shell: "bash", env: { PR_BASE_REF: "${{ github.base_ref }}" }, run: SELECT_SCRIPT + "\n",
   };
   if (!security || !exact(security.outputs, { tier: "${{ steps.select.outputs.tier }}" }) ||
-      !Array.isArray(security.steps) || security.steps.length !== 6 ||
+      !Array.isArray(security.steps) || security.steps.length !== 7 ||
       !exact(security.steps[0], { name: "Check out the review commit", uses: checkoutAction,
         with: { "fetch-depth": 0, "persist-credentials": false } }) ||
       !exact(security.steps[2], expectedSelector)) {
@@ -58,8 +58,8 @@ export function projectScopedBackendWorkflow(workflow) {
   }
 
   const shards = jobs.backend_unit_shards;
-  if (!shards || !Array.isArray(shards.steps) || shards.steps.length !== 10) {
-    fail("six-shard wrapper must contain a scope receipt and nine original steps");
+  if (!shards || !Array.isArray(shards.steps) || shards.steps.length !== 11) {
+    fail("six-shard wrapper must contain a scope receipt and ten original steps");
   } else {
     const receipt = shards.steps[0];
     if (!exact(receipt, {

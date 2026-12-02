@@ -25,8 +25,9 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 DOCKERFILE = (REPO / "Dockerfile").read_text()
-INSTRUCTIONS = DOCKERFILE.replace("\\\n", " ").splitlines()
-COPIES = [shlex.split(line)[1:] for line in INSTRUCTIONS if line.startswith("COPY ")]
+APP_DOCKERFILE = "FROM node:24.22.3-bookworm-slim AS app\n" + DOCKERFILE.split(" AS app\n", 1)[1]
+INSTRUCTIONS = APP_DOCKERFILE.replace("\\\n", " ").splitlines()
+COPIES = [shlex.split(line)[1:] for line in INSTRUCTIONS if line.startswith("COPY ") and not line.startswith("COPY --from=")]
 SOURCES = [part for copy in COPIES for part in copy[:-1] if not part.startswith("--")]
 RSS_SEP24_SCRIPTS = ("import-rss-sep24-verified", "recover-rss-sep24-verified")
 GIB = 1024 ** 3
@@ -62,13 +63,13 @@ def context(root):
 
 
 def offline_dockerfile(base):
-    prefix, runtime = DOCKERFILE.split("RUN npm ci\n", 1)
+    prefix, runtime = APP_DOCKERFILE.split("RUN npm ci\n", 1)
     # Legacy builds support resource limits but not COPY --chmod. Reuse only
     # the manifests validated in the base image; all source copies stay exact.
     manifests = "COPY --chmod=0644 package.json package-lock.json ./"
     assert manifests in prefix.splitlines(), "manifest COPY contract changed"
     copies = "\n".join(line for line in prefix.splitlines()
-                       if line.startswith("COPY ") and line != manifests)
+                       if line.startswith("COPY ") and not line.startswith("COPY --from=") and line != manifests)
     return (f"FROM {base} AS app\nWORKDIR /app\nUSER root\n{copies}\n{runtime}"
             # COPY preserves the root-owned source-context mode 0600.
             "\nCOPY apps/agent-runtime/bin/reader-promotion-v2-canary-contract.cjs "
@@ -77,6 +78,14 @@ def offline_dockerfile(base):
 
 def remove_test_image(image_id):
     run(["docker", "image", "rm", "--no-prune", image_id])
+
+
+def assert_daily_copy_contract(daily):
+    expected = [f"COPY --chown=node:node {name} /app/{name}"
+                for name in ("scripts", "ops", "test", "docs")]
+    actual = [line for line in daily.splitlines() if line.startswith("COPY ")]
+    if actual != expected:
+        raise AssertionError("unexpected daily COPY instruction")
 
 
 class LocalPermissions(unittest.TestCase):
@@ -96,7 +105,7 @@ class LocalPermissions(unittest.TestCase):
         self.assertNotIn("RUN npm ci", generated)
         self.assertIn(DOCKERFILE.split("RUN npm ci\n", 1)[1], generated)
         for line in INSTRUCTIONS:
-            if line.startswith("COPY ") and "package.json package-lock.json" not in line:
+            if line.startswith("COPY ") and not line.startswith("COPY --from=") and "package.json package-lock.json" not in line:
                 self.assertIn(line, generated.replace("\\\n", " "))
 
     def test_public_asset_modes_from_restrictive_context(self):
@@ -137,9 +146,9 @@ class LocalPermissions(unittest.TestCase):
         self.assertEqual(hashlib.sha256(daily.encode()).hexdigest(), digest)
         self.assertTrue(daily.startswith("FROM social-monitor-prod-intelligence-worker:latest\n"))
         self.assertTrue(daily.endswith("USER node\n"))
-        self.assertEqual([line for line in daily.splitlines() if line.startswith("COPY ")],
-                         [f"COPY --chown=node:node {name} /app/{name}"
-                          for name in ("scripts", "ops", "test", "docs")])
+        assert_daily_copy_contract(daily)
+        with self.assertRaisesRegex(AssertionError, "unexpected daily COPY"):
+            assert_daily_copy_contract(daily + "COPY --from=untrusted /src /app/src\n")
 
 
 def image_regression(base):

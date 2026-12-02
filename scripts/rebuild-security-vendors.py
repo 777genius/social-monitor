@@ -4,6 +4,7 @@ import base64
 import hashlib
 import io
 import json
+import re
 import struct
 import sys
 import tarfile
@@ -35,7 +36,6 @@ def apply_patch(files, patch):
         output, at = [], 0
         i += 2
         while i < len(lines) and lines[i].startswith('@@ '):
-            import re
             match = re.fullmatch(r'@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@[^\n]*\n', lines[i])
             if not match:
                 raise ValueError('invalid hunk')

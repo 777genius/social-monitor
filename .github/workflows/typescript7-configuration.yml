@@ -42,6 +42,9 @@ jobs:
           node-version: '24.22.3'
           cache: npm
 
+      - name: Verify security vendor archives before installation
+        run: python3 scripts/rebuild-security-vendors.py
+
       - name: Install the locked native compiler and compatibility APIs
         run: npm ci --ignore-scripts --no-audit --no-fund
 

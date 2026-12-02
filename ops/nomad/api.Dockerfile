@@ -3,6 +3,14 @@
 # tokens, module wiring for health reporting), so the full `apps` tree is
 # required at build time even though only the API entrypoint runs here; the
 # runtime image itself carries no other app's server code invoked at startup.
+# Offline, digest-pinned verifier; the final runtime does not contain Python.
+FROM python:3.13-slim@sha256:ae14d4ce8771606477a81446e7ef429edd6762305fc50c84507c1041fa8285d1 AS security-vendor-verification
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY vendor ./vendor
+COPY scripts/rebuild-security-vendors.py ./scripts/rebuild-security-vendors.py
+RUN --network=none python3 scripts/rebuild-security-vendors.py && touch /security-vendor-verified
+
 FROM node:24.22.3-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS app
 
 WORKDIR /app
@@ -14,6 +22,7 @@ RUN apt-get update \
 
 COPY --chmod=0644 package.json package-lock.json ./
 COPY vendor ./vendor
+COPY --from=security-vendor-verification /security-vendor-verified /security-vendor-verified
 RUN npm ci
 
 COPY tsconfig.json tsconfig.build.json ./
