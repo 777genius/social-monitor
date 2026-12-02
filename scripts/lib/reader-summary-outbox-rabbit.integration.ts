@@ -13,7 +13,7 @@ const socket=process.env.TEST_READER_SUMMARY_PG_SOCKET;
 if(!socket || !socket.includes('TEST-reader-summary-')) throw Error('Synthetic PostgreSQL socket required');
 const database=process.env.TEST_READER_SUMMARY_PG_DB;
 if(!database || !/^test_reader_summary_[a-z0-9_]+$/u.test(database)) throw Error('Synthetic PostgreSQL database required');
-const connectionString=`postgresql://test_summary_runtime:TEST-synthetic-only@localhost:5432/${database}?host=${socket}`;
+const connectionString=`postgresql://test_summary_runtime:password@localhost:5432/${database}?host=${socket}`;
 const scope={tenantId:'efefefef-0000-4000-8000-000000000001',workspaceId:'efefefef-0000-4000-8000-000000000002'};
 test('API provider creates command in outbox and actual relay reaches reader queue',async()=>{
  const env=process.env;env.DATABASE_URL=connectionString;env.POSTGRES_RUNTIME_PROCESS='daily-runner';env.POSTGRES_RUNTIME_POOL_MIN='0';env.POSTGRES_RUNTIME_POOL_MAX='2';env.RABBITMQ_READER_SUMMARY_QUEUE='TEST.reader-summary.execute';env.RABBITMQ_COMMAND_EXCHANGE='TEST.summary.commands';

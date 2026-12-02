@@ -7,8 +7,8 @@ if(!socket || !socket.includes('TEST-reader-summary-')) throw Error('Synthetic P
 const database=process.env.TEST_READER_SUMMARY_PG_DB;
 if(!database || !/^test_reader_summary_[a-z0-9_]+$/u.test(database)) throw Error('Synthetic PostgreSQL database required');
 const grant={start:'2026-11-30T22:00:00.000Z',end:'2026-12-01T22:00:00.000Z'};
-const connectionString=`postgresql://test_summary_runtime:TEST-synthetic-only@localhost:5432/${database}?host=${socket}`;
-const connect=async()=>{const c=new Client({host:socket,user:'postgres',password:'TEST-synthetic-only',database});await c.connect();return c};
+const connectionString=`postgresql://test_summary_runtime:password@localhost:5432/${database}?host=${socket}`;
+const connect=async()=>{const c=new Client({host:socket,user:'postgres',password:'password',database});await c.connect();return c};
 test('typed UoW atomically persists ordinary request quota job and command outbox',async()=>{
  const {TransactionalReaderSummaryRequest}=await import('@social-monitor/summary/adapters/composition/transactional-reader-summary-request');
  const {PrismaReaderSummaryRequestUnitOfWork}=await import('@social-monitor/summary/adapters/composition/prisma-reader-summary-request-unit-of-work');

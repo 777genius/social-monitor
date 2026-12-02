@@ -22,9 +22,9 @@ mounts.push('--mount',`type=bind,src=${tmp},dst=${tmp}`);
 
 const psql=(database,sql)=>docker(['exec','-i',pg,'psql','-U','postgres','-d',database,'-v','ON_ERROR_STOP=1'],{input:sql});
 const nodeRun=(database,args)=>{
- const env={DATABASE_URL:`postgresql://postgres:TEST-synthetic-only@localhost:5432/${database}?host=${socket}`,
+ const env={DATABASE_URL:`postgresql://postgres:password@localhost:5432/${database}?host=${socket}`,
   TEST_READER_SUMMARY_PG_SOCKET:socket,TEST_READER_SUMMARY_PG_DB:database,
-  TEST_READER_SUMMARY_AMQP_URL:`amqp://TESTuser:TESTpass@${rabbit}:5672`,PRISMA_SCHEMA_ENGINE_BINARY:join(root,'node_modules/@prisma/engines/schema-engine-debian-openssl-3.0.x'),NODE_OPTIONS:'--experimental-vm-modules'};
+  TEST_READER_SUMMARY_AMQP_URL:`amqp://TESTuser:password@${rabbit}:5672`,PRISMA_SCHEMA_ENGINE_BINARY:join(root,'node_modules/@prisma/engines/schema-engine-debian-openssl-3.0.x'),NODE_OPTIONS:'--experimental-vm-modules'};
  const options=Object.entries(env).flatMap(([key,value])=>['-e',`${key}=${value}`]);
  return docker(['run','--rm','--pull=never','--network',network,'--memory','768m','--cpus','2',...mounts,'-w',root,...options,'--entrypoint',`${tmp}/node`,images[0],...args],{stdio:'inherit'});
 };
@@ -32,14 +32,14 @@ try{
  if(!existsSync(join(root,'prisma/generated/client/client.ts')))throw Error('Run npm run prisma:generate before the isolated gate');
  docker(['info','--format','{{.ServerVersion}}']);for(const image of images)docker(['image','inspect',image]);
  try{docker(['network','create','--internal',network])}catch{let created=false;for(let i=60;i<100;i++){try{docker(['network','create','--internal','--subnet',`198.18.${i}.0/24`,network]);created=true;break}catch{/* Try another isolated range. */}}if(!created)throw Error('Cannot allocate isolated Docker network')}
- docker(['run','-d','--pull=never','--name',pg,'--network','none','--tmpfs','/var/lib/postgresql/data:rw,size=512m','--mount',`type=bind,src=${socket},dst=/var/run/postgresql`,'--memory','512m','-e','POSTGRES_PASSWORD=TEST-synthetic-only',images[0]]);
- docker(['run','-d','--pull=never','--name',rabbit,'--network',network,'--memory','768m','--cpus','1','--tmpfs','/var/lib/rabbitmq:rw,size=128m','-e','RABBITMQ_DEFAULT_USER=TESTuser','-e','RABBITMQ_DEFAULT_PASS=TESTpass','-e','RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS=+S 2:2',images[1]]);
+ docker(['run','-d','--pull=never','--name',pg,'--network','none','--tmpfs','/var/lib/postgresql/data:rw,size=512m','--mount',`type=bind,src=${socket},dst=/var/run/postgresql`,'--memory','512m','-e','POSTGRES_PASSWORD=password',images[0]]);
+ docker(['run','-d','--pull=never','--name',rabbit,'--network',network,'--memory','768m','--cpus','1','--tmpfs','/var/lib/rabbitmq:rw,size=128m','-e','RABBITMQ_DEFAULT_USER=TESTuser','-e','RABBITMQ_DEFAULT_PASS=password','-e','RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS=+S 2:2',images[1]]);
  for(const [container,command] of [[pg,['pg_isready','-U','postgres']],[rabbit,['rabbitmq-diagnostics','-q','ping']],[rabbit,['rabbitmq-diagnostics','-q','check_running']],[rabbit,['rabbitmq-diagnostics','-q','check_port_connectivity']]]){
   let ready=false;for(let i=0;i<60;i++){try{docker(['exec',container,...command]);ready=true;break}catch{await new Promise(r=>setTimeout(r,1000))}}
   if(!ready){const state=docker(['inspect','--format','{{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}',container]).trim();let logs='';try{logs=docker(['logs','--tail','30',container])}catch{/* Diagnostics are best effort. */}throw Error(`Synthetic container ${container} did not become ready: ${state}\n${logs}`);}
  }
  docker(['create','--name',nodeImage,images[2]]);docker(['cp',`${nodeImage}:/usr/local/bin/node`,`${tmp}/node`]);docker(['rm',nodeImage]);
- psql('postgres',"CREATE ROLE social_monitor_tenant_system_runtime NOLOGIN; CREATE ROLE test_summary_runtime LOGIN PASSWORD 'TEST-synthetic-only' NOSUPERUSER NOBYPASSRLS; GRANT social_monitor_tenant_system_runtime TO test_summary_runtime;");
+ psql('postgres',"CREATE ROLE social_monitor_tenant_system_runtime NOLOGIN; CREATE ROLE test_summary_runtime LOGIN PASSWORD 'password' NOSUPERUSER NOBYPASSRLS; GRANT social_monitor_tenant_system_runtime TO test_summary_runtime;");
  for(let i=0;i<tests.length;i++){
   const database=`test_reader_summary_${id}_${i}`;psql('postgres',`CREATE DATABASE ${database}`);
   nodeRun(database,['./node_modules/prisma/build/index.js','db','push']);

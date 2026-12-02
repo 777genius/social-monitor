@@ -17,10 +17,10 @@ const socket=process.env.TEST_READER_SUMMARY_PG_SOCKET;
 if(!socket || !socket.includes('TEST-reader-summary-')) throw Error('Synthetic PostgreSQL socket required');
 const database=process.env.TEST_READER_SUMMARY_PG_DB;
 if(!database || !/^test_reader_summary_[a-z0-9_]+$/u.test(database)) throw Error('Synthetic PostgreSQL database required');
-const url=`postgresql://test_summary_runtime:TEST-synthetic-only@localhost:5432/${database}?host=${socket}`;
+const url=`postgresql://test_summary_runtime:password@localhost:5432/${database}?host=${socket}`;
 test('legacy stale claim redelivery can invoke fake provider twice while first outcome is unknown',async()=>{
  const t=tenantId('12121212-2222-4222-8222-222222222222'),w=workspaceId('34343434-2222-4222-8222-222222222222'),id=randomUUID();
- const admin=new Client({host:socket,user:'postgres',password:'TEST-synthetic-only',database});await admin.connect();
+ const admin=new Client({host:socket,user:'postgres',password:'password',database});await admin.connect();
  const db=await PrismaSummaryConnection.create(defaultPostgresRuntimePoolConfig(url,'daily-runner'));const jobs=new PrismaReaderSummaryJobRepository(db);const clock=new SystemClock();
  const requestedAt=clock.now();const period=resolveReaderSummaryPeriod({cadence:'custom',now:requestedAt,period:{startedAt:new Date('2026-11-30T22:00:00Z'),endedAt:new Date('2026-12-01T22:00:00Z'),timezone:'Europe/Kyiv'}});
  const job=ReaderSummaryJob.request({id,tenantId:t,workspaceId:w,scope:{type:'workspace'},period,idempotencyKey:'TEST-stale-'+id,requestedAt,selectionStrategy:'legacy_v2'});
@@ -43,7 +43,7 @@ test('legacy stale claim redelivery can invoke fake provider twice while first o
 test('V3 provider-start fence returns running on duplicate and marks stale unknown terminal without second fake provider call',async()=>{
  const {PrismaReaderSummaryV3Preflight}=await import('@social-monitor/summary/adapters/persistence/prisma/prisma-reader-summary-v3-preflight');
  const t=tenantId('12121212-3333-4333-8333-333333333333'),w=workspaceId('34343434-3333-4333-8333-333333333333'),id=randomUUID();
- const admin=new Client({host:socket,user:'postgres',password:'TEST-synthetic-only',database});await admin.connect();
+ const admin=new Client({host:socket,user:'postgres',password:'password',database});await admin.connect();
  const db=await PrismaSummaryConnection.create(defaultPostgresRuntimePoolConfig(url,'daily-runner'));const jobs=new PrismaReaderSummaryJobRepository(db);const clock=new SystemClock();
  const requestedAt=clock.now();const period=resolveReaderSummaryPeriod({cadence:'daily',now:requestedAt,period:{startedAt:new Date('2026-11-30T22:00:00Z'),endedAt:new Date('2026-12-01T22:00:00Z'),timezone:'Europe/Kyiv'}});
  const job=ReaderSummaryJob.request({id,tenantId:t,workspaceId:w,scope:{type:'workspace'},period,idempotencyKey:'TEST-v3-'+id,requestedAt,selectionStrategy:'jev_primary_v3'});
@@ -75,7 +75,7 @@ test('real V3 initial preparation claim provider marker and stale recovery avoid
  const {PrismaReaderSummaryV3Preflight}=await import('@social-monitor/summary/adapters/persistence/prisma/prisma-reader-summary-v3-preflight');
  const {readerSummaryWorkspaceManifestSha256}=await import('@social-monitor/summary/domain');
  const t=tenantId('12121212-5555-4555-8555-555555555555'),w=workspaceId('34343434-5555-4555-8555-555555555555'),interest='45454545-5555-4555-8555-555555555555',id=randomUUID();
- const admin=new Client({host:socket,user:'postgres',password:'TEST-synthetic-only',database});await admin.connect();
+ const admin=new Client({host:socket,user:'postgres',password:'password',database});await admin.connect();
  const db=await PrismaSummaryConnection.create(defaultPostgresRuntimePoolConfig(url,'daily-runner'));const jobs=new PrismaReaderSummaryJobRepository(db);const clock=new SystemClock();
  await admin.query("INSERT INTO tenants(id,slug,name,updated_at) VALUES ($1,'TEST-v3-tenant2','TEST',clock_timestamp())",[t]);
  await admin.query("INSERT INTO workspaces(id,tenant_id,slug,name,updated_at) VALUES ($1,$2,'TEST-v3-workspace','TEST',clock_timestamp())",[w,t]);
@@ -109,7 +109,7 @@ test('real V3 initial preparation claim provider marker and stale recovery avoid
 test('Rabbit redelivers after SIGKILL to a replacement process whose poller handles stale V3 work',async()=>{
  const {spawn}=await import('node:child_process');
  const t=tenantId('12121212-7777-4777-8777-777777777777'),w=workspaceId('34343434-7777-4777-8777-777777777777'),interest='45454545-7777-4777-8777-777777777777',id=randomUUID();
- const admin=new Client({host:socket,user:'postgres',password:'TEST-synthetic-only',database});
+ const admin=new Client({host:socket,user:'postgres',password:'password',database});
  let db:PrismaSummaryConnection|undefined;let channel:AmqplibRabbitMqChannel|undefined;const children:ReturnType<typeof spawn>[]=[];
  const stop=async(child:ReturnType<typeof spawn>)=>{if(child.exitCode===null&&child.signalCode===null){const done=new Promise<void>(resolve=>child.once('exit',()=>resolve()));child.kill('SIGKILL');await done}};
  try{

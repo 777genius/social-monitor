@@ -14,7 +14,7 @@ import { ExecuteReaderSummaryJobCommandHandler } from '@social-monitor/summary/i
 import { readerSummaryWorkspaceManifestSha256,type ReaderSummaryJob } from '@social-monitor/summary/domain';
 const socket=process.env.TEST_READER_SUMMARY_PG_SOCKET,database=process.env.TEST_READER_SUMMARY_PG_DB,t=process.env.TEST_TENANT,w=process.env.TEST_WORKSPACE,id=process.env.TEST_JOB,interest=process.env.TEST_INTEREST;
 if(!socket?.includes('TEST-reader-summary-')||!database?.startsWith('test_reader_summary_')||!t||!w||!id||!interest)throw Error('Synthetic child input required');
-const url=`postgresql://test_summary_runtime:TEST-synthetic-only@localhost:5432/${database}?host=${socket}`;
+const url=`postgresql://test_summary_runtime:password@localhost:5432/${database}?host=${socket}`;
 async function main(){
  const db=await PrismaSummaryConnection.create(defaultPostgresRuntimePoolConfig(url,'daily-runner'));const jobs=new PrismaReaderSummaryJobRepository(db),clock=new SystemClock();
  const item={schemaVersion:'reader_summary_preparation_config.v1' as const,interestId:interest!,interestSha256:createHash('sha256').update('TEST-query').digest('hex'),rubricVersion:'TEST-rubric',rubricSha256:'b'.repeat(64),inputBuilderVersion:'TEST-input',modelConfigVersion:'TEST-model'};
