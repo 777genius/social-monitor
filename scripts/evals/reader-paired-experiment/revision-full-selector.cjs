@@ -7,7 +7,8 @@ const { ports, ledger, clone, canonical, withKeys } = require('./recorded-select
 const { recordedResponses } = require('./recorded-model-responses.cjs');
 const { replayHost } = require('./replay-host.cjs');
 const { detach, preparationTrace, observedPreparation, auditPreparation } = require('./selector-preparation-trace.cjs');
-const glueFiles = ['revision-source.cjs', 'revision-parser-dependencies.cjs', 'revision-full-selector.cjs',
+const glueFiles = ['revision-source.cjs', 'revision-parser-dependencies.cjs', 'revision-zod-dependency.cjs',
+  'revision-zod-4.6.7.json', 'revision-full-selector.cjs',
   'relation-completion-ledger.cjs', 'capture-owner-receipt.cjs', 'capture-core-observation.cjs', 'p2-observation.cjs', 'controlled-matrix.cjs', 'run.cjs', 'controlled-evaluation-view.cjs', 'recorded-selector-ports.cjs', 'recorded-model-responses.cjs', 'recorded-request-admission.cjs', 'selector-preparation-trace.cjs', 'replay-host.cjs', 'frozen-input.cjs'];
 const glue = () => Object.fromEntries(glueFiles.map(file => [file, sha(fs.readFileSync(path.join(__dirname, file)))]));
 function exclusionDecisions(revision, selection, native) {
