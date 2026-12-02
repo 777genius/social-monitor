@@ -1,7 +1,7 @@
 // This standalone verifier runs without the TypeScript build. Keep these
 // identities aligned with subscription-runtime-installation.ts.
 export const approvedCodexRuntimeVersion = "0.1.0-main.42-sm.3";
-export const approvedMimoRuntimeVersion = "0.1.0-main.40-sm-mimo.12";
+export const approvedMimoRuntimeVersion = "0.1.0-main.40-sm-mimo.13";
 export const approvedLauncherSha256 =
   "c2a9d76458f776b851c7f15d31f13c96d44d2271d47a7eeae60cd3438b34b0d6";
 // Keep aligned with isAgentRuntimeEngine/isAttestedRuntimeIdentity in
