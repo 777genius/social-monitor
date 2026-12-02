@@ -3,6 +3,7 @@ import { APP_FILTER } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { DeliveryRestModule } from '@social-monitor/delivery/interfaces/rest/delivery-rest.module';
 import { RecordRealtimeEventUseCase } from '@social-monitor/delivery/features/record-realtime-event/record-realtime-event.use-case';
+import { MetricsRuntimeModule } from '@social-monitor/platform-metrics/nest/metrics-runtime.module';
 import { correlationId, tenantId, workspaceId } from '@social-monitor/shared-kernel';
 import { io, type Socket } from 'socket.io-client';
 import type { AddressInfo } from 'node:net';
@@ -42,7 +43,10 @@ const assert = (condition: unknown, message: string): void => {
 
 async function main(): Promise<void> {
   const moduleRef = await Test.createTestingModule({
-    imports: [DeliveryRestModule],
+    imports: [
+      MetricsRuntimeModule.register({ serviceName: 'realtime-websocket-smoke' }),
+      DeliveryRestModule,
+    ],
     providers: [
       {
         provide: APP_FILTER,

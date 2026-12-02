@@ -36,7 +36,7 @@ describe("source-owned MiMo presentation completion", () => {
       const validate = createMimoPresentationCompletionValidator({ ...input(), task });
       expect(validate(wire)).toBe(true);
       const installation = { executablePath: '/synthetic/launcher', packageRootRealpath: '/synthetic',
-        runtimePackageVersion: '0.1.0-main.2', mimoRuntimePackageVersion: '0.1.0-main.40-sm-mimo.12', launcherSha256: 'a'.repeat(64) };
+        runtimePackageVersion: '0.1.0-main.2', mimoRuntimePackageVersion: '0.1.0-main.40-sm-mimo.13', launcherSha256: 'a'.repeat(64) };
       const result = await attachExecutorOwnedExecutionAttestation({ command: 'synthetic-launcher', request,
         ...admission, result: { status: 'completed', structuredOutput: wire, warnings: [] },
         admittedInstallation: installation, installationInspector: { inspect: async () => installation } });

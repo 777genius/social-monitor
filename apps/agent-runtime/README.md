@@ -178,12 +178,19 @@ also be `mimo-v2.6-pro` when MiMo is selected. The historic
 default Codex route. MiMo uses the Codex provider transport.
 The summary route uses the isolated `@vioxen/subscription-runtime-mimo`
 package. The existing `main.42-sm.3` package still runs every other purpose.
-The MiMo package is built from upstream commit
-`ec1db998bb002aa41b9a45ce44d5eadc9836ca2d` in the checked-in source
-bundle. Run `npm run check:subscription-runtime-mimo-rebuild` to verify both
-the bundle and the exact vendored archive. The archived package reports
-`0.1.0-main.40-sm-mimo.7`; the runtime attestation uses this version for MiMo
-and the original package version for other purposes.
+The MiMo package is built from public upstream commit
+`e10bb6724e6313e4032f25b1a070019a80850c26` in the checked-in source archive.
+The `0.1.0-main.40-sm-mimo.13` derivative retains that source, its locked build,
+compiled runtime and external dependency overlay, replacing only bundled Zod
+with the separately integrity-pinned `vendor/zod-4.6.7.tgz`. Its provenance
+records the refreshed dependency separately from retained overlay bytes.
+The upstream review identifies the unchanged source; the new derivative needs
+its own archive and installation qualification.
+With Node `26.11.1` and the npm version recorded in its provenance, run
+`npm run check:subscription-runtime-mimo-rebuild` to rebuild and compare the
+exact vendored archive. The runtime attestation uses `.13` for MiMo and the
+original package version for other purposes. Historical archives and evidence
+keep their original identities.
 
 Daily reader-summary tasks (generate, repair, topic label, topic and story
 relations, V3 presentation) can bypass this service and run through

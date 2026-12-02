@@ -180,8 +180,8 @@ export function backendUnitShardingViolations(source) {
   const jobs = scoped.projected.jobs ?? {};
   jobChecks(jobs.security_contracts, 'security_contracts', 'Security and public contracts', [
     { uses: checkout }, nodeStep(), { run: 'npm ci' }, { run: 'npm run prisma:generate' },
-    { run: ['set -euo pipefail', ...[
-      'secrets', 'dependencies', 'runtime-profile-guards', 'auth-boundary', 'user-auth-boundary',
+    { run: ['set -euo pipefail', 'npm run check:secrets', 'npm audit --audit-level=moderate', ...[
+      'dependencies', 'dependency-compatibility', 'runtime-profile-guards', 'auth-boundary', 'user-auth-boundary',
       'read-api-key-scope', 'write-api-key-scope', 'security-final-sweep', 'backend-ops-readiness',
       'api-health', 'openapi', 'mobile-client-contract', 'events', 'migrations', 'tenant-db-guards',
     ].map((gate) => `npm run check:${gate}`)].join('\n') },

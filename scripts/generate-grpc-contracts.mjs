@@ -8,7 +8,15 @@ import { spawnSync } from 'node:child_process';
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const protoRoot = join(projectRoot, 'libs/contracts/grpc');
 const outputRoot = join(projectRoot, 'libs/contracts/generated/grpc');
-const protoc = join(projectRoot, 'node_modules/.bin/grpc_tools_node_protoc');
+const protocRoot = join(projectRoot, 'node_modules/protoc');
+const protocAssetsPath = join(protocRoot, 'assets.json');
+assertExists(protocAssetsPath);
+const protocAssets = JSON.parse(readFileSync(protocAssetsPath, 'utf8'));
+const protocAsset = protocAssets.find((asset) => asset.platform === process.platform && asset.arch === process.arch);
+if (protocAsset === undefined) {
+  throw new Error(`No protoc executable available for ${process.platform}/${process.arch}`);
+}
+const protoc = join(protocRoot, 'bin', protocAsset.executable);
 const tsProtoPlugin = join(projectRoot, 'node_modules/.bin/protoc-gen-ts_proto');
 const protoFiles = [
   join(protoRoot, 'agent_runtime/v1/agent_runtime.proto'),
@@ -22,25 +30,31 @@ for (const requiredPath of [protoc, tsProtoPlugin, ...protoFiles]) {
   assertExists(requiredPath);
 }
 
-if (checkMode) {
-  const tempRoot = mkdtempSync(join(tmpdir(), 'social-monitor-grpc-contracts-'));
-  try {
-    runGeneration(tempRoot);
-    const diff = compareDirectories(outputRoot, tempRoot);
-    if (diff.length > 0) {
-      console.error('Generated gRPC contracts are stale. Run `npm run generate:grpc`.');
-      for (const line of diff.slice(0, 20)) {
-        console.error(`- ${line}`);
+process.exitCode = generateContracts();
+
+function generateContracts() {
+  if (checkMode) {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'social-monitor-grpc-contracts-'));
+    try {
+      const status = runGeneration(tempRoot);
+      if (status !== 0) return status;
+
+      const diff = compareDirectories(outputRoot, tempRoot);
+      if (diff.length > 0) {
+        console.error('Generated gRPC contracts are stale. Run `npm run generate:grpc`.');
+        for (const line of diff.slice(0, 20)) {
+          console.error(`- ${line}`);
+        }
+        return 1;
       }
-      process.exit(1);
+      return 0;
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
     }
-  } finally {
-    rmSync(tempRoot, { recursive: true, force: true });
   }
-} else {
   rmSync(outputRoot, { recursive: true, force: true });
   mkdirSync(outputRoot, { recursive: true });
-  runGeneration(outputRoot);
+  return runGeneration(outputRoot);
 }
 
 function runGeneration(targetRoot) {
@@ -59,14 +73,21 @@ function runGeneration(targetRoot) {
     ...protoFiles,
   ];
 
+  // The package's JS wrapper maps a signal-terminated native process to exit 0.
   const result = spawnSync(protoc, args, {
     cwd: projectRoot,
     stdio: 'inherit',
   });
 
-  if (result.status !== 0) {
-    process.exit(result.status ?? 1);
+  if (result.error) {
+    console.error(`Failed to start protoc: ${result.error.message}`);
+    return 1;
   }
+  if (result.signal) {
+    console.error(`protoc terminated by signal ${result.signal}`);
+    return 1;
+  }
+  return result.status ?? 1;
 }
 
 function assertExists(requiredPath) {
