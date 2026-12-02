@@ -147,20 +147,8 @@ test('unexpected metadata and changed or augmented Status bytes fail before exec
   }
 });
 
-test('zod still requires its historical version and records the full installed closure', () => {
-  const lock = clone(historical); lock.packages['node_modules/zod'].version = '4.4.2';
-  assert.throws(() => parserDependencies(JSON.stringify(lock)).load('zod'), /parser_dependency_version_mismatch:zod/);
-  const dependencies = parserDependencies(historicalBytes);
-  const schema = dependencies.load('zod').fromJSONSchema({ type: 'object', properties: { count: { type: 'integer' } }, required: ['count'] });
-  assert.deepEqual(schema.parse({ count: 3 }), { count: 3 });
-  assert.throws(() => schema.parse({ count: 'synthetic-invalid' }));
-  const root = path.dirname(require.resolve('zod/package.json'));
-  assert.ok(Object.keys(dependencies.closure).length > 2);
-  for (const [key, digest] of Object.entries(dependencies.closure)) {
-    assert.ok(key.startsWith('zod/'));
-    assert.equal(digest, sha(fs.readFileSync(path.join(root, key.slice(4)))));
-  }
-});
+// Zod's historical/current lock admission, schema boundary and installed-byte
+// identity are covered by revision-zod-dependency.test.cjs.
 
 test('grpc capabilities and direct module imports remain forbidden; exposed enum is immutable', () => {
   const dependencies = parserDependencies(historicalBytes), grpc = dependencies.load(name);

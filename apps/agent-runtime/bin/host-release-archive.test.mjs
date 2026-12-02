@@ -97,7 +97,7 @@ test("builds a deterministic, extractable host release from a disposable synthet
     "@agent-teams/account-gateway": "file:vendor/account-gateway/synthetic-account-gateway.tgz",
     "@infinity-context/sdk": "file:vendor/infinity-context-sdk-0.1.0.tgz",
     "@vioxen/subscription-runtime": "file:vendor/vioxen-subscription-runtime-0.1.0-main.42-sm.3.tgz",
-    "@vioxen/subscription-runtime-mimo": "file:vendor/vioxen-subscription-runtime-0.1.0-main.40-sm-mimo.12.tgz",
+    "@vioxen/subscription-runtime-mimo": "file:vendor/vioxen-subscription-runtime-0.1.0-main.40-sm-mimo.13.tgz",
   };
   await put(source, "package.json", JSON.stringify({
     name: "synthetic-agent-runtime", version: "1.0.0", dependencies: vendorDependencies,

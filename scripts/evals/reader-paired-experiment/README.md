@@ -18,7 +18,7 @@ compiler must match each revision's lock version; its actual file hash, Node
 version, lock hash, tsconfig hash, tree and every loaded blob/hash are reported.
 Policy mode exposes only restricted `createHash` and `util.types` builtins.
 Full-selector mode additionally exposes the bounded host described below and
-version-checked, byte-hashed Zod schema interpretation plus the installed gRPC
+bounded, byte-pinned Zod schema interpretation plus the installed gRPC
 pure status enum. It never loads the gRPC client entrypoint. Other gRPC
 capabilities throw. The VM denies other imports, process, network APIs and
 randomness. Date stays frozen. Calls retain the ten-second synchronous limit;
@@ -26,6 +26,31 @@ cold module initialization (including recursive Git reads/transpilation) has a
 separate sixty-second limit. Async work uses a bounded driver.
 This is a trusted, pinned-source execution boundary, not a hostile-code sandbox.
 Source loading is transpilation of the small dependency closure, not a full build.
+
+### Bounded secure schema interpreter
+
+FINAL's historical lock pins Zod 4.4.3. The offline executor uses the secure
+installed Zod 4.6.7 only for FINAL's two literal story/related-topic response
+schemas. Their exact serialized hashes are admitted; arbitrary schemas, schema
+options, parser options and other Zod capabilities are rejected. The verified
+schema bytes are copied before compilation, and only `safeParse` success or
+issue `path`/`code`/`keys` are exposed. FINAL still retains the original raw
+output, its own-key checks and its bounded, redacted failure diagnostics.
+
+`revision-zod-4.6.7.json` is generated from the verified vendored npm archive.
+Every admitted installed CommonJS file and package metadata is checked before
+execution. A private module cache executes those verified bytes with dynamic
+code generation disabled; the host's `require.cache` cannot replace them.
+The helper and manifest hashes are included in the instrumentation identity.
+
+The dependency identity preserves the exact historical version/artifact tuple
+and unchanged lock hash, separately recording the installed interpreter,
+manifest, executed file hashes and admitted/used schemas. The historical mode
+is `bounded-secure-schema`; a current 4.6.7 lock is `exact-secure-schema`, still
+limited to the same two schemas. This is an explicit interpreter substitution,
+not historical package-byte execution or general equivalence between Zod
+versions. OLD has no Zod import and does not execute this interpreter. Existing
+provenance gaps, completion flags and historical replay limitations are unchanged.
 
 All modifications belong to this directory. The earlier policy writer recorded
 an EROFS Git-lock failure. This P3 worker makes no index or commit writes; parent

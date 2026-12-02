@@ -41,6 +41,7 @@
     "check:credential-secret-runtime-flow": "node scripts/run-with-timeout.mjs --timeout-ms 60000 --node-options --max-old-space-size=768 -- ts-node -r tsconfig-paths/register scripts/check-credential-secret-runtime-flow.ts && node --test scripts/lib/credential-secret-rotation-policy.test.mjs && node scripts/check-credential-secret-runtime-flow.mjs",
     "check:cross-process-scheduler": "node scripts/run-with-timeout.mjs --timeout-ms 60000 --node-options --max-old-space-size=1024 -- ts-node -r tsconfig-paths/register scripts/check-cross-process-scheduler-smoke.ts",
     "check:dependencies": "node scripts/check-dependencies.mjs",
+    "check:dependency-compatibility": "node --test --test-concurrency=1 scripts/dependency-resolution-compatibility.test.mjs",
     "check:delivery-persistence": "node scripts/run-with-timeout.mjs --timeout-ms 60000 --node-options --max-old-space-size=1024 -- ts-node -r tsconfig-paths/register scripts/check-delivery-prisma-persistence.ts",
     "check:delivery-workflow-postgres": "node scripts/run-with-timeout.mjs --timeout-ms 60000 --node-options --max-old-space-size=1024 -- ts-node -r tsconfig-paths/register scripts/check-delivery-workflow-postgres.ts",
     "check:interest-creation-postgres": "node scripts/run-with-timeout.mjs --timeout-ms 90000 --node-options --max-old-space-size=1024 -- ts-node -r tsconfig-paths/register scripts/check-interest-creation-postgres.ts",
@@ -97,7 +98,7 @@
     "check:grpc-contracts": "node scripts/generate-grpc-contracts.mjs --check",
     "vendor:subscription-runtime": "node scripts/verify-vioxen-subscription-runtime-main42.mjs --quota-wire-fix --historical && node scripts/verify-vioxen-subscription-runtime-main42-sm3.mjs",
     "check:subscription-runtime-vendor": "node scripts/verify-vioxen-subscription-runtime-main42.mjs --quota-wire-fix --historical && node scripts/verify-vioxen-subscription-runtime-main42-sm3.mjs && node scripts/verify-vioxen-subscription-runtime-main30.mjs && npm run check:subscription-runtime-mimo-rebuild && node --test apps/agent-runtime/bin/subscription-runtime-vendored-usage-contract.test.mjs apps/agent-runtime/bin/subscription-runtime-mimo-vendor.test.mjs apps/agent-runtime/bin/subscription-runtime-mimo-wrapper.test.mjs apps/agent-runtime/bin/mimo-key-file.test.mjs",
-    "check:subscription-runtime-mimo-rebuild": "node scripts/check-vioxen-subscription-runtime-mimo-rebuild.mjs",
+    "check:subscription-runtime-mimo-rebuild": "python3 -I -B -m unittest discover -s scripts/lib -p mimo_source_tar_modes_test.py && node scripts/check-vioxen-subscription-runtime-mimo-rebuild.mjs",
     "check:subscription-runtime-reproducible-archive": "node scripts/check-vioxen-subscription-runtime-one-shot-home-rebuild.mjs",
     "check:subscription-runtime-usage-contract": "node scripts/verify-vioxen-subscription-runtime-main42.mjs --quota-wire-fix --historical && node scripts/verify-vioxen-subscription-runtime-main42-sm3.mjs && node --test apps/agent-runtime/bin/usage-path-contract.test.mjs apps/agent-runtime/bin/subscription-runtime-active-usage-contract.test.mjs",
     "check:social-research-contract": "node scripts/run-with-timeout.mjs --timeout-ms 60000 --node-options --max-old-space-size=512 -- ts-node -r tsconfig-paths/register scripts/check-social-research-contract.ts",
@@ -388,18 +389,18 @@
     "@prisma/adapter-pg": "^7.9.1",
     "@prisma/client": "^7.9.1",
     "@vioxen/subscription-runtime": "file:vendor/vioxen-subscription-runtime-0.1.0-main.42-sm.3.tgz",
-    "@vioxen/subscription-runtime-mimo": "file:vendor/vioxen-subscription-runtime-0.1.0-main.40-sm-mimo.12.tgz",
+    "@vioxen/subscription-runtime-mimo": "file:vendor/vioxen-subscription-runtime-0.1.0-main.40-sm-mimo.13.tgz",
     "amqplib": "^2.0.1",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.3",
     "dotenv": "^17.4.2",
-    "fast-xml-parser": "^5.8.0",
+    "fast-xml-parser": "^5.12.1",
     "jsdom": "^26.1.0",
     "pg": "^8.21.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "socket.io": "^4.8.3",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.4.3",
@@ -414,9 +415,9 @@
     "@types/supertest": "^6.0.3",
     "@typescript/native": "npm:typescript@7.0.2",
     "eslint": "^9.39.1",
-    "grpc-tools": "^1.13.1",
     "jest": "^30.4.2",
     "prisma": "^7.9.1",
+    "protoc": "36.2.0",
     "socket.io-client": "^4.8.3",
     "supertest": "^7.2.2",
     "ts-jest": "^29.4.15",
@@ -442,15 +443,31 @@
     },
     "@prisma/dev": "0.24.17",
     "browserslist": "4.28.8",
-    "brace-expansion": "5.0.12",
     "deepmerge-ts": "8.0.2",
-    "hono": "4.13.13",
+    "engine.io-client": {
+      "ws": "8.23.1"
+    },
+    "hono": "4.13.23",
     "fast-uri": "3.1.9",
     "form-data": "4.0.6",
     "ip-address": "10.7.4",
     "multer": "2.5.0",
     "mysql2": "3.24.2",
     "socket.io-parser": "4.2.7",
-    "tar": "7.5.22"
+    "@jest/reporters": {
+      "glob@^10": "14.0.7"
+    },
+    "jest-config": {
+      "glob@^10": "14.0.7"
+    },
+    "jest-runtime": {
+      "glob@^10": "14.0.7"
+    },
+    "@typescript-eslint/typescript-estree": {
+      "minimatch": "11.0.10"
+    },
+    "minimatch@3": {
+      "brace-expansion": "1.1.22"
+    }
   }
 }

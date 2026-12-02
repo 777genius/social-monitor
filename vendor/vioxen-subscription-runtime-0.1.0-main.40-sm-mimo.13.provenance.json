@@ -1,0 +1,63 @@
+{
+  "sourceRepository": "https://github.com/777genius/ar",
+  "sourceCommit": "e10bb6724e6313e4032f25b1a070019a80850c26",
+  "sourceTree": "4b0e584bc48abe5e244b658f8bde843bd0dfa97b",
+  "upstreamLockSha256": "a8db543720cc8c3884a832774c97d93e443bdcbd494d84670f10192b60d52c2b",
+  "vendorVersion": "0.1.0-main.40-sm-mimo.13",
+  "archiveBytes": 9218407,
+  "archiveSha256": "92cb387fe0f46449d730b4dbe080933562c3726e494b8ddbb41937d4c97f0307",
+  "integrity": "sha512-Oym4kmcdkCPI0ngNtCfiU7UDpGKSBNm1nKk/0wZHcnGCnmOcdDjaaF0DtW0+hlkVEJPSydm1Lh1+APFGhz6Rcg==",
+  "manifestSha256": "6fba20d948017b72d73e05bcf502554e7b93498c6cb20f193df62b9317c97645",
+  "workerEntrypointSha256": "bc60f8ac04f188ddab18e16e17990a9e7406790d0a019a658727e43682f2acae",
+  "installedDistributionSha256": "194fac471c0edb94213e665c355e878599b3a646e4755bb92234c4eeb1ca7408",
+  "compiledDistSha256": "db389fdc39ee1156e358ff65305f7fc1a26d292a60f07e84b96dc280f77beba3",
+  "regularFiles": 9696,
+  "retainedDependencyTreeHashes": {
+    "@anthropic-ai/claude-agent-sdk": "68eeb7ef642c42e16cb13c3c0d00e2bc72960906e816f8e9bcb91ca7f3bbf3ae",
+    "@anthropic-ai/sdk": "0122368bf0f2c5066456822c53e4fa354717e443aadd3d9fbbbefdf8684d63df",
+    "@modelcontextprotocol/sdk": "78cc5f2b2247e8618f779251e3eabcaa5461f5e95395e90e4ee9497bddc7780d",
+    "@types/node": "ccf001f0e597005fe6166c242834de04aa5ff9aa477e94545c6d475f771fac54",
+    "ajv": "c7db94956c1c6f6fffa2c16c6766b17cf4743ffaf9a39a74f35599a172e5ef1c",
+    "libsodium-wrappers": "183e7908a1efc9f24e7ac9974333826e754ea63897a45fafc8a3ad97d5212178"
+  },
+  "runtimeDependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.237",
+    "@anthropic-ai/sdk": "0.123.0",
+    "@vioxen/agent-account-observability": "0.1.0",
+    "@modelcontextprotocol/sdk": "1.32.1",
+    "@types/node": "22.20.1",
+    "ajv": "8.20.0",
+    "libsodium-wrappers": "0.8.4",
+    "zod": "4.6.7"
+  },
+  "freshAccountObservabilitySha256": "efe21f496bbba5e4babe435d3e59db87b0252f15d69e5fb2c76a89bd13b879d7",
+  "archive": "vioxen-subscription-runtime-0.1.0-main.40-sm-mimo.13.tgz",
+  "sourceArchive": "vioxen-subscription-runtime-ar-e10bb672.source.tar.gz",
+  "sourceArchiveSha256": "5beb17912f66e9042258ad2fa903c9888c597061637782717194fc3e1877025c",
+  "sourceManifest": "vioxen-subscription-runtime-ar-e10bb672.source-manifest.json",
+  "sourceManifestSha256": "914f294b7ec57f35f531f1c5dbd81e45137b5905cb907070197269861650e479",
+  "buildRecipe": {
+    "node": "26.11.1",
+    "typescript": "6.0.3",
+    "publicLockedToolchain": true,
+    "retainedDependencyOverlayArchive": "vioxen-subscription-runtime-0.1.0-main.40-sm-mimo.8.tgz",
+    "retainedDependencyOverlaySha256": "9024cfb46013b6ee8d557d4bfb139e8328e637b5e71d169031f60ea2425b075c",
+    "freshAccountFromSamePublicSource": true,
+    "npm": "11.20.0",
+    "refreshedDependenciesArePackagingInputs": true
+  },
+  "publicReview": "https://github.com/777genius/ar/pull/21",
+  "publicRequiredCI": "https://github.com/777genius/ar/actions/runs/38835884792",
+  "ordinaryRuntimeScope": "Unchanged separate main42-sm.3 vendor; this public source applies to the MiMo alias.",
+  "refreshedDependencyInputs": {
+    "zod": {
+      "version": "4.6.7",
+      "archive": "zod-4.6.7.tgz",
+      "registryTarball": "https://registry.npmjs.org/zod/-/zod-4.6.7.tgz",
+      "integrity": "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==",
+      "packageTreeSha256": "2448693342bd42ca59a12b7589106bd432189efc92e6b7e8195be96b9c28a113",
+      "archiveSha256": "84efd155bed93270286e793fc951be270b536cbd5b0eeb111f0fa3967201d698"
+    }
+  },
+  "publicEvidenceScope": "The inherited public review and CI cover the unchanged upstream source. This dependency-refreshed derivative requires its own Social Monitor archive, rebuild, admission and runtime checks."
+}
