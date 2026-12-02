@@ -176,7 +176,9 @@ jobs:
         run: |
           set -euo pipefail
           npm run check:secrets
+          npm audit --audit-level=moderate
           npm run check:dependencies
+          npm run check:dependency-compatibility
           npm run check:runtime-profile-guards
           npm run check:auth-boundary
           npm run check:user-auth-boundary

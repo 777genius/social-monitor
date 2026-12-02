@@ -15,9 +15,9 @@ import {
 export const approvedSubscriptionRuntimePackageVersion =
   "0.1.0-main.42-sm.3";
 export const approvedMimoRuntimePackageVersion =
-  "0.1.0-main.40-sm-mimo.12";
+  "0.1.0-main.40-sm-mimo.13";
 const approvedMimoManifestSha256 =
-  "9a94a11af6027b3de65086860a56f562845042107bb2c22f5aa91b03d75a4045";
+  "6fba20d948017b72d73e05bcf502554e7b93498c6cb20f193df62b9317c97645";
 const approvedMimoWorkerEntrypointSha256 =
   "bc60f8ac04f188ddab18e16e17990a9e7406790d0a019a658727e43682f2acae";
 // SHA256 of sorted "relative path\0file SHA256\n" records for all regular
@@ -27,14 +27,14 @@ const approvedBaseRuntimeCodeSha256 = Object.freeze([
   "0b1ae195815bd45ce2aab77cb4345e4ea07e2af70410527959bf810792669512",
 ]);
 const approvedMimoRuntimeCodeSha256 =
-  "6ce908bd18595de2d5bf780f4ab8fbb227e7e5909eb16b4dff2c11be3f6d0f51";
+  "194fac471c0edb94213e665c355e878599b3a646e4755bb92234c4eeb1ca7408";
 // Package code resolved from the installed node_modules ancestor while the
 // wrapper imports the two runtime distributions, before it reads the key.
 const approvedHoistedRuntimeCodeSha256 = Object.freeze({
   "@anthropic-ai/claude-agent-sdk": "68eeb7ef642c42e16cb13c3c0d00e2bc72960906e816f8e9bcb91ca7f3bbf3ae",
   "@modelcontextprotocol/sdk": "78cc5f2b2247e8618f779251e3eabcaa5461f5e95395e90e4ee9497bddc7780d",
   "ajv-formats": "444dbf1804b17fc0d114a28ee8fd89963c7084c08b5ebbd16c408b5e089727b4",
-  "zod": "4d7f8ca54064f57c6d93f09d2ce3b028f8d8884193147495f5f283a0916e124c",
+  "zod": "2448693342bd42ca59a12b7589106bd432189efc92e6b7e8195be96b9c28a113",
   "zod-to-json-schema": "e6f0b7c6dc6c820f1cdd16b9ef9a7f415190e3ee0bf190e9605f620344f0090a",
   // fast-uri 3.1.9: complete regular-file inventory of the official tarball,
   // independently verified against package-lock.json's SHA512 integrity.

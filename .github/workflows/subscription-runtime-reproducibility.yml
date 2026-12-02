@@ -7,6 +7,14 @@ on:
       - "scripts/check-vioxen-subscription-runtime-one-shot-home-rebuild.mjs"
       - "scripts/rebuild-vioxen-subscription-runtime-one-shot-home.mjs"
       - "vendor/vioxen-subscription-runtime-0.1.0-main.42*"
+      - "scripts/check-vioxen-subscription-runtime-mimo-rebuild.mjs"
+      - "scripts/lib/mimo_source_tar_modes.py"
+      - "scripts/lib/mimo_source_tar_modes_test.py"
+      - "apps/agent-runtime/bin/subscription-runtime-mimo-vendor.test.mjs"
+      - "vendor/vioxen-subscription-runtime-0.1.0-main.40-sm-mimo.*"
+      - "vendor/vioxen-subscription-runtime-ar-e10bb672.source*"
+      - "vendor/zod-*.tgz"
+      - "package.json"
 
 permissions:
   contents: read
@@ -42,3 +50,27 @@ jobs:
           path: ${{ runner.temp }}/subscription-runtime-rebuilds
           if-no-files-found: error
           retention-days: 1
+
+  mimo_reproducible_archive:
+    name: MiMo runtime reproducible archive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out the review commit
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up the pinned MiMo build runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: 26.11.1
+
+      - name: Verify source modes, dependency boundary and reproducible MiMo archive
+        run: |
+          set -euo pipefail
+          umask 022
+          python3 -I -B -m unittest discover -s scripts/lib -p mimo_source_tar_modes_test.py
+          node --test --test-name-pattern='preserves all bytes and modes' apps/agent-runtime/bin/subscription-runtime-mimo-vendor.test.mjs
+          node scripts/check-vioxen-subscription-runtime-mimo-rebuild.mjs

@@ -11,18 +11,5 @@
     "requiresMitigation": true,
     "advisoryScope": "listed advisories at blocking severity only; advisories below blockSeverities are ignored"
   },
-  "allowedExceptions": [
-    {
-      "packageName": "zod",
-      "owner": "iliya",
-      "expiresAt": "2026-12-04",
-      "mitigation": "memory exhaustion on oversized constrained collections; all zod inputs are bounded by edge request limits and upstream schema caps; no RCE/data exposure; @vioxen/subscription-runtime upgrade tracked"
-    },
-    {
-      "packageName": "@vioxen/subscription-runtime",
-      "owner": "iliya",
-      "expiresAt": "2026-12-04",
-      "mitigation": "inherits zod advisory only; same input-bound mitigation; upgrade tracked"
-    }
-  ]
+  "allowedExceptions": []
 }

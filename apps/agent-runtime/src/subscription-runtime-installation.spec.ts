@@ -102,9 +102,9 @@ describe("subscription runtime installation admission", () => {
       join(packageRoot, "node_modules"), { recursive: true, force: true });
     const mimoPackageRoot = join(modules, "@vioxen/subscription-runtime-mimo");
     await mkdir(mimoPackageRoot, { recursive: true });
-    const mimoArchive = join(process.cwd(), "vendor/vioxen-subscription-runtime-0.1.0-main.40-sm-mimo.12.tgz");
+    const mimoArchive = join(process.cwd(), "vendor/vioxen-subscription-runtime-0.1.0-main.40-sm-mimo.13.tgz");
     expect(createHash("sha256").update(await readFile(mimoArchive)).digest("hex")).toBe(
-      "944852a3120bd8f36210f1c906b7a5d0f14dd67232907bd7749c079e5b84a1a7",
+      "92cb387fe0f46449d730b4dbe080933562c3726e494b8ddbb41937d4c97f0307",
     );
     await promisify(execFile)("tar", [
       "-xzf", mimoArchive,
@@ -178,13 +178,13 @@ describe("subscription runtime installation admission", () => {
       command, "xiaomi-mimo-token-plan",
     )).resolves.toMatchObject({
       runtimePackageVersion: approvedSubscriptionRuntimePackageVersion,
-      mimoRuntimePackageVersion: "0.1.0-main.40-sm-mimo.12",
+      mimoRuntimePackageVersion: "0.1.0-main.40-sm-mimo.13",
     });
     const health = await new SubscriptionRuntimeCliExecutor({
       command, ephemeral: false, workspaceRoot: workspace,
       allowedModelBackends: ["xiaomi-mimo-token-plan"],
     }).checkHealth();
-    expect(health).toMatchObject({ healthy: true, runtimeVersion: "0.1.0-main.40-sm-mimo.12" });
+    expect(health).toMatchObject({ healthy: true, runtimeVersion: "0.1.0-main.40-sm-mimo.13" });
   }, distributionIoTimeoutMs);
 
   it("admits and attests the real versioned presentation builder with exact installed helper bytes", async () => {
@@ -523,6 +523,47 @@ describe("subscription runtime installation admission", () => {
     )).rejects.toThrow(change === "symlink" ? "non-regular entry: index.js"
       : "Installed runtime import bytes are not approved: fast-uri");
   }, distributionIoTimeoutMs);
+
+  it.each(["hoisted", "bundled"].flatMap((location) =>
+    ["missing", "tampered", "symlink"].map((change) => ({ location, change }))))(
+    "rejects $change bytes in the patched $location Zod package", async ({ location, change }) => {
+      const command = join(await copyInstallation(), launcherName);
+      await rm(join(root!, "node_modules"));
+      const modules = join(root!, "node_modules");
+      await mkdir(join(modules, "@vioxen"), { recursive: true });
+      for (const name of await readdir(join(installationRoot, "node_modules"))) {
+        if (name === "@vioxen" || (location === "hoisted" && name === "zod")) continue;
+        await symlink(join(installationRoot, "node_modules", name), join(modules, name));
+      }
+      await symlink(join(installationRoot, "node_modules/@vioxen/subscription-runtime"),
+        join(modules, "@vioxen/subscription-runtime"));
+      await cloneInstalledPackage(join(installationRoot, "node_modules/@vioxen/subscription-runtime-mimo"),
+        join(modules, "@vioxen/subscription-runtime-mimo"));
+      const packagePath = location === "hoisted" ? "zod" : "@vioxen/subscription-runtime-mimo/node_modules/zod";
+      const imported = join(modules, packagePath);
+      if (location === "hoisted") {
+        await cloneInstalledPackage(join(installationRoot, "node_modules", packagePath), imported);
+      }
+      expect(JSON.parse(await readFile(join(imported, "package.json"), "utf8")).version).toBe("4.6.7");
+      const entrypoint = join(imported, "index.js");
+      if (change === "tampered") await appendFile(entrypoint, "\n// synthetic changed dependency bytes\n");
+      else {
+        await rm(entrypoint);
+        if (change === "symlink") {
+          const external = join(root!, "synthetic-zod.js");
+          await copyFile(join(installationRoot, "node_modules", packagePath, "index.js"), external);
+          await symlink(external, entrypoint);
+        }
+      }
+      const expectedFailure = change === "symlink"
+        ? `non-regular entry: ${location === "bundled" ? "node_modules/zod/" : ""}index.js`
+        : location === "bundled" ? "Installed subscription runtime code bytes are not approved"
+          : "Installed runtime import bytes are not approved: zod";
+      await expect(new FileSubscriptionRuntimeInstallationInspector().inspect(
+        command, "xiaomi-mimo-token-plan",
+      )).rejects.toThrow(expectedFailure);
+    }, distributionIoTimeoutMs,
+  );
 
   it("rejects a hoisted import that resolves into the admitted workspace", async () => {
     const command = join(await copyInstallation(), launcherName);
