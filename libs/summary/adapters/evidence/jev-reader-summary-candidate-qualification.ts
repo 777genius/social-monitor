@@ -58,8 +58,8 @@ export class JevReaderSummaryCandidateQualification implements ReaderSummaryCand
               compareReaderValueTimestamps(entry.observedAt, cutoff) > 0 ||
               compareReaderValueTimestamps(entry.sourceUpdatedAt, cutoff) > 0 ||
               entry.source.availableAt === null || compareReaderValueTimestamps(entry.source.availableAt, cutoff) > 0) continue;
-          const kind = classifyReaderValueSourceKind(entry.source.providerKey, entry.metadata);
-          if (!kind.supported || kind.appendixOnly) continue;
+          const kind = classifyReaderValueSourceKind(entry.source.providerKey, entry.metadata, entry.source.canonicalUrl);
+          if (!kind.supported || kind.appendixOnly || kind.assessmentOnly) continue;
           // Bind the entire reader-visible projection to the assessed current
           // source, never a prefix. Ranking sanitizes full retained source text.
           const visible = this.safety.evaluate({ providerKey: entry.source.providerKey,

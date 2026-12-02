@@ -19,7 +19,7 @@ export async function catalogFixture(composition: {
     CREATE TABLE workspaces(id uuid,tenant_id uuid,deleted_at timestamptz);
     CREATE TABLE interests(id uuid,tenant_id uuid,workspace_id uuid,query text,status text,deleted_at timestamptz);
     CREATE TABLE source_catalog_entries(id uuid,provider_key text);
-    CREATE TABLE source_bindings(id uuid,tenant_id uuid,workspace_id uuid,interest_id uuid,source_catalog_entry_id uuid,status text,deleted_at timestamptz);
+    CREATE TABLE source_bindings(id uuid,tenant_id uuid,workspace_id uuid,interest_id uuid,source_catalog_entry_id uuid,status text,deleted_at timestamptz,config jsonb);
     CREATE TABLE source_items(id uuid,tenant_id uuid,workspace_id uuid,provider_key text,title text,body text,canonical_url text,content_hash text,metadata jsonb,created_at timestamptz DEFAULT clock_timestamp());
     CREATE TABLE feed_items(id uuid,tenant_id uuid,workspace_id uuid,source_item_id uuid,provider_key text,interest_id uuid,source_binding_id uuid,published_at timestamptz,provider_metadata jsonb,status text);
     CREATE TABLE source_item_engagement_snapshots(tenant_id uuid,workspace_id uuid,source_item_id uuid,provider_key text,last_observed_at timestamptz);
@@ -30,7 +30,7 @@ export async function catalogFixture(composition: {
   await db.query("INSERT INTO workspaces VALUES($1,$2,NULL)", [workspace, tenant]);
   await db.query("INSERT INTO interests VALUES($1,$2,$3,'Synthetic robot deployments','ENABLED',NULL)", [interest, tenant, workspace]);
   await db.query("INSERT INTO source_catalog_entries VALUES($1,'x-twitter')", [catalog]);
-  await db.query("INSERT INTO source_bindings VALUES($1,$2,$3,$4,$5,'ENABLED',NULL)", [binding, tenant, workspace, interest, catalog]);
+  await db.query("INSERT INTO source_bindings VALUES($1,$2,$3,$4,$5,'ENABLED',NULL,'{}'::jsonb)", [binding, tenant, workspace, interest, catalog]);
   const safety = new SourceContentSafetyPolicy(), builder = composition.builder;
   const statements: string[] = [];
   const client: ReaderPostsSqlClient = { $transaction: operation => db.transaction(async tx => operation({

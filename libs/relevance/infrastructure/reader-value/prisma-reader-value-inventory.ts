@@ -1,3 +1,4 @@
+import { readerValueClassificationMetadata } from './reader-value-classification-metadata';
 import type { JsonObject } from '@social-monitor/shared-kernel';
 import { readReaderValueQuotedContext } from './reader-value-quoted-context';
 import { ReaderValueInventoryByteCeilingExceeded,
@@ -19,7 +20,7 @@ type InventoryRow = {
   readonly source_item_id: string; readonly provider_key: string; readonly canonical_url: string;
   readonly source_updated_at: string;
   readonly title: string; readonly body: string; readonly query: string; readonly content_hash: string;
-  readonly metadata: unknown; readonly provider_metadata: unknown;
+  readonly metadata: unknown; readonly provider_metadata: unknown; readonly binding_config: unknown;
   readonly engagement_observed_at: string | null;
 };
 type InventoryIdentityRow = {
@@ -85,7 +86,7 @@ export class PrismaReaderValueInventory implements ReaderValueInventory, ReaderV
       const identities = await tx.$queryRawUnsafe<InventoryIdentityRow[]>(`SELECT
         f.id::text AS feed_item_id,s.id::text AS source_item_id,
         s.content_updated_at::text AS source_updated_at,s.content_hash,
-        (octet_length(s.title)+octet_length(s.body))::bigint AS source_bytes
+        (octet_length(s.title)+octet_length(s.body)+CASE WHEN f.provider_key='telegram' THEN octet_length((COALESCE((SELECT jsonb_object_agg(k,b.config->k) FROM (VALUES ('channel'),('query'),('url')) AS keys(k) WHERE b.config ? k),'{}'::jsonb))::text) ELSE 0 END)::bigint AS source_bytes
         FROM feed_items f
         JOIN LATERAL (SELECT s.* FROM source_items s WHERE s.tenant_id=f.tenant_id
           AND s.workspace_id=f.workspace_id AND s.id=f.source_item_id
@@ -128,6 +129,7 @@ export class PrismaReaderValueInventory implements ReaderValueInventory, ReaderV
         f.observed_at::text AS observed_at,f.interest_id::text,s.id::text AS source_item_id,
         s.provider_key,s.canonical_url,s.title,s.body,s.content_updated_at::text AS source_updated_at,
         i.query,s.content_hash,s.metadata,f.provider_metadata,
+        CASE WHEN f.provider_key='telegram' THEN COALESCE((SELECT jsonb_object_agg(k,b.config->k) FROM (VALUES ('channel'),('query'),('url')) AS keys(k) WHERE b.config ? k),'{}'::jsonb) ELSE '{}'::jsonb END AS binding_config,
         COALESCE(e.last_observed_at,f.observed_at)::text AS engagement_observed_at
         FROM requested r JOIN feed_items f ON f.id=r.feed_item_id
         JOIN source_items s ON s.tenant_id=f.tenant_id AND s.workspace_id=f.workspace_id AND s.id=f.source_item_id
@@ -169,7 +171,7 @@ export class PrismaReaderValueInventory implements ReaderValueInventory, ReaderV
           observedAt: canonicalPostgresTimestamp(row.observed_at),
           sourceUpdatedAt: canonicalPostgresTimestamp(row.source_updated_at),
           sourceRevisionKey: row.content_hash,
-          metadata: metadata.kind === providerMetadata.kind ? providerMetadata : {},
+          metadata: readerValueClassificationMetadata(row.provider_key, metadata, providerMetadata, row.canonical_url, metadataRecord(row.binding_config)),
           engagementObservedAt: typeof row.engagement_observed_at === "string"
             ? canonicalPostgresTimestamp(row.engagement_observed_at) : null,
           source: { ...scope, interestId: row.interest_id, sourceItemId: row.source_item_id,

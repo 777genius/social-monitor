@@ -102,6 +102,17 @@ describe("PrepareReaderValueSummaryUseCase timestamp cutoffs", () => {
       expect(fixture.store.pin).toHaveBeenCalledTimes(1);
     });
 
+  it("excludes assessment-only Telegram from summary preparation", async () => {
+    const original = item({});
+    const fixture = setup({ ...original, metadata: { channel: "example_channel", messageId: "42",
+      nativeContentComplete: true, nativeContentIncomplete: false, externalLinks: [] },
+      source: { ...original.source, providerKey: "telegram", canonicalUrl: "https://t.me/example_channel/42" } });
+    await expect(prepare(fixture.subject)).resolves.toMatchObject({ ok: true, manifest: { candidates: [] } });
+    expect(fixture.builder.prepare).not.toHaveBeenCalled();
+    expect(fixture.store.ensure).not.toHaveBeenCalled();
+    expect(fixture.store.pin).toHaveBeenCalledWith(expect.anything(), ids.interest, ids.job, []);
+  });
+
   it("rejects a wholly future period before V3 preparation", async () => {
     const fixture = setup(item({}));
     const valid = { tenantId: ids.tenant, workspaceId: ids.workspace,

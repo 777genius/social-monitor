@@ -1,3 +1,4 @@
+import { readerValueClassificationMetadata } from './reader-value-classification-metadata';
 import type { ReaderPostAssessmentIdentityBuilder, ReaderPostAssessmentSource } from
   "@social-monitor/summary/application/contracts/reader-post-assessment-identity";
 import type { ReaderValueInputBuilder } from "../../application/contracts/reader-value-inventory";
@@ -15,8 +16,8 @@ export class ReaderPostCurrentAssessmentIdentityAdapter implements ReaderPostAss
     private readonly provider: ReaderValueScoringProvider) {}
 
   prepare(source: ReaderPostAssessmentSource) {
-    const metadata = source.sourceMetadata.kind === source.providerMetadata.kind ? source.providerMetadata : {};
-    if (!classifyReaderValueSourceKind(source.providerKey, metadata).supported) return undefined;
+    const metadata = readerValueClassificationMetadata(source.providerKey, source.sourceMetadata, source.providerMetadata, source.canonicalUrl, source.sourceBindingConfig ?? {});
+    if (!classifyReaderValueSourceKind(source.providerKey, metadata, source.canonicalUrl).supported) return undefined;
     const prepared = this.builder.prepare({ ...source,
       ...readReaderValueQuotedContext(source.sourceMetadata, source.providerMetadata, source.canonicalUrl),
       ...readReaderValueCapture(source.sourceMetadata, source.providerKey, source.title, source.body,

@@ -32,18 +32,21 @@ function shadow() {
 }
 
 describe('reader-value worker composition', () => {
-  it.each(['openrouter-systemone', 'openai-decisions'] as const)(
-    'uses matching %s discovery, scorer and claim identity during a composed tick', async (provider) => {
+  it.each([['openrouter-systemone', false], ['openai-decisions', false],
+    ['openrouter-systemone', true], ['openai-decisions', true]] as const)(
+    'uses matching %s discovery, scorer and claim identity during a composed tick (telegram=%s)', async (provider, telegram) => {
       shadow();
       process.env.READER_VALUE_SCORING_PROVIDER = provider;
       process.env[provider === 'openai-decisions' ? 'OPENAI_API_KEY' : 'OPENROUTER_API_KEY'] = 'fixture-key';
       const scope = JSON.parse(process.env.READER_VALUE_DISCOVERY_SCOPES!)[0] as {
         tenantId: string; workspaceId: string; interestId: string };
-      const source = { ...fixtureSource, ...scope, availableAt: '2026-09-10T00:00:00Z' };
+      const source = { ...fixtureSource, ...scope, availableAt: '2026-09-10T00:00:00Z',
+        ...(telegram ? { providerKey: 'telegram', canonicalUrl: 'https://t.me/example_channel/42' } : {}) };
       jest.spyOn(PrismaReaderValueInventory.prototype, 'page').mockResolvedValue([{
         cursor: { publishedAt: '2026-09-10T00:00:00Z', feedItemId: 'feed' }, source,
         sourceBindingId: 'binding', observedAt: '2026-09-10T00:00:00Z', sourceRevisionKey: 'revision',
-        sourceUpdatedAt: '2026-09-10T00:00:00Z', metadata: { kind: 'rss_item' },
+        sourceUpdatedAt: '2026-09-10T00:00:00Z', metadata: telegram ? { channel: 'example_channel', messageId: '42',
+          nativeContentComplete: true, nativeContentIncomplete: false, externalLinks: [] } : { kind: 'rss_item' },
       }]);
       let input: ReaderValuePreparedInput | undefined;
       const ensure = jest.spyOn(PrismaReaderValueAssessmentStore.prototype, 'ensure').mockImplementation(async (_id, prepared) => {

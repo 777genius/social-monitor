@@ -58,7 +58,7 @@ export class DiscoverReaderValueBatchUseCase {
           }
           // Advance only after each deterministic exclusion or durable insert succeeds.
           // A storage failure retries this exact row on the next tick.
-          if (!classifyReaderValueSourceKind(row.source.providerKey, row.metadata).supported) result.unsupportedKind += 1;
+          if (!classifyReaderValueSourceKind(row.source.providerKey, row.metadata, row.source.canonicalUrl).supported) result.unsupportedKind += 1;
           else {
             const prepared = this.builder.prepare(row.source, row.sourceRevisionKey);
             if (!prepared.ok) {

@@ -138,8 +138,8 @@ implements ReaderValueSummaryPreparation {
               // A SourceItem may predate the cutoff while its FeedItem projection does not.
               // The frozen inventory admits observations exactly on, but never after, cutoff.
               if (compareTimestamp(item.observedAt, command.cutoffAt) > 0) continue;
-              const sourceKind = classifyReaderValueSourceKind(item.source.providerKey, item.metadata);
-              if (!sourceKind.supported || sourceKind.appendixOnly) continue;
+              const sourceKind = classifyReaderValueSourceKind(item.source.providerKey, item.metadata, item.source.canonicalUrl);
+              if (!sourceKind.supported || sourceKind.appendixOnly || sourceKind.assessmentOnly) continue;
               // A supported empty source is a durable diagnostic, not a missing
               // historical snapshot. Classify it before availability checks while
               // preserving the historical-snapshot guard for all non-empty inputs.
