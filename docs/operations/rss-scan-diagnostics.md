@@ -9,6 +9,13 @@ No feed URL, query string, error message, title, body or per-feed identifier is
 persisted in these counters. The old metadata remains valid: missing diagnostics
 means unknown, not zero.
 
+Each displayed count is exact through 1,000,000. For a larger count, the
+stored value is 1,000,000 and its field name appears in `overflowedCounters`;
+the actual value is strictly greater than 1,000,000. This marker is omitted
+when no count overflows. Because counts saturate independently, displayed feed
+category totals may differ from displayed `requestedFeeds`; do not treat marked
+counts as exact or use their sum to reconstruct actual totals.
+
 These observations do not prove upstream completeness. A `304`, empty feed or
 zero accepted items is not evidence that no posts exist. For a scan where every
 feed fails and the provider throws, these successful-scan counters are absent;

@@ -13,8 +13,43 @@ describe("safe RSS diagnostic metadata", () => {
   });
   it("rejects invalid, inconsistent or oversized counters", () => {
     for (const value of [{ ...diagnostic, failedFeeds: -1 }, { ...diagnostic, failedFeeds: NaN },
-      { ...diagnostic, rejectedEntries: 1_000_001 }, { ...diagnostic, requestedFeeds: 3 },
+      { ...diagnostic, rejectedEntries: Number.MAX_SAFE_INTEGER + 1 }, { ...diagnostic, requestedFeeds: 3 },
       { ...diagnostic, truncatedFeeds: 4 }]) expect(safeRssFeedDiagnostics(value)).toBeUndefined();
+  });
+  it("keeps large feed counts exact and marks saturated counters across repeated sanitization", () => {
+    const large = { ...diagnostic, requestedFeeds: 1001, failedFeeds: 998, rejectedEntries: 1_000_001 };
+    const first = safeRssFeedDiagnostics(large);
+    expect(first).toEqual({ ...large, rejectedEntries: 1_000_000, overflowedCounters: ["rejectedEntries"] });
+    expect(safeRssFeedDiagnostics(first)).toEqual(first);
+    const huge = { ...diagnostic, requestedFeeds: 1_000_003, failedFeeds: 1_000_000 };
+    const saturated = safeRssFeedDiagnostics(huge);
+    expect(saturated).toEqual({ ...huge, requestedFeeds: 1_000_000, overflowedCounters: ["requestedFeeds"] });
+    expect(safeRssFeedDiagnostics(saturated)).toEqual(saturated);
+    expect(safeRssFeedDiagnostics({ ...diagnostic, overflowedCounters: ["failedFeeds"] })).toBeUndefined();
+  });
+  it("handles boundaries and rejects malformed overflow markers", () => {
+    for (const n of [1000, 1001, 1_000_000]) {
+      const value = { ...diagnostic, requestedFeeds: n, failedFeeds: n - 3 };
+      expect(safeRssFeedDiagnostics(value)).toEqual(value);
+    }
+    const many = { ...diagnostic, requestedFeeds: 2_000_003, failedFeeds: 1_000_001,
+      feedsWithItems: 1_000_000, truncatedFeeds: 1_000_000 };
+    const result = safeRssFeedDiagnostics(many);
+    expect(result?.overflowedCounters).toEqual(["requestedFeeds", "failedFeeds"]);
+    expect(safeRssFeedDiagnostics(result)).toEqual(result);
+    expect(safeRssFeedDiagnostics({ ...diagnostic, overflowedCounters: ["bogus"] })).toBeUndefined();
+    expect(safeRssFeedDiagnostics({ ...diagnostic, overflowedCounters: ["failedFeeds", "failedFeeds"] })).toBeUndefined();
+  });
+  it("persists an overflowed aggregate after both telemetry sanitization passes", () => {
+    const input = { ...diagnostic, requestedFeeds: 1_000_003, failedFeeds: 1_000_000 };
+    const sanitized = safeRssFeedDiagnostics(input);
+    const telemetry = { rssFeedDiagnostics: sanitized, targetItemCount: 4, collectedItemCount: 1,
+      acceptedItemCount: 1, outsideWindowItemCount: 0, pageCount: 1,
+      paginationDuplicateItemCount: 0, paginationStopReason: "single_page" as const, rateLimitEventCount: 0 };
+    const result = successfulScanCollectionExecutionMetadata({ providerKey: "rss", telemetry,
+      sourceQuery: { mode: "url", query: "https://example.test/" }, insertedItemCount: 0, storageDuplicateItemCount: 0 });
+    expect(result?.rssFeedDiagnostics).toEqual(sanitized);
+    expect(result?.rssFeedDiagnostics).toMatchObject({ requestedFeeds: 1_000_000, overflowedCounters: ["requestedFeeds"] });
   });
   it("persists RSS counts in existing execution metadata only for RSS", () => {
     const telemetry = { rssFeedDiagnostics: diagnostic, targetItemCount: 4, collectedItemCount: 1,

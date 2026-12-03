@@ -10,6 +10,27 @@ describe("RSS aggregate diagnostics", () => {
   it("isolates diagnostic failures from scan behavior", () => {
     expect(captureRssFeedDiagnostics(() => { throw new Error("FAKE_SECRET"); })).toBeUndefined();
   });
+  it("retains bounded overflow through fetch assembly and persisted metadata", async () => {
+    const client: RssClientPort = { async readFeed() { return { items: [] }; } };
+    const provider = new RssSourceProvider(client);
+    const context = { tenantId: tenantId("tenant-1"), workspaceId: workspaceId("workspace-1"),
+      sourceBindingId: "binding-1", scanJobId: "job-1", correlationId: "correlation-1", config: {} };
+    const query = { mode: "url" as const, query: "https://example.test/feed" };
+    const result = await provider.scan(provider.planScan(query, context), context);
+    const large = { ...result, rssFeedDiagnostics: { requestedFeeds: 1_000_001, failedFeeds: 1_000_000,
+      notModifiedFeeds: 0, emptyFeeds: 1, feedsWithItems: 0, truncatedFeeds: 0,
+      rejectedEntries: 1_000_001, limitWarnings: 0, normalizationWarnings: 0,
+      historicalWarnings: 0, recencyWarnings: 0, entityWarnings: 0 } };
+    const telemetry = buildSourceFetchTelemetry({ context, filteredResult: large, scanned: {
+      result: large, targetItemCount: 30, pageCount: 1, paginationDuplicateItemCount: 0,
+      paginationStopReason: "single_page", rateLimitEventCount: 0,
+    } });
+    const persisted = successfulScanCollectionExecutionMetadata({ providerKey: "rss", sourceQuery: query,
+      telemetry, insertedItemCount: 0, storageDuplicateItemCount: 0 });
+    expect(persisted?.rssFeedDiagnostics).toEqual(telemetry.rssFeedDiagnostics);
+    expect(persisted?.rssFeedDiagnostics).toMatchObject({ requestedFeeds: 1_000_000,
+      rejectedEntries: 1_000_000, overflowedCounters: ["requestedFeeds", "rejectedEntries"] });
+  });
   it("counts entity failures on one feed without dropping a successful feed", async () => {
     const client: RssClientPort = { async readFeed(url) {
       if (url.includes("entity")) throw new RssEntityEvidenceError();
