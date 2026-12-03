@@ -8,7 +8,38 @@ import { successfulScanCollectionExecutionMetadata } from "../../../features/exe
 
 describe("RSS aggregate diagnostics", () => {
   it("isolates diagnostic failures from scan behavior", () => {
-    expect(captureRssFeedDiagnostics(() => { throw new Error("FAKE_SECRET"); })).toBeUndefined();
+    const value = captureRssFeedDiagnostics(() => { throw new Error("FAKE_SECRET"); });
+    expect(value).toEqual({ observationFailed: 1 });
+    expect(JSON.stringify(value)).not.toContain("FAKE_SECRET");
+  });
+  it("propagates a failed observation without changing the scan", async () => {
+    let throwOnObservation = false;
+    const readFeed = jest.fn(async () => Object.defineProperty({ items: [{ guid: "one", title: "Synthetic",
+      link: "https://example.test/item", publishedAt: new Date("2026-11-30T12:00:00Z") }] }, "notModified", {
+      get() { if (throwOnObservation) throw new Error("FAKE_SECRET"); return false; },
+    }));
+    const provider = new RssSourceProvider({ readFeed });
+    const context = { tenantId: tenantId("tenant-1"), workspaceId: workspaceId("workspace-1"),
+      sourceBindingId: "binding-1", scanJobId: "job-1", correlationId: "correlation-1", config: {} };
+    const query = { mode: "url" as const, query: "https://example.test/feed" };
+    const plan = provider.planScan(query, context);
+    const baseline = await provider.scan(plan, context);
+    throwOnObservation = true;
+    const failed = await provider.scan(plan, context);
+    expect(baseline.items).toHaveLength(1);
+    expect(failed.items).toEqual(baseline.items);
+    expect(failed.nextCursor).toEqual(baseline.nextCursor);
+    expect(failed.warnings).toEqual(baseline.warnings);
+    expect(readFeed).toHaveBeenCalledTimes(2);
+    expect(failed.rssFeedDiagnostics).toEqual({ observationFailed: 1 });
+    const telemetry = buildSourceFetchTelemetry({ context, filteredResult: failed, scanned: {
+      result: failed, targetItemCount: 30, pageCount: 1, paginationDuplicateItemCount: 0,
+      paginationStopReason: "single_page", rateLimitEventCount: 0,
+    } });
+    const persisted = successfulScanCollectionExecutionMetadata({ providerKey: "rss", sourceQuery: query,
+      telemetry, insertedItemCount: 0, storageDuplicateItemCount: 0 });
+    expect(persisted?.rssFeedDiagnostics).toEqual({ observationFailed: 1 });
+    expect(JSON.stringify(persisted)).not.toContain("FAKE_SECRET");
   });
   it("retains bounded overflow through fetch assembly and persisted metadata", async () => {
     const client: RssClientPort = { async readFeed() { return { items: [] }; } };

@@ -28,10 +28,10 @@ export const rssFeedDiagnostics = (params: {
 /** Diagnostics never change acquisition success if optional observation fails. */
 export const captureRssFeedDiagnostics = (
   collect: () => RssFeedDiagnostics,
-): RssFeedDiagnostics | undefined => {
+): RssFeedDiagnostics => {
   try {
     return collect();
   } catch {
-    return undefined;
+    return { observationFailed: 1 };
   }
 };

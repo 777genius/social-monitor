@@ -28,7 +28,9 @@ describe("safe RSS diagnostic metadata", () => {
     expect(safeRssFeedDiagnostics({ ...diagnostic, overflowedCounters: ["failedFeeds"] })).toBeUndefined();
   });
   it("keeps zero-feed observations distinct from missing or inconsistent diagnostics", () => {
-    const zero = Object.fromEntries(Object.keys(diagnostic).map((key) => [key, 0]));
+    const zero = { requestedFeeds: 0, failedFeeds: 0, notModifiedFeeds: 0, emptyFeeds: 0,
+      feedsWithItems: 0, truncatedFeeds: 0, rejectedEntries: 0, limitWarnings: 0, normalizationWarnings: 0,
+      historicalWarnings: 0, recencyWarnings: 0, entityWarnings: 0 };
     expect(safeRssFeedDiagnostics(zero)).toEqual(zero);
     expect(safeRssFeedDiagnostics(safeRssFeedDiagnostics(zero))).toEqual(zero);
     const telemetry = { rssFeedDiagnostics: zero, targetItemCount: 0, collectedItemCount: 0,
@@ -42,6 +44,13 @@ describe("safe RSS diagnostic metadata", () => {
     expect(safeRssFeedDiagnostics({ ...zero, entityWarnings: 1 })).toBeUndefined();
     expect(safeRssFeedDiagnostics(undefined)).toBeUndefined();
   });
+  it("allowlists and preserves only the fixed numeric observation failure sentinel", () => {
+    const value = safeRssFeedDiagnostics({ observationFailed: 1, error: "FAKE_SECRET", url: "FAKE_SECRET" });
+    expect(value).toEqual({ observationFailed: 1 });
+    expect(safeRssFeedDiagnostics(value)).toEqual(value);
+    for (const invalid of [0, 2, "1", true, null]) expect(safeRssFeedDiagnostics({ observationFailed: invalid })).toBeUndefined();
+    expect(JSON.stringify(value)).not.toContain("FAKE_SECRET");
+  });
   it("handles boundaries and rejects malformed overflow markers", () => {
     for (const n of [1000, 1001, 1_000_000]) {
       const value = { ...diagnostic, requestedFeeds: n, failedFeeds: n - 3 };
@@ -50,7 +59,7 @@ describe("safe RSS diagnostic metadata", () => {
     const many = { ...diagnostic, requestedFeeds: 2_000_003, failedFeeds: 1_000_001,
       feedsWithItems: 1_000_000, truncatedFeeds: 1_000_000 };
     const result = safeRssFeedDiagnostics(many);
-    expect(result?.overflowedCounters).toEqual(["requestedFeeds", "failedFeeds"]);
+    expect(result).toMatchObject({ overflowedCounters: ["requestedFeeds", "failedFeeds"] });
     expect(safeRssFeedDiagnostics(result)).toEqual(result);
     expect(safeRssFeedDiagnostics({ ...diagnostic, overflowedCounters: ["bogus"] })).toBeUndefined();
     expect(safeRssFeedDiagnostics({ ...diagnostic, overflowedCounters: ["failedFeeds", "failedFeeds"] })).toBeUndefined();
@@ -81,6 +90,8 @@ describe("optional RSS diagnostics cannot fail the scan", () => {
   it("ignores throwing getters and proxies", () => {
     const throwing = Object.defineProperty({}, "requestedFeeds", { get: () => { throw new Error("FAKE_SECRET"); } });
     expect(safeRssFeedDiagnostics(throwing)).toBeUndefined();
+    const markerGetter = Object.defineProperty({}, "observationFailed", { get: () => { throw new Error("FAKE_SECRET"); } });
+    expect(safeRssFeedDiagnostics(markerGetter)).toBeUndefined();
     expect(safeRssFeedDiagnostics(new Proxy({}, { get: () => { throw new Error("FAKE_SECRET"); } }))).toBeUndefined();
   });
   it("ignores a throwing telemetry diagnostic property", () => {

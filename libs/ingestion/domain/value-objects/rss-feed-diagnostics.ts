@@ -5,15 +5,18 @@ type RssCounter = (typeof RSS_COUNTER_KEYS)[number];
 const COUNTER_LIMIT = 1_000_000;
 
 /** Aggregate observations; an overflowed counter means its actual value exceeds the displayed limit. */
-export type RssFeedDiagnostics = Readonly<Record<RssCounter, number>> & {
+export type RssFeedDiagnostics = (Readonly<Record<RssCounter, number>> & {
   readonly overflowedCounters?: readonly RssCounter[];
-};
+}) | { readonly observationFailed: 1 };
 
 /** Explicit allowlist: provider data and error strings cannot enter scan metadata. */
 export const safeRssFeedDiagnostics = (value: unknown): RssFeedDiagnostics | undefined => {
   try {
     if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
     const source = value as Readonly<Record<string, unknown>>;
+    if (source.observationFailed !== undefined) {
+      return source.observationFailed === 1 ? { observationFailed: 1 } : undefined;
+    }
     const entries = RSS_COUNTER_KEYS.map((key) => [key, source[key]] as const);
     if (entries.some(([, count]) => typeof count !== "number" || !Number.isSafeInteger(count) || count < 0)) return undefined;
     const values = Object.fromEntries(entries) as Record<RssCounter, number>;

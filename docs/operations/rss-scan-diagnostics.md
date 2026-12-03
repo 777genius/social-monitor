@@ -8,7 +8,10 @@ feeds, truncated feeds, rejected entries, and warning counts by generator
 No feed URL, query string, error message, title, body or per-feed identifier is
 persisted in these counters. The old metadata remains valid: missing diagnostics
 means unknown, not zero. A valid all-zero observation remains distinguishable
-from missing diagnostics.
+from missing diagnostics. `observationFailed: 1` means collection of these
+optional counters threw an exception; counts are unavailable and no exception
+text is retained. Absence remains unknown and does not imply a successful
+observation.
 
 Each displayed count is exact through 1,000,000. For a larger count, the
 stored value is 1,000,000 and its field name appears in `overflowedCounters`;
