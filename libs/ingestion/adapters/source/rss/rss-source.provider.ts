@@ -143,7 +143,7 @@ export class RssSourceProvider implements SourceProviderPort {
         ),
         nextCursor: encodeCursor(feed, plan.cursor),
         warnings: [
-          ...(feed.truncated ? ["RSS recovery window exceeds maxItems; acquisition is incomplete."] : []),
+          ...(feed.truncated ? [rssLimitWarning(targetWindow !== undefined)] : []),
           ...rssHistoricalRejectionWarnings(feed.rejectedEntries,
             filteredItems.map((item) => ({ item, feedUrl })), targetWindow !== undefined),
           ...rssWarnings(feed.items.map((item) => ({ item, feedUrl }))),
@@ -211,7 +211,7 @@ export class RssSourceProvider implements SourceProviderPort {
       nextCursor: encodeMultiFeedCursor(feeds, plan.cursor),
       warnings: [
         ...(feeds.some(({ feed }) => feed.truncated) || normalizedItems.length > plan.maxItems
-          ? ["RSS recovery window exceeds maxItems; acquisition is incomplete."] : []),
+          ? [rssLimitWarning(targetWindow !== undefined)] : []),
         ...rssHistoricalRejectionWarnings(
           feeds.reduce((count, { feed }) => count + (feed.rejectedEntries ?? 0), 0),
           filteredSourcedItems,
@@ -249,6 +249,10 @@ export class RssSourceProvider implements SourceProviderPort {
     };
   }
 }
+
+const rssLimitWarning = (historical: boolean): string => historical
+  ? "RSS recovery window exceeds maxItems; acquisition is incomplete."
+  : "RSS response exceeds the item limit; coverage is unknown.";
 
 const readFeedSafely = async (
   client: RssClientPort,

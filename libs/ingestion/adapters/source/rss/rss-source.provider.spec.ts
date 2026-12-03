@@ -21,6 +21,51 @@ describe("RssSourceProvider", () => {
   });
   afterEach(() => { globalThis.fetch = originalFetch; });
 
+  it("warns when a live feed exceeds its item limit without a target window", async () => {
+    const body = '<rss><channel><item><guid>a</guid><title>A</title><link>https://example.test/a</link><pubDate>Thu, 03 Dec 2026 01:00:00 GMT</pubDate></item><item><guid>b</guid><title>B</title><link>https://example.test/b</link><pubDate>Thu, 03 Dec 2026 02:00:00 GMT</pubDate></item></channel></rss>';
+    globalThis.fetch = jest.fn(async () => new Response(body, { status: 200 })) as unknown as typeof fetch;
+    const provider = new RssSourceProvider(new HttpRssClient());
+    const context = { tenantId: tenantId('tenant-1'), workspaceId: workspaceId('workspace-1'),
+      sourceBindingId: 'binding-1', scanJobId: 'job-1', correlationId: 'correlation-1', config: { maxItems: 1 } };
+    const result = await provider.scan(provider.planScan({ mode: 'url', query: 'https://example.test/feed' }, context), context);
+    expect(result.items).toHaveLength(1);
+    expect(result.warnings).toContain('RSS response exceeds the item limit; coverage is unknown.');
+  });
+
+  it("does not claim overflow is recovered when the next conditional read returns 304", async () => {
+    const body = '<rss><channel><item><guid>a</guid><title>A</title><link>https://example.test/a</link><pubDate>Thu, 03 Dec 2026 01:00:00 GMT</pubDate></item><item><guid>b</guid><title>B</title><link>https://example.test/b</link><pubDate>Thu, 03 Dec 2026 02:00:00 GMT</pubDate></item></channel></rss>';
+    const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => {
+      const conditional = (init?.headers as Record<string, string>)?.['if-none-match'] === '"synthetic"';
+      return new Response(conditional ? null : body, { status: conditional ? 304 : 200, headers: { etag: '"synthetic"' } });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const provider = new RssSourceProvider(new HttpRssClient());
+    const context = { tenantId: tenantId('tenant-1'), workspaceId: workspaceId('workspace-1'),
+      sourceBindingId: 'binding-1', scanJobId: 'job-1', correlationId: 'correlation-1', config: { maxItems: 1 } };
+    const plan = provider.planScan({ mode: 'url', query: 'https://example.test/feed' }, context);
+    const first = await provider.scan(plan, context);
+    expect(first.items).toHaveLength(1);
+    expect(first.warnings).toContain('RSS response exceeds the item limit; coverage is unknown.');
+    expect(JSON.parse(first.nextCursor ?? '{}')).toEqual({ etag: '"synthetic"' });
+    const second = await provider.scan({ ...plan, cursor: first.nextCursor }, context);
+    expect(second.items).toHaveLength(0);
+    expect(second.warnings).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1]?.[1]?.headers).toEqual(expect.objectContaining({ 'if-none-match': '"synthetic"' }));
+  });
+
+  it("warns when the merged feeds exceed the global item limit", async () => {
+    const client: RssClientPort = { async readFeed(url) { return { items: [{ guid: url,
+      title: 'Synthetic', link: url, publishedAt: new Date('2026-12-03T01:00:00Z') }] }; } };
+    const provider = new RssSourceProvider(client);
+    const context = { tenantId: tenantId('tenant-1'), workspaceId: workspaceId('workspace-1'),
+      sourceBindingId: 'binding-1', scanJobId: 'job-1', correlationId: 'correlation-1',
+      config: { maxItems: 1, extraFeedUrls: ['https://example.test/other'] } };
+    const result = await provider.scan(provider.planScan({ mode: 'url', query: 'https://example.test/feed' }, context), context);
+    expect(result.items).toHaveLength(1);
+    expect(result.warnings).toContain('RSS response exceeds the item limit; coverage is unknown.');
+  });
+
   it("reports a malformed secondary feed as a partial acquisition while retaining a valid empty primary feed", async () => {
     const primary = "https://example.test/feed.xml";
     const secondary = "https://feeds.example.test/extra.xml";
