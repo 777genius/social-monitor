@@ -22,9 +22,16 @@ async function main() {
         return new Response(JSON.stringify(syntheticProviderResponse(provider)),
           { headers: { 'x-request-id': 'fixture-pipeline-request' } });
       }, 1);
-      evidence.push(await checkReaderValueProviderPipeline(fixture, provider, {
+      const result = await checkReaderValueProviderPipeline(fixture, provider, {
         transport: bounded.transport, calls: bounded.calls, apiKey: 'fixture-key', expectAdmitted: true,
-      }));
+      });
+      if (provider === 'scaledown-decisions') {
+        assert.equal(result.costUsd, 0);
+        assert.equal(result.usageUnknown, false);
+        assert.equal(result.inputTokens, 512);
+        assert.equal(result.outputTokens, 0);
+      }
+      evidence.push(result);
       assert.equal(bounded.calls(), 1);
       assert.equal(bounded.blockedCalls(), 0);
     }

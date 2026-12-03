@@ -114,10 +114,11 @@ export async function checkReaderValueProviderPipeline(fixture: ReaderValuePipel
   assert.equal(accounting.provider, { 'openai-decisions': 'OpenAI', 'openrouter-systemone': 'TypeSafe', 'scaledown-decisions': 'ScaleDown' }[provider]);
   assert.equal(accounting.resolvedModel, { 'openai-decisions': 'gpt-6-luna', 'openrouter-systemone': 'typesafe/jev-1.13-20260917', 'scaledown-decisions': 'classify-1' }[provider]);
   if (provider === 'scaledown-decisions') {
-    assert.equal(accounting.costUsd, 0);
-    assert.equal(accounting.usageUnknown, false);
-    assert.equal(accounting.inputTokens, 512);
-    assert.equal(accounting.outputTokens, 0);
+    assert(lastOutcome?.ok === true);
+    assert.equal(accounting.costUsd, lastOutcome.execution.costUsd);
+    assert.equal(accounting.usageUnknown, lastOutcome.execution.usageUnknown);
+    assert.equal(accounting.inputTokens, lastOutcome.execution.inputTokens);
+    assert.equal(accounting.outputTokens, lastOutcome.execution.outputTokens);
   }
   if (provider === 'openai-decisions') {
     assert.equal(accounting.costUsd, null);
