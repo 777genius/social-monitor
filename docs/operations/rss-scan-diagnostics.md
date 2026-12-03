@@ -7,7 +7,8 @@ feeds, truncated feeds, rejected entries, and warning counts by generator
 (limit, normalization, historical rejection, recency and XML entity failure).
 No feed URL, query string, error message, title, body or per-feed identifier is
 persisted in these counters. The old metadata remains valid: missing diagnostics
-means unknown, not zero.
+means unknown, not zero. A valid all-zero observation remains distinguishable
+from missing diagnostics.
 
 Each displayed count is exact through 1,000,000. For a larger count, the
 stored value is 1,000,000 and its field name appears in `overflowedCounters`;

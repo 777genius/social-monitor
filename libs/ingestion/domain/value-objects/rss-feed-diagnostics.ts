@@ -24,6 +24,7 @@ export const safeRssFeedDiagnostics = (value: unknown): RssFeedDiagnostics | und
       new Set(suppliedOverflow).size !== suppliedOverflow.length)) return undefined;
     const overflow = new Set<RssCounter>(suppliedOverflow as RssCounter[] | undefined);
     if ([...overflow].some((key) => values[key] !== COUNTER_LIMIT)) return undefined;
+    if (values.requestedFeeds === 0 && (overflow.size !== 0 || RSS_COUNTER_KEYS.some((key) => values[key] !== 0))) return undefined;
     // Validate exact counters, or intervals if a previous sanitization already saturated them.
     const min = (key: RssCounter): bigint => BigInt(values[key]) + (overflow.has(key) ? 1n : 0n);
     const max = (key: RssCounter): bigint => overflow.has(key) ? BigInt(Number.MAX_SAFE_INTEGER) : BigInt(values[key]);
@@ -31,7 +32,7 @@ export const safeRssFeedDiagnostics = (value: unknown): RssFeedDiagnostics | und
     const successes: RssCounter[] = ["notModifiedFeeds", "emptyFeeds", "feedsWithItems"];
     const sum = (keys: RssCounter[], bound: (key: RssCounter) => bigint): bigint =>
       keys.reduce((total, key) => total + bound(key), 0n);
-    if (min("requestedFeeds") < 1n || min("requestedFeeds") > sum(categories, max) ||
+    if (min("requestedFeeds") > sum(categories, max) ||
       max("requestedFeeds") < sum(categories, min) || min("truncatedFeeds") > sum(successes, max)) return undefined;
     for (const key of RSS_COUNTER_KEYS) {
       if (values[key] > COUNTER_LIMIT) { values[key] = COUNTER_LIMIT; overflow.add(key); }
