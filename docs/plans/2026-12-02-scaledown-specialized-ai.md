@@ -2,7 +2,7 @@
 
 Date: 2026-12-02; updated 2026-12-03. Status: **IMPLEMENTATION AUTHORIZED 2026-12-03 — OFFLINE QUALIFICATION ONLY**.
 Inspected main: [d8a32b5015b0d91fd8d1778545a03bef19d95365](https://github.com/777genius/social-monitor/tree/d8a32b5015b0d91fd8d1778545a03bef19d95365).
-Owner direction: Social Monitor is the first product to evaluate and, if separately authorized, integrate. Review Router follows independently. Do not start implementation, register accounts, spend credits, run live inference, change defaults, add secrets, deploy or schedule work from this document or its PR. Approval of a documentation PR is not implementation approval.
+Owner direction: Social Monitor is the first product to evaluate and, if separately authorized, integrate. Review Router follows independently. Implementation was initially withheld; the 2026-12-03 owner revision in section 11 authorizes bounded offline code and tests. Do not register accounts, spend credits, run live inference, change defaults, add secrets, deploy or schedule work from this document or its PR.
 
 ## 1. Decision proposed and success criteria
 

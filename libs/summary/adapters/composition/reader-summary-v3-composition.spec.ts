@@ -10,7 +10,7 @@ import { PrismaReaderSummaryV3Preflight } from '../persistence/prisma/prisma-rea
 import { PresentationRuntimeGuardedPromotion } from '../evidence/relevance-reader-summary-v3-presentation-runtime-guard';
 
 describe('Shared normal and native V3 composition', () => {
-  it.each(['openrouter-systemone', 'openai-decisions'] as const)('constructs real %s preparation without credentials, DB or model work', (provider) => {
+  it.each(['openrouter-systemone', 'openai-decisions', 'scaledown-decisions'] as const)('constructs real %s preparation without credentials, DB or model work', (provider) => {
     const transaction=jest.fn();
     const client={$transaction:transaction} as unknown as PrismaSummaryClient;
     const interests={readCurrent:jest.fn()};

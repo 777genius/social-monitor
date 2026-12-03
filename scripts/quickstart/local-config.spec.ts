@@ -117,6 +117,20 @@ describe('local self-host configuration', () => {
     expect(await readFile(join(directory, 'scoring.env'), 'utf8')).toBe('OPENROUTER_API_KEY=fixture-only-scoring-key\n');
   });
 
+  it('isolates the ScaleDown credential and preserves its selected provider across restart', async () => {
+    const defaults = await readPublicDefaults();
+    await materializeLocalConfiguration({ directory, defaults, now,
+      connection: { ...connection, scoringProvider: 'scaledown-decisions', scoringApiKey: 'fixture-scaledown-key' } });
+    const resumed = await materializeLocalConfiguration({ directory, defaults, now });
+    expect(resumed.connection.scoringProvider).toBe('scaledown-decisions');
+    expect(await readFile(join(directory, 'scoring.env'), 'utf8')).toBe('SCALEDOWN_API_KEY=fixture-scaledown-key\n');
+    const backend = await readFile(join(directory, 'backend.env'), 'utf8');
+    expect(backend).toContain('READER_VALUE_SCORING_PROVIDER=scaledown-decisions\n');
+    expect(backend).not.toContain('fixture-scaledown-key');
+    expect(backend).not.toContain('SCALEDOWN_API_KEY');
+    expect((await lstat(join(directory, 'scoring.env'))).mode & 0o077).toBe(0);
+  });
+
   it('accepts provider selection without a credential for collection and rejects unknown providers', async () => {
     expect(() => validateConnection({ ...connection, scoringProvider: 'unsupported' as never }))
       .toThrow('READER_VALUE_SCORING_PROVIDER');

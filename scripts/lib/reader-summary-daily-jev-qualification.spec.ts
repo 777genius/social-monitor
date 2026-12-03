@@ -7,7 +7,7 @@ import { createDailyJevCaptureQualification } from './reader-summary-daily-jev-q
 
 afterEach(() => { jest.restoreAllMocks(); });
 
-it.each(['openrouter-systemone', 'openai-decisions'] as const)(
+it.each(['openrouter-systemone', 'openai-decisions', 'scaledown-decisions'] as const)(
   'daily qualification searches only the selected %s assessment identity without credentials', async (scoringProvider) => {
     const source = { ...fixtureSource, tenantId: tenantId('tenant'), workspaceId: workspaceId('workspace'),
       title: 'Compiler release', body: 'Measured improvements to compilers.', interest: 'compilers',
