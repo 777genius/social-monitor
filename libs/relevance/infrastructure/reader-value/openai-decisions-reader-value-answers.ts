@@ -1,8 +1,7 @@
 import { readerValueLabels, validateReaderValueAnswer, validateReaderValueAnswers,
   type ReaderValueAnswers, type ReaderValueCriterion } from '../../domain/reader-value/reader-value-assessment';
 
-export const readerValueRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
+import { readerValueRecord } from './reader-value-response';
 
 /** Validate every sibling before interpreting any refusal as a terminal item. */
 export function parseOpenAiDecisionsReaderValueAnswers(value: unknown):

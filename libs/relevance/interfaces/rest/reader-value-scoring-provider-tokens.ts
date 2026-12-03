@@ -1,4 +1,4 @@
-import { readerValueScoringConfiguration, type ReaderValueScoringProvider } from
+import { isReaderValueScoringProvider, readerValueScoringConfiguration, readerValueScoringKeyName, readerValueScoringProviders, type ReaderValueScoringProvider } from
   '../../infrastructure/reader-value/reader-value-provider-config';
 
 export const READER_VALUE_SCORING_PROVIDER = Symbol('READER_VALUE_SCORING_PROVIDER');
@@ -10,8 +10,8 @@ export const readerValueScoringProvider = {
 /** Composition-only selection; preparation needs identity, never a credential. */
 export const resolveReaderValueScoringProvider = (env: NodeJS.ProcessEnv): ReaderValueScoringProvider => {
   const provider = env.READER_VALUE_SCORING_PROVIDER ?? 'openrouter-systemone';
-  if (provider !== 'openrouter-systemone' && provider !== 'openai-decisions') {
-    throw new Error('READER_VALUE_SCORING_PROVIDER must be openrouter-systemone or openai-decisions');
+  if (!isReaderValueScoringProvider(provider)) {
+    throw new Error(`READER_VALUE_SCORING_PROVIDER must be one of ${readerValueScoringProviders.join(', ')}`);
   }
   return provider;
 };
@@ -24,7 +24,7 @@ export const resolveReaderValueScoringSelection = (env: NodeJS.ProcessEnv) => {
 export const resolveReaderValueScoringApiKey = (env: NodeJS.ProcessEnv,
   provider: ReaderValueScoringProvider, scoringLoopEnabled: boolean): string => {
   if (!scoringLoopEnabled) return '';
-  const name = provider === 'openai-decisions' ? 'OPENAI_API_KEY' : 'OPENROUTER_API_KEY';
+  const name = readerValueScoringKeyName(provider);
   const key = env[name]?.trim() ?? '';
   if (!key) throw new Error(`Enabled reader value scorer requires ${name}`);
   return key;

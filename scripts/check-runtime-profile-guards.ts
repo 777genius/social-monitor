@@ -10,6 +10,7 @@ import {
 } from '../apps/delivery-service/src/delivery-service-provider-tokens';
 import { resolveEventRelayLoopOptions } from '../apps/event-relay/src/event-relay-provider-tokens';
 import { resolveReaderValueRuntimeOptions } from '../apps/intelligence-worker/src/reader-value-runtime-options';
+import { readerValueScoringProviders, readerValueScoringKeyName } from '../libs/relevance/infrastructure/reader-value/reader-value-provider-config';
 import { resolveReaderValueScoringApiKey, resolveReaderValueScoringSelection } from
   '../libs/relevance/interfaces/rest/reader-value-scoring-provider-tokens';
 import {
@@ -513,14 +514,14 @@ assert(resolveReaderValueScoringSelection({ OPENAI_API_KEY: 'fixture-only' }).pr
   'reader value default must not infer its provider from available credentials');
 assertThrows(() => resolveReaderValueScoringSelection({ READER_VALUE_SCORING_PROVIDER: 'auto' }),
   'reader value scoring must reject unknown selectors');
-for (const provider of ['openrouter-systemone', 'openai-decisions'] as const) {
+for (const provider of readerValueScoringProviders) {
   const selected = resolveReaderValueScoringSelection({ READER_VALUE_SCORING_PROVIDER: provider });
   assert(selected.provider === provider && selected.configuration.modelConfigVersion.length > 0,
     'reader value preparation must select provider identity without a secret');
   assert(resolveReaderValueScoringApiKey({}, provider, false) === '',
     'disabled scoring must remain credential-free');
-  const key = provider === 'openai-decisions' ? 'OPENAI_API_KEY' : 'OPENROUTER_API_KEY';
-  const otherKey = provider === 'openai-decisions' ? 'OPENROUTER_API_KEY' : 'OPENAI_API_KEY';
+  const key = readerValueScoringKeyName(provider);
+  const otherKey = readerValueScoringKeyName(provider === 'openrouter-systemone' ? 'openai-decisions' : 'openrouter-systemone');
   assertThrows(() => resolveReaderValueScoringApiKey({ [otherKey]: 'fixture-only' }, provider, true),
     'enabled scoring must require its selected credential even when another key exists');
   assert(resolveReaderValueScoringApiKey({ [key]: 'fixture-only' }, provider, true) === 'fixture-only',

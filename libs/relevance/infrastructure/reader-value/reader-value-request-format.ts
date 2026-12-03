@@ -38,12 +38,18 @@ const decisionsQuestions = Object.entries(readerValueQuestions).map(([name, ques
 
 export function serializeReaderValueRequest(provider: ReaderValueScoringProvider, state: ReaderValueRequestState): string {
   const model = readerValueScoringConfiguration(provider).requestedModel;
-  return JSON.stringify(provider === 'openrouter-systemone'
-    ? { model, state, questions: readerValueQuestions }
-    : { model, input: [{ role: 'user', content: [{ type: 'input_json', data: state }] }], questions: decisionsQuestions });
+  switch (provider) {
+    case 'openrouter-systemone':
+      return JSON.stringify({ model, state, questions: readerValueQuestions });
+    case 'openai-decisions':
+      return JSON.stringify({ model, input: [{ role: 'user', content: [{ type: 'input_json', data: state }] }], questions: decisionsQuestions });
+    case 'scaledown-decisions':
+      // ScaleDown evaluates state.text, not arbitrary keys on state.
+      return JSON.stringify({ model, state: { text: JSON.stringify(state) }, questions: readerValueQuestions });
+  }
 }
 
 export function readerValueLargestQuestionBytes(provider: ReaderValueScoringProvider): number {
-  const questions = provider === 'openrouter-systemone' ? Object.values(readerValueQuestions) : decisionsQuestions;
+  const questions = provider === 'openai-decisions' ? decisionsQuestions : Object.values(readerValueQuestions);
   return Math.max(...questions.map((question) => Buffer.byteLength(JSON.stringify(question))));
 }

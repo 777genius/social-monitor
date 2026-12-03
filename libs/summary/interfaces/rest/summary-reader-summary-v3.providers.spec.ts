@@ -7,7 +7,7 @@ import { PrismaReaderSummaryJobRepository } from '../../adapters/persistence/pri
 import type { PrismaSummaryClient } from '../../adapters/persistence/prisma/prisma-summary-client';
 import type { ReaderSummaryV3PreflightPort } from '../../ports';
 
-const keys = ['READER_VALUE_SCORING_PROVIDER', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY'] as const;
+const keys = ['READER_VALUE_SCORING_PROVIDER', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'SCALEDOWN_API_KEY'] as const;
 const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
 beforeEach(() => { for (const key of keys) delete process.env[key]; });
 afterEach(() => {
@@ -17,7 +17,7 @@ afterEach(() => {
   }
 });
 
-it.each([undefined, 'openrouter-systemone', 'openai-decisions'] as const)(
+it.each([undefined, 'openrouter-systemone', 'openai-decisions', 'scaledown-decisions'] as const)(
   'API preflight injects selected %s identity without a scoring secret', (provider) => {
     if (provider !== undefined) process.env.READER_VALUE_SCORING_PROVIDER = provider;
     const create = jest.spyOn(composition, 'createReaderSummaryV3Preflight')

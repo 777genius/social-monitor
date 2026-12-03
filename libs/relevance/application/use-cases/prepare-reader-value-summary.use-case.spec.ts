@@ -20,7 +20,7 @@ import { readerValueScoringConfiguration, type ReaderValueScoringProvider } from
   "../../infrastructure/reader-value/reader-value-provider-config";
 
 describe("PrepareReaderValueSummaryUseCase timestamp cutoffs", () => {
-  it.each(['openrouter-systemone', 'openai-decisions'] as const)(
+  it.each(['openrouter-systemone', 'openai-decisions', 'scaledown-decisions'] as const)(
     'freezes selected %s configuration with an empty inventory and rejects another provider', async (provider) => {
       const inventory: ReaderValuePreparationInventory = { readSnapshot: async (_scope, operation) =>
         operation({ page: async () => [] }) };
