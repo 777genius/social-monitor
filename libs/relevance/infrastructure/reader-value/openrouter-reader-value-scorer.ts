@@ -1,18 +1,12 @@
 import type { Clock } from '@social-monitor/shared-kernel';
 import type { ReaderValueAccounting, ReaderValuePreparedInput, ReaderValueScorer, ReaderValueScoringOutcome } from '../../application/contracts/reader-value-assessment-store';
-import { normalizeReaderValuePersistedCostUsd } from
-  '../../application/contracts/reader-value-persisted-cost';
-import { validateReaderValueAnswers } from '../../domain/reader-value/reader-value-assessment';
+import { readReaderValueJson, readerValueRecord as record, readerValueTokenCount as count,
+  readerValueCost as cost, parseMappedReaderValueAnswers } from './reader-value-response';
 import type { ReaderValueFailure, ReaderValueFailureCode } from '../../domain/reader-value/reader-value-failure';
 import { readerValueHttpFailure } from './reader-value-http-failure';
 import { READER_VALUE_RESOLVED_MODEL } from './reader-value-input-builder';
 import { readerValueRequestMatches } from './reader-value-request-guard';
 
-const record = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
-const count = (value: unknown): number | null => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 2_147_483_647 ? value : null;
-const cost = (value: unknown): number | null => typeof value === 'number'
-  ? normalizeReaderValuePersistedCostUsd(value) : null;
 const failure = (code: ReaderValueFailureCode, retryable = false): ReaderValueScoringOutcome =>
   ({ ok: false, failure: { code, retryable, pauseDispatch: !retryable, usageUnknown: true } });
 
@@ -37,23 +31,9 @@ export class OpenRouterReaderValueScorer implements ReaderValueScorer {
         : readerValueHttpFailure(response.status, response.headers.get('retry-after'), this.clock.now());
       const malformed = (code: ReaderValueFailureCode): ReaderValueScoringOutcome =>
         httpFailure ? { ok: false, failure: httpFailure } : failure(code);
-      const reader = response.body?.getReader();
-      if (!reader) return malformed('schema_invalid');
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      try {
-        while (true) {
-          const part = await reader.read();
-          if (part.done) break;
-          size += part.value.byteLength;
-          if (size > 256 * 1024) { await reader.cancel(); return malformed('response_too_large'); }
-          chunks.push(part.value);
-        }
-      } finally { reader.releaseLock(); }
-      let payload: unknown;
-      try { payload = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
-      catch { return malformed('schema_invalid'); }
-      if (!record(payload)) return malformed('schema_invalid');
+      const decoded = await readReaderValueJson(response);
+      if (!decoded.ok) return malformed(decoded.code);
+      const payload = decoded.value;
       const usage = record(payload.usage) ? payload.usage : {};
       const inputTokens = count(usage.input_tokens);
       const outputTokens = count(usage.output_tokens);
@@ -68,10 +48,7 @@ export class OpenRouterReaderValueScorer implements ReaderValueScorer {
         failure: { code, retryable: false, pauseDispatch: true, usageUnknown: accounting.usageUnknown }, execution: accounting });
       if (payload.model !== READER_VALUE_RESOLVED_MODEL) return rejected('model_version_changed');
       if (payload.provider !== 'TypeSafe') return rejected('provider_changed');
-      if (!record(payload.answers) || Object.values(payload.answers).some((answer) => !record(answer) || answer.type !== 'choice')) {
-        return rejected('schema_invalid');
-      }
-      const answers = validateReaderValueAnswers(payload.answers);
+      const answers = parseMappedReaderValueAnswers(payload.answers);
       if (!answers.ok) return rejected('schema_invalid');
       return { ok: true, answers: answers.value, execution: { ...accounting,
         resolvedModel: READER_VALUE_RESOLVED_MODEL, provider: 'TypeSafe',

@@ -2,13 +2,12 @@ import type { Clock } from '@social-monitor/shared-kernel';
 import type { ReaderValueAccounting, ReaderValuePreparedInput, ReaderValueScorer,
   ReaderValueScoringOutcome } from '../../application/contracts/reader-value-assessment-store';
 import type { ReaderValueFailure, ReaderValueFailureCode } from '../../domain/reader-value/reader-value-failure';
-import { parseOpenAiDecisionsReaderValueAnswers, readerValueRecord } from './openai-decisions-reader-value-answers';
+import { parseOpenAiDecisionsReaderValueAnswers } from './openai-decisions-reader-value-answers';
+import { readReaderValueJson, readerValueRecord, readerValueTokenCount as tokenCount } from './reader-value-response';
 import { readerValueHttpFailure } from './reader-value-http-failure';
 import { readerValueScoringConfiguration } from './reader-value-provider-config';
 import { readerValueRequestMatches } from './reader-value-request-guard';
 
-const tokenCount = (value: unknown): number | null => typeof value === 'number'
-  && Number.isInteger(value) && value >= 0 && value <= 2_147_483_647 ? value : null;
 const failure = (code: ReaderValueFailureCode, retryable = false, pauseDispatch = !retryable): ReaderValueFailure =>
   ({ code, retryable, pauseDispatch, usageUnknown: true });
 
@@ -44,26 +43,9 @@ export class OpenAiDecisionsReaderValueScorer implements ReaderValueScorer {
       requestId = headerId !== null && /^[a-zA-Z0-9_-]{1,200}$/u.test(headerId) ? headerId : null;
       httpFailure = response.ok ? null
         : readerValueHttpFailure(response.status, response.headers.get('retry-after'), this.clock.now());
-      const reader = response.body?.getReader();
-      if (!reader) return malformed('schema_invalid');
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      try {
-        while (true) {
-          const part = await reader.read();
-          if (part.done) break;
-          size += part.value.byteLength;
-          if (size > 256 * 1024) {
-            try { await reader.cancel(); } catch { /* Keep the bounded-response failure authoritative. */ }
-            return malformed('response_too_large');
-          }
-          chunks.push(part.value);
-        }
-      } finally { reader.releaseLock(); }
-      let payload: unknown;
-      try { payload = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
-      catch { return malformed('schema_invalid'); }
-      if (!readerValueRecord(payload)) return malformed('schema_invalid');
+      const decoded = await readReaderValueJson(response);
+      if (!decoded.ok) return malformed(decoded.code);
+      const payload = decoded.value;
       if (readerValueRecord(payload.usage)) {
         inputTokens = tokenCount(payload.usage.input_tokens);
         outputTokens = tokenCount(payload.usage.output_tokens);
