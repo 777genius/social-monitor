@@ -9,7 +9,7 @@ import { link, lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/prom
 import { join, resolve } from 'node:path';
 import { productionAgentRuntimeModel } from '../../apps/agent-runtime/src/subscription-runtime-purpose-model-policy';
 import { resolveReaderValueScoringProvider } from '../../libs/relevance/interfaces/rest/reader-value-scoring-provider-tokens';
-import type { ReaderValueScoringProvider } from '../../libs/relevance/infrastructure/reader-value/reader-value-provider-config';
+import { readerValueScoringKeyName, type ReaderValueScoringProvider } from '../../libs/relevance/infrastructure/reader-value/reader-value-provider-config';
 
 export type AiConnection = {
   readonly mode: 'codex' | 'external';
@@ -276,7 +276,7 @@ export async function materializeLocalConfiguration(input: {
   await atomicPrivateFile(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, replace);
   await atomicPrivateFile(join(directory, 'backend.env'), rawEnvironment(backendEnvironment(settings)), true);
   await atomicPrivateFile(join(directory, 'scoring.env'), rawEnvironment({
-    [settings.connection.scoringProvider === 'openai-decisions' ? 'OPENAI_API_KEY' : 'OPENROUTER_API_KEY']: settings.connection.scoringApiKey,
+    [readerValueScoringKeyName(resolveReaderValueScoringProvider({ READER_VALUE_SCORING_PROVIDER: settings.connection.scoringProvider }))]: settings.connection.scoringApiKey,
   }), true);
   await atomicPrivateFile(join(directory, 'system.env'), rawEnvironment({
     DATABASE_URL: credentialUrl('postgresql://postgres:5432/social_monitor', 'social_monitor_system_app', settings.systemPassword),

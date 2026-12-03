@@ -23,8 +23,8 @@ usage() {
 Usage: ./start.sh [--port 8080] [--state-dir PATH] [--no-open]
                   [--ai codex|external] [--model MODEL] [--codex-auth-file PATH]
                   [--runtime-address HOST:PORT] [--runtime-token-file PATH]
-                  [--scoring-provider openrouter-systemone|openai-decisions]
-                  [--openrouter-key-file PATH | --openai-key-file PATH]
+                  [--scoring-provider openrouter-systemone|openai-decisions|scaledown-decisions]
+                  [--openrouter-key-file PATH | --openai-key-file PATH | --scaledown-key-file PATH]
                   [--local-images] [--stop] [--without-ai]
 Default: start without AI and without questions; reuse existing configuration.
 To connect AI, pass --ai codex, the selected provider's key file and --codex-auth-file.
@@ -48,11 +48,12 @@ while (($#)); do
     --scoring-provider) SCORING_PROVIDER=${2:?Missing scoring provider}; SCORING_PROVIDER_SET=1; shift 2 ;;
     --openrouter-key-file) [[ -z "$SCORING_KEY_PROVIDER" ]] || die 'Pass only one scoring key file.'; SCORING_KEY_PROVIDER=openrouter-systemone; SCORING_KEY=$(cat -- "${2:?Missing key path}"); shift 2 ;;
     --openai-key-file) [[ -z "$SCORING_KEY_PROVIDER" ]] || die 'Pass only one scoring key file.'; SCORING_KEY_PROVIDER=openai-decisions; SCORING_KEY=$(cat -- "${2:?Missing key path}"); shift 2 ;;
+    --scaledown-key-file) [[ -z "$SCORING_KEY_PROVIDER" ]] || die 'Pass only one scoring key file.'; SCORING_KEY_PROVIDER=scaledown-decisions; SCORING_KEY=$(cat -- "${2:?Missing key path}"); shift 2 ;;
     --help|-h) usage; exit 0 ;;
     *) usage >&2; die "Unknown option: $1" ;;
   esac
 done
-[[ "$SCORING_PROVIDER" == openrouter-systemone || "$SCORING_PROVIDER" == openai-decisions ]] || die 'Scoring provider must be openrouter-systemone or openai-decisions.'
+[[ "$SCORING_PROVIDER" == openrouter-systemone || "$SCORING_PROVIDER" == openai-decisions || "$SCORING_PROVIDER" == scaledown-decisions ]] || die 'Scoring provider must be openrouter-systemone, openai-decisions or scaledown-decisions.'
 [[ -z "$SCORING_KEY_PROVIDER" || "$SCORING_KEY_PROVIDER" == "$SCORING_PROVIDER" ]] || die 'Scoring key file must match --scoring-provider.'
 if [[ -z "$MODE" ]] && ((SCORING_PROVIDER_SET == 1 || ${#SCORING_KEY_PROVIDER} > 0)); then
   die 'Scoring options require --ai codex or --ai external. See docs/reference/self-hosting.md.'
@@ -107,7 +108,7 @@ if [[ ! -f "$STATE/settings.json" || -n "$MODE" ]]; then
   else [[ -n "$SCORING_KEY" ]] || die "AI requires the key file for $SCORING_PROVIDER. See docs/reference/self-hosting.md."; fi
   {
     printf '%s\n' "$MODE" "$MODEL" "$ADDRESS" "$TOKEN" "$SCORING_KEY"
-    if [[ "$SCORING_PROVIDER" == openai-decisions ]]; then printf '%s\n' "$SCORING_PROVIDER"; fi
+    if [[ "$SCORING_PROVIDER" != openrouter-systemone ]]; then printf '%s\n' "$SCORING_PROVIDER"; fi
   } |
     docker run --rm -i --user "$SELFHOST_UID:$SELFHOST_GID" -v "$STATE:/state" \
       "$SELFHOST_BACKEND_IMAGE" node dist/scripts/quickstart/setup.js

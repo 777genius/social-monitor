@@ -64,11 +64,15 @@ On later starts, keep the same `SELFHOST_BACKEND_IMAGE` override and
 `--local-images` to reuse this backend. A published backend image containing
 the integration can also be selected through `SELFHOST_BACKEND_IMAGE`.
 
-Both scoring providers answer the same four reader-value questions. The
+All scoring providers answer the same four reader-value questions. The
 separate Codex service continues to write the final summaries. Setup saves the
 selected scoring credential in the private scoring configuration and applies
 the provider selection to the backend processes. Later starts reuse it.
-Use only the key-file argument that matches the selected provider.
+Use only the key-file argument that matches the selected provider. For a local
+backend containing ScaleDown support, use `--scoring-provider scaledown-decisions`
+and `--scaledown-key-file /absolute/private/scaledown-key` instead. Do not switch
+an installation with outstanding frozen jobs; drain/reconcile using the old
+provider before changing selection. No automatic cross-provider fallback.
 
 The Codex login file is mounted read-only; setup does not read or copy it.
 These settings are saved privately; later starts need only `./start.sh`.
@@ -130,14 +134,17 @@ The address must be reachable from Docker; container `localhost` is not your hos
 For deployments configured through environment variables, set
 `READER_VALUE_SCORING_PROVIDER=openrouter-systemone` (the default) with
 `OPENROUTER_API_KEY`, or `READER_VALUE_SCORING_PROVIDER=openai-decisions` with
-`OPENAI_API_KEY`. Selection is explicit and does not depend on which keys exist.
+`OPENAI_API_KEY`, or `READER_VALUE_SCORING_PROVIDER=scaledown-decisions` with
+`SCALEDOWN_API_KEY` (pinned Classify-1). ScaleDown is opt-in and requires a backend
+built from a revision containing this adapter; live API and comparative quality
+qualification remain pending. Selection is explicit and does not depend on which keys exist.
 Summary preparation does not need the scoring key; only the enabled assessment
 worker requires its selected credential.
 
 V3 scoring requires `RELEVANCE_PERSISTENCE=prisma`,
 `SUMMARY_PERSISTENCE=prisma`, `READER_VALUE_SCORING_LOOP=enabled` and
 `INTELLIGENCE_READER_SUMMARY_JOB_LOOP=enabled`. The workflow remains
-`READER_VALUE_MODE=jev_primary_v3` with either provider; that historical mode
+`READER_VALUE_MODE=jev_primary_v3` with any supported scoring provider; that historical mode
 name describes the durable selection pipeline. Configure the existing
 agent-runtime summary writer separately. The local launcher supplies these
 prerequisites when AI is connected.

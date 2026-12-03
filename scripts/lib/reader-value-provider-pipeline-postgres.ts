@@ -9,7 +9,7 @@ import { ConservativeReaderValueInputBuilder } from '@social-monitor/relevance/i
 import { PrismaReaderValueAssessmentStore } from '@social-monitor/relevance/infrastructure/reader-value/prisma-reader-value-assessment-store';
 import { PrismaReaderValueExistingAssessment } from '@social-monitor/relevance/infrastructure/reader-value/prisma-reader-value-existing-assessment';
 import { PrismaReaderValueInventory } from '@social-monitor/relevance/infrastructure/reader-value/prisma-reader-value-inventory';
-import { OpenRouterReaderValueScorer } from '@social-monitor/relevance/infrastructure/reader-value/openrouter-reader-value-scorer';
+import { createReaderValueScorer } from '@social-monitor/relevance/infrastructure/reader-value/reader-value-scorer-factory';
 import { OpenAiDecisionsReaderValueScorer } from '@social-monitor/relevance/infrastructure/reader-value/openai-decisions-reader-value-scorer';
 import type { ReaderValueScoringProvider } from '@social-monitor/relevance/infrastructure/reader-value/reader-value-provider-config';
 import { JevReaderSummaryCandidateQualification } from '@social-monitor/summary/adapters/evidence/jev-reader-summary-candidate-qualification';
@@ -21,8 +21,7 @@ import { pipelineClock, pipelineIds, pipelineInterests, seedProviderPipelineSour
 
 const safety = new SourceContentSafetyPolicy();
 const makeScorer = (provider: ReaderValueScoringProvider, key: string, transport: typeof fetch) =>
-  provider === 'openai-decisions' ? new OpenAiDecisionsReaderValueScorer(key, pipelineClock, transport)
-    : new OpenRouterReaderValueScorer(key, pipelineClock, transport);
+  createReaderValueScorer(provider, key, pipelineClock, transport);
 
 /** The only model substitute is the caller's transport. This follows production
  * discovery, summary preparation/pinning and batch-owned dispatch on real Prisma. */
@@ -112,9 +111,14 @@ export async function checkReaderValueProviderPipeline(fixture: ReaderValuePipel
     FROM reader_value_assessments WHERE id=$1::uuid`, [stored.id, jobId])).rows[0];
   assert(accounting?.sent && accounting.finished && accounting.pinned,
     'real claim/authorization/completion and active summary pin are durable');
-  assert.equal(accounting.provider, provider === 'openai-decisions' ? 'OpenAI' : 'TypeSafe');
-  assert.equal(accounting.resolvedModel, provider === 'openai-decisions'
-    ? 'gpt-6-luna' : 'typesafe/jev-1.13-20260917');
+  assert.equal(accounting.provider, { 'openai-decisions': 'OpenAI', 'openrouter-systemone': 'TypeSafe', 'scaledown-decisions': 'ScaleDown' }[provider]);
+  assert.equal(accounting.resolvedModel, { 'openai-decisions': 'gpt-6-luna', 'openrouter-systemone': 'typesafe/jev-1.13-20260917', 'scaledown-decisions': 'classify-1' }[provider]);
+  if (provider === 'scaledown-decisions') {
+    assert.equal(accounting.costUsd, 0);
+    assert.equal(accounting.usageUnknown, false);
+    assert.equal(accounting.inputTokens, 512);
+    assert.equal(accounting.outputTokens, 0);
+  }
   if (provider === 'openai-decisions') {
     assert.equal(accounting.costUsd, null);
     assert.equal(accounting.usageUnknown, true);

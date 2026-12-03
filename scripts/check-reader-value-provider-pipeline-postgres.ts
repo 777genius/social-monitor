@@ -8,10 +8,20 @@ async function main() {
   const fixture = await assessmentPostgresFixture();
   try {
     const evidence = [];
-    for (const provider of ['openrouter-systemone', 'openai-decisions'] as const) {
-      const bounded = boundedPipelineTransport(async () => new Response(
-        JSON.stringify(syntheticProviderResponse(provider)),
-        { headers: { 'x-request-id': 'fixture-pipeline-request' } }), 1);
+    for (const provider of ['openrouter-systemone', 'openai-decisions', 'scaledown-decisions'] as const) {
+      const bounded = boundedPipelineTransport(async (url, init) => {
+        if (provider === 'scaledown-decisions') {
+          assert.equal(url, 'https://api.scaledown.ai/v1/scaledown');
+          assert.equal(new Headers(init?.headers).get('x-api-key'), 'fixture-key');
+          assert.equal(typeof init?.body, 'string');
+          const wire = JSON.parse(String(init?.body));
+          assert.equal(wire.model, 'classify-1');
+          assert.equal(Object.keys(wire.questions).length, 4);
+          assert.equal(typeof JSON.parse(wire.state.text).trusted_interest, 'string');
+        }
+        return new Response(JSON.stringify(syntheticProviderResponse(provider)),
+          { headers: { 'x-request-id': 'fixture-pipeline-request' } });
+      }, 1);
       evidence.push(await checkReaderValueProviderPipeline(fixture, provider, {
         transport: bounded.transport, calls: bounded.calls, apiKey: 'fixture-key', expectAdmitted: true,
       }));

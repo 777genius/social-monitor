@@ -76,6 +76,12 @@ export function syntheticProviderResponse(provider: ReaderValueScoringProvider, 
     usage: { input_tokens: 128, output_tokens: 0, total_tokens: 128 },
   };
   assert(!refusal, 'refusal wire fixture belongs to Decisions');
+  if (provider === 'scaledown-decisions') return {
+    model: 'classify-1', usage: { input_tokens: 512, output_tokens: 0, cost: 0 },
+    answers: Object.fromEntries(answers.map(({ name, ...answer }) => [name, { ...answer,
+      probabilities: Object.fromEntries(answer.probabilities.map(({ value, probability }) => [value, probability])),
+    }])),
+  };
   return { model: READER_VALUE_RESOLVED_MODEL, provider: 'TypeSafe', id: 'fixture-request',
     usage: { input_tokens: 128, output_tokens: 0, cost: 0.001 },
     answers: Object.fromEntries(answers.map(({ name, ...answer }) => [name, { ...answer,

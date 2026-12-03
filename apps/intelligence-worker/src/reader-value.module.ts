@@ -5,8 +5,7 @@ import { DiscoverReaderValueBatchUseCase } from '@social-monitor/relevance/appli
 import { RunReaderValueTickUseCase } from '@social-monitor/relevance/application/use-cases/run-reader-value-tick.use-case';
 import { PrismaReaderValueInventory } from '@social-monitor/relevance/infrastructure/reader-value/prisma-reader-value-inventory';
 import { ConservativeReaderValueInputBuilder } from '@social-monitor/relevance/infrastructure/reader-value/reader-value-input-builder';
-import { OpenRouterReaderValueScorer } from '@social-monitor/relevance/infrastructure/reader-value/openrouter-reader-value-scorer';
-import { OpenAiDecisionsReaderValueScorer } from '@social-monitor/relevance/infrastructure/reader-value/openai-decisions-reader-value-scorer';
+import { createReaderValueScorer } from '@social-monitor/relevance/infrastructure/reader-value/reader-value-scorer-factory';
 import { resolveReaderValueScoringApiKey, resolveReaderValueScoringSelection } from '@social-monitor/relevance/interfaces/rest/reader-value-scoring-provider-tokens';
 import { ReaderValueScoringLoop } from './reader-value-scoring-loop';
 import { resolveReaderValueRuntimeOptions } from './reader-value-runtime-options';
@@ -40,8 +39,7 @@ import { READER_VALUE_CLEANUP_OPTIONS, resolveReaderValueCleanupOptions, type Re
       const ids = new CryptoIdGenerator();
       const clock = new SystemClock();
       const builder = new ConservativeReaderValueInputBuilder(new SourceContentSafetyPolicy(), selection.provider);
-      const scorer = selection.provider === 'openai-decisions'
-        ? new OpenAiDecisionsReaderValueScorer(key, clock) : new OpenRouterReaderValueScorer(key, clock);
+      const scorer = createReaderValueScorer(selection.provider, key, clock);
       return new RunReaderValueTickUseCase(
         new DiscoverReaderValueBatchUseCase(new PrismaReaderValueInventory(connection.client),
           builder, store, ids, clock),

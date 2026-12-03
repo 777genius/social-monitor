@@ -13,6 +13,7 @@ describe('self-host scoring activation command', () => {
   it.each([
     ['openrouter-systemone', '--openrouter-key-file'],
     ['openai-decisions', '--openai-key-file'],
+    ['scaledown-decisions', '--scaledown-key-file'],
   ] as const)('passes explicit %s selection and its key through the existing setup input', async (provider, keyOption) => {
     const bin = join(directory, 'bin');
     await mkdir(bin);
@@ -36,14 +37,14 @@ fi
     const args = [launcher, '--no-open', '--local-images', '--state-dir', state,
       '--ai', 'external', '--runtime-address', 'runtime.example.test:50052',
       '--runtime-token-file', tokenFile, keyOption, keyFile];
-    if (provider === 'openai-decisions') args.push('--scoring-provider', provider);
+    if (provider !== 'openrouter-systemone') args.push('--scoring-provider', provider);
     const result = spawnSync('bash', args, { encoding: 'utf8',
       env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}` } });
     expect(result.status).toBe(0);
     const input = (await readFile(join(state, 'setup-input'), 'utf8')).split('\n');
     expect(input).toEqual(['external', '', 'runtime.example.test:50052',
       'fixture-runtime-token', 'fixture-private-scoring-key',
-      ...(provider === 'openai-decisions' ? [provider] : []), '']);
+      ...(provider !== 'openrouter-systemone' ? [provider] : []), '']);
     expect(result.stdout + result.stderr).not.toContain('fixture-private-scoring-key');
   });
 
