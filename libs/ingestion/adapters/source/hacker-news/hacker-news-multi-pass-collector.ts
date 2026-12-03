@@ -16,7 +16,7 @@ import {
   normalizeHackerNewsStoriesWithOptionalComments,
 } from './hacker-news-comment-enrichment';
 import { hackerNewsRecencyWarnings, hackerNewsWarnings } from './hacker-news-item-normalizer';
-import { historicalDurationBudgetMs } from './hacker-news-historical-search';
+import { createHistoricalDeadline, runBeforeDeadline } from './hacker-news-historical-search';
 import {
   compactUnique,
   formatHackerNewsScanPassWarning,
@@ -65,73 +65,115 @@ export async function collectHackerNewsScanPasses(client: HackerNewsClientPort, 
     params.targetWindow.startInclusive.getTime() <= scanTime &&
     scanTime < params.targetWindow.endExclusive.getTime();
   const historicalWindow = params.targetWindow !== undefined && !openWindow;
+  const deadlineScope = historicalWindow ? createHistoricalDeadline(params.searchOptions?.deadline) : undefined;
   // A live day uses bounded normal search and listings. Complete historical
   // searches share one deadline for the entire scan.
   const searchOptions = openWindow ? { ...params.searchOptions, requireComplete: false, onIncomplete } :
     !historicalWindow ? params.searchOptions : {
       ...params.searchOptions,
-      deadline: params.searchOptions?.deadline ?? AbortSignal.timeout(historicalDurationBudgetMs),
+      deadline: deadlineScope!.signal,
     };
 
-  for (const pass of params.passes) {
-    if (searchOptions?.deadline?.aborted) {
-      throw new Error('Hacker News historical scan incomplete: duration budget exhausted');
-    }
-    const limit = pass.maxItems ?? perPassFallbackLimit;
-    let stories: readonly HackerNewsStory[];
-
-    try {
-      if (
-        pass.mode === "listing" &&
-        historicalWindow && isTargetPublishedSearchOptions(searchOptions)
-      ) {
-        stories = await client.searchStories(
-          historicalListingSearchQuery(pass, params.plan.query.query),
-          limit,
-          searchOptions,
-        );
-      } else if (pass.mode === "listing") {
-        stories = await client.listStories(pass.listing, limit, openWindow ? onIncomplete : undefined);
-      } else if (pass.target === "comment") {
-        stories = await client.searchComments(
-          pass.query,
-          limit,
-          searchOptions,
-        );
-      } else {
-        stories = await client.searchStories(
-          pass.query,
-          limit,
-          searchOptions,
-        );
+  try {
+    for (const pass of params.passes) {
+      if (searchOptions?.deadline?.aborted) {
+        throw new Error('Hacker News historical scan incomplete: duration budget exhausted');
       }
-    } catch (error) {
-      firstFailure ??= error;
-      failedPasses += 1;
-      warnings.push(formatHackerNewsScanPassWarning(pass, error));
-      continue;
-    }
+      const limit = pass.maxItems ?? perPassFallbackLimit;
+      let stories: readonly HackerNewsStory[];
 
-    const filteredStories = filterStoriesByRequiredStoryKeywords(
-      filterStoriesByRequiredKeywords(stories, pass.requiredKeywords),
-      pass.requiredStoryKeywords,
-    );
-    if (params.targetWindow !== undefined && filteredStories.length > limit) {
-      targetPassTruncated = true;
-      warnings.push(`Hacker News ${historicalWindow ? "historical" : "target-window"} pass incomplete: maxItems exceeded (${sourceKeyForPass(pass)})`);
-    }
-    const sourceKey = sourceKeyForPass(pass);
-    const searchQuery = pass.mode === "search" ? pass.query : undefined;
+      try {
+        if (
+          pass.mode === "listing" &&
+          historicalWindow && isTargetPublishedSearchOptions(searchOptions)
+        ) {
+          stories = await runBeforeDeadline(() => client.searchStories(
+            historicalListingSearchQuery(pass, params.plan.query.query),
+            limit,
+            searchOptions,
+          ), searchOptions?.deadline);
+        } else if (pass.mode === "listing") {
+          stories = await runBeforeDeadline(() => client.listStories(
+            pass.listing, limit, openWindow ? onIncomplete : undefined, searchOptions?.deadline,
+          ), searchOptions?.deadline);
+        } else if (pass.target === "comment") {
+          stories = await runBeforeDeadline(() => client.searchComments(
+            pass.query,
+            limit,
+            searchOptions,
+          ), searchOptions?.deadline);
+        } else {
+          stories = await runBeforeDeadline(() => client.searchStories(
+            pass.query,
+            limit,
+            searchOptions,
+          ), searchOptions?.deadline);
+        }
+      } catch (error) {
+        firstFailure ??= error;
+        failedPasses += 1;
+        warnings.push(formatHackerNewsScanPassWarning(pass, error));
+        continue;
+      }
 
-    if (pass.mode === "search" && pass.target === "comment") {
-      const normalized = await normalizeHackerNewsCommentSearchPass({
+      const filteredStories = filterStoriesByRequiredStoryKeywords(
+        filterStoriesByRequiredKeywords(stories, pass.requiredKeywords),
+        pass.requiredStoryKeywords,
+      );
+      if (params.targetWindow !== undefined && filteredStories.length > limit) {
+        targetPassTruncated = true;
+        warnings.push(`Hacker News ${historicalWindow ? "historical" : "target-window"} pass incomplete: maxItems exceeded (${sourceKeyForPass(pass)})`);
+      }
+      const sourceKey = sourceKeyForPass(pass);
+      const searchQuery = pass.mode === "search" ? pass.query : undefined;
+
+      if (pass.mode === "search" && pass.target === "comment") {
+        const normalized = await runBeforeDeadline(() => normalizeHackerNewsCommentSearchPass({
+          client: client,
+          rootStoriesById,
+          comments: filteredStories,
+          sourceKey,
+          searchQuery,
+          targetWindow: params.targetWindow,
+          deadline: searchOptions?.deadline,
+        }), searchOptions?.deadline);
+
+        for (const item of normalized.items) {
+          if (!itemsByExternalId.has(item.externalId)) {
+            itemsByExternalId.set(item.externalId, item);
+          }
+        }
+
+        for (const unit of normalized.conversationUnits) {
+          if (!conversationUnitsByProviderUnitId.has(unit.providerUnitId)) {
+            conversationUnitsByProviderUnitId.set(unit.providerUnitId, unit);
+          }
+        }
+
+        warnings.push(...normalized.warnings);
+        warnings.push(...hackerNewsWarnings(filteredStories));
+        continue;
+      }
+
+      const expansion = commentExpansionForHackerNewsPass({
+        pass,
+        fallbackIncludeComments: params.fallbackIncludeComments,
+        fallbackMaxCommentedStories: params.fallbackMaxCommentedStories,
+        fallbackMaxCommentsPerPost: params.fallbackMaxCommentsPerPost,
+        fallbackCommentDepth: params.fallbackCommentDepth,
+      });
+      const normalized = await runBeforeDeadline(() => normalizeHackerNewsStoriesWithOptionalComments({
         client: client,
-        rootStoriesById,
-        comments: filteredStories,
+        stories: filteredStories,
         sourceKey,
         searchQuery,
+        includeComments: expansion !== undefined,
+        maxCommentedStories: expansion?.maxCommentedStories,
+        maxCommentsPerPost: expansion?.maxCommentsPerPost,
+        commentDepth: expansion?.commentDepth ?? params.fallbackCommentDepth,
         targetWindow: params.targetWindow,
-      });
+        deadline: searchOptions?.deadline,
+      }), searchOptions?.deadline);
 
       for (const item of normalized.items) {
         if (!itemsByExternalId.has(item.externalId)) {
@@ -147,90 +189,57 @@ export async function collectHackerNewsScanPasses(client: HackerNewsClientPort, 
 
       warnings.push(...normalized.warnings);
       warnings.push(...hackerNewsWarnings(filteredStories));
-      continue;
     }
 
-    const expansion = commentExpansionForHackerNewsPass({
-      pass,
-      fallbackIncludeComments: params.fallbackIncludeComments,
-      fallbackMaxCommentedStories: params.fallbackMaxCommentedStories,
-      fallbackMaxCommentsPerPost: params.fallbackMaxCommentsPerPost,
-      fallbackCommentDepth: params.fallbackCommentDepth,
-    });
-    const normalized = await normalizeHackerNewsStoriesWithOptionalComments({
-      client: client,
-      stories: filteredStories,
-      sourceKey,
-      searchQuery,
-      includeComments: expansion !== undefined,
-      maxCommentedStories: expansion?.maxCommentedStories,
-      maxCommentsPerPost: expansion?.maxCommentsPerPost,
-      commentDepth: expansion?.commentDepth ?? params.fallbackCommentDepth,
-      targetWindow: params.targetWindow,
-    });
-
-    for (const item of normalized.items) {
-      if (!itemsByExternalId.has(item.externalId)) {
-        itemsByExternalId.set(item.externalId, item);
-      }
+    if (searchOptions?.deadline?.aborted) {
+      throw new Error('Hacker News historical scan incomplete: duration budget exhausted');
     }
 
-    for (const unit of normalized.conversationUnits) {
-      if (!conversationUnitsByProviderUnitId.has(unit.providerUnitId)) {
-        conversationUnitsByProviderUnitId.set(unit.providerUnitId, unit);
-      }
+    // A missing historical lane must not be recorded as a complete backfill.
+    if (firstFailure !== undefined &&
+        (historicalWindow || failedPasses === params.passes.length)) {
+      throw firstFailure;
     }
 
-    warnings.push(...normalized.warnings);
-    warnings.push(...hackerNewsWarnings(filteredStories));
-  }
+    const sortedItems = [...itemsByExternalId.values()].sort(
+      (left, right) => right.publishedAt.getTime() - left.publishedAt.getTime(),
+    );
+    const filteredItems = filterItemsByMaxAge(
+      sortedItems,
+      params.recencyFilterHours,
+      clock.now(),
+    );
+    const returnedRootExternalIds = new Set(
+      filteredItems
+        .slice(0, params.plan.maxItems)
+        .map((item) => item.externalId),
+    );
+    const targetOverflow = params.targetWindow !== undefined &&
+      (targetPassTruncated || filteredItems.length > params.plan.maxItems);
+    if (targetOverflow) {
+      warnings.push(`Hacker News ${historicalWindow ? "historical" : "target-window"} scan incomplete: maxItems exceeded`);
+    }
 
-  if (searchOptions?.deadline?.aborted) {
-    throw new Error('Hacker News historical scan incomplete: duration budget exhausted');
-  }
+    if (providerTruncated) {
+      warnings.push("Hacker News target-window scan incomplete: provider results truncated");
+    }
 
-  // A missing historical lane must not be recorded as a complete backfill.
-  if (firstFailure !== undefined &&
-      (historicalWindow || failedPasses === params.passes.length)) {
-    throw firstFailure;
-  }
-
-  const sortedItems = [...itemsByExternalId.values()].sort(
-    (left, right) => right.publishedAt.getTime() - left.publishedAt.getTime(),
-  );
-  const filteredItems = filterItemsByMaxAge(
-    sortedItems,
-    params.recencyFilterHours,
-    clock.now(),
-  );
-  const returnedRootExternalIds = new Set(
-    filteredItems
-      .slice(0, params.plan.maxItems)
-      .map((item) => item.externalId),
-  );
-  const targetOverflow = params.targetWindow !== undefined &&
-    (targetPassTruncated || filteredItems.length > params.plan.maxItems);
-  if (targetOverflow) {
-    warnings.push(`Hacker News ${historicalWindow ? "historical" : "target-window"} scan incomplete: maxItems exceeded`);
-  }
-
-  if (providerTruncated) {
-    warnings.push("Hacker News target-window scan incomplete: provider results truncated");
-  }
-
-  return {
-    items: filteredItems.slice(0, params.plan.maxItems),
-    ...(targetOverflow || providerTruncated || failedPasses > 0 ? { collection: { complete: false, backfillPending: true } } : {}),
-    conversationUnits: [...conversationUnitsByProviderUnitId.values()].filter(
-      (unit) => returnedRootExternalIds.has(unit.rootExternalId),
-    ),
-    warnings: compactUnique([
-      ...warnings,
-      ...hackerNewsRecencyWarnings(
-        sortedItems,
-        filteredItems,
-        params.recencyFilterHours,
+    return {
+      items: filteredItems.slice(0, params.plan.maxItems),
+      ...(targetOverflow || providerTruncated || failedPasses > 0 ? { collection: { complete: false, backfillPending: true } } : {}),
+      conversationUnits: [...conversationUnitsByProviderUnitId.values()].filter(
+        (unit) => returnedRootExternalIds.has(unit.rootExternalId),
       ),
-    ]),
-  };
+      warnings: compactUnique([
+        ...warnings,
+        ...hackerNewsRecencyWarnings(
+          sortedItems,
+          filteredItems,
+          params.recencyFilterHours,
+        ),
+      ]),
+    };
+  } finally {
+    deadlineScope?.dispose();
+  }
 }
