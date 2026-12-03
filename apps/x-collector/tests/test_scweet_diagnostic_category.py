@@ -15,7 +15,7 @@ from x_collector.scweet_errors import classify_scweet_error
 
 def test_sink_drops_when_mutex_is_busy():
     sink = _BoundedSink(lambda _: None)
-    with sink._queue.mutex:
+    with sink._lock:
         assert sink.offer(('unknown', 'unknown')) is False
 
 
@@ -26,13 +26,13 @@ import os
 import x_collector.scweet_diagnostic_category as diagnostic
 sink = diagnostic._SINK
 assert sink is not None
-sink._queue.mutex.acquire()
+sink._lock.acquire()
 pid = os.fork()
 if pid == 0:
     diagnostic.observe_exception(RuntimeError('synthetic'), None)
     os._exit(0)
 _, status = os.waitpid(pid, 0)
-sink._queue.mutex.release()
+sink._lock.release()
 assert os.waitstatus_to_exitcode(status) == 0
 '''
     subprocess.run([sys.executable, '-c', script], check=True, timeout=5)
@@ -140,3 +140,37 @@ def test_failed_pass_uses_same_existing_observation_id(monkeypatch):
     result = collector.collect_daily_search(request())
     assert [post.tweet_id for post in result.posts] == ["success"]
     assert recorded == completed == [correlation]
+
+
+def test_sink_concurrent_producers_are_bounded_without_waiting_for_publish():
+    entered = threading.Event()
+    release = threading.Event()
+    def blocked(_):
+        entered.set()
+        release.wait(timeout=5)
+    sink = _BoundedSink(blocked, capacity=4)
+    try:
+        assert sink.offer(("unknown", "unknown"))
+        assert entered.wait(timeout=1)
+        barrier = threading.Barrier(21)
+        outcomes = []
+        def worker(index):
+            barrier.wait(timeout=2)
+            outcomes.append(sink.offer((str(index), "unknown")))
+        threads = [threading.Thread(target=worker, args=(index,), daemon=True)
+                   for index in range(20)]
+        for thread in threads: thread.start()
+        barrier.wait(timeout=2)
+        for thread in threads: thread.join(timeout=2)
+        assert all(not thread.is_alive() for thread in threads)
+        assert len(outcomes) == 20
+        assert sum(outcomes) <= 4
+        with sink._lock:
+            assert len(sink._records) <= 4
+    finally:
+        release.set()
+
+
+def test_sink_rejects_nonpositive_capacity():
+    with pytest.raises(ValueError):
+        _BoundedSink(lambda _: None, capacity=0)

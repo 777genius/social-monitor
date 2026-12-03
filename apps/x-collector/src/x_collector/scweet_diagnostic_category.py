@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import logging
 import os
-import queue
+from collections import deque
 import re
 import socket
 import ssl
 import sys
 import threading
+import time
 from typing import Callable
 
 _LOGGER = logging.getLogger(__name__)
@@ -39,35 +40,38 @@ def _write(record: tuple[str, str]) -> None:
 class _BoundedSink:
     """Daemon may drop records at saturation or shutdown; never waits for I/O."""
     def __init__(self, publish: Callable[[tuple[str, str]], None], capacity: int = 128):
-        self._queue: queue.Queue[tuple[str, str]] = queue.Queue(maxsize=capacity)
+        if capacity < 1:
+            raise ValueError("Diagnostic sink capacity must be positive")
+        self._records: deque[tuple[str, str]] = deque()
+        self._capacity = capacity
+        self._lock = threading.Lock()
         self._publish = publish
         self._thread = threading.Thread(target=self._drain, name="x-diagnostic-sink", daemon=True)
         self._thread.start()
 
     def _drain(self) -> None:
         while True:
-            record = self._queue.get()
+            with self._lock:
+                record = self._records.popleft() if self._records else None
+            if record is None:
+                # Polling keeps notification locks and I/O off the collector path.
+                time.sleep(0.05)
+                continue
             try:
                 self._publish(record)
             except Exception:
                 pass
-            finally:
-                self._queue.task_done()
 
     def offer(self, record: tuple[str, str]) -> bool:
-        # Queue.put_nowait still waits for the queue mutex. Treat contention as
-        # another drop so diagnostics cannot stall a collector thread.
-        if not self._queue.mutex.acquire(blocking=False):
+        if not self._lock.acquire(blocking=False):
             return False
         try:
-            if self._queue._qsize() >= self._queue.maxsize:
+            if len(self._records) >= self._capacity:
                 return False
-            self._queue._put(record)
-            self._queue.unfinished_tasks += 1
-            self._queue.not_empty.notify()
+            self._records.append(record)
             return True
         finally:
-            self._queue.mutex.release()
+            self._lock.release()
 
 
 _OWNER_PID = os.getpid()
