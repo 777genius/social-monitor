@@ -38,12 +38,13 @@ export type HackerNewsListStoryCommentsRequest = {
   /** Search-hit count, when known; used to detect conflicting historical coverage. */
   readonly expectedComments?: number;
   readonly requireComplete?: boolean;
+  readonly deadline?: AbortSignal;
 };
 
 export interface HackerNewsClientPort {
   searchStories(query: string, limit: number, options?: HackerNewsSearchOptions): Promise<readonly HackerNewsStory[]>;
   searchComments(query: string, limit: number, options?: HackerNewsSearchOptions): Promise<readonly HackerNewsStory[]>;
-  getStory(id: number): Promise<HackerNewsStory | null>;
+  getStory(id: number, deadline?: AbortSignal): Promise<HackerNewsStory | null>;
   listStoryComments(request: HackerNewsListStoryCommentsRequest): Promise<readonly HackerNewsStory[]>;
-  listStories(listing: HackerNewsListing, limit: number, onIncomplete?: () => void): Promise<readonly HackerNewsStory[]>;
+  listStories(listing: HackerNewsListing, limit: number, onIncomplete?: () => void, deadline?: AbortSignal): Promise<readonly HackerNewsStory[]>;
 }

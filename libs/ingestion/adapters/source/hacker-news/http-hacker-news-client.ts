@@ -48,14 +48,14 @@ export class HttpHackerNewsClient implements HackerNewsClientPort {
     return this.searchAlgolia(query, 'comment', limit, options);
   }
 
-  async getStory(id: number): Promise<HackerNewsStory | null> {
-    return this.fetchStory(id);
+  async getStory(id: number, deadline?: AbortSignal): Promise<HackerNewsStory | null> {
+    return this.fetchStory(id, deadline);
   }
 
   async listStoryComments(
     request: HackerNewsListStoryCommentsRequest,
   ): Promise<readonly HackerNewsStory[]> {
-    const root = await this.getStory(request.storyId);
+    const root = await this.getStory(request.storyId, request.deadline);
     if (request.requireComplete === true && root === null) {
       throw new Error('Hacker News comment expansion incomplete: root unavailable');
     }
@@ -81,6 +81,7 @@ export class HttpHackerNewsClient implements HackerNewsClientPort {
       maxDepth: normalizeCommentDepth(request.depth),
       currentDepth: 0,
       requireComplete: request.requireComplete === true,
+      deadline: request.deadline,
     });
 
     if (request.requireComplete === true && comments.length >= normalizeLimit(request.limit)) {
@@ -105,6 +106,7 @@ export class HttpHackerNewsClient implements HackerNewsClientPort {
     readonly maxDepth: number;
     readonly currentDepth: number;
     readonly requireComplete: boolean;
+    readonly deadline?: AbortSignal;
   }): Promise<readonly HackerNewsStory[]> {
     const comments: HackerNewsStory[] = [];
 
@@ -113,7 +115,7 @@ export class HttpHackerNewsClient implements HackerNewsClientPort {
         break;
       }
 
-      const item = await this.getStory(id);
+      const item = await this.getStory(id, params.deadline);
       if (item?.kind !== 'comment') {
         if (params.requireComplete) throw new Error('Hacker News comment expansion incomplete: child unavailable');
         continue;
@@ -147,6 +149,7 @@ export class HttpHackerNewsClient implements HackerNewsClientPort {
           maxDepth: params.maxDepth,
           currentDepth: params.currentDepth + 1,
           requireComplete: params.requireComplete,
+          deadline: params.deadline,
         })),
       );
     }
@@ -201,9 +204,9 @@ export class HttpHackerNewsClient implements HackerNewsClientPort {
     return items;
   }
 
-  async listStories(listing: HackerNewsListing, limit: number, onIncomplete?: () => void): Promise<readonly HackerNewsStory[]> {
+  async listStories(listing: HackerNewsListing, limit: number, onIncomplete?: () => void, deadline?: AbortSignal): Promise<readonly HackerNewsStory[]> {
     const endpoint = listingEndpoints[listing];
-    const storyIds = await this.fetchJson<unknown>(`${firebaseBaseUrl}/${endpoint}.json`);
+    const storyIds = await this.fetchJson<unknown>(`${firebaseBaseUrl}/${endpoint}.json`, deadline);
 
     if (!Array.isArray(storyIds)) {
       throw new Error('Hacker News listing response was not an array');
@@ -212,13 +215,13 @@ export class HttpHackerNewsClient implements HackerNewsClientPort {
     const validIds = storyIds.filter((id): id is number => Number.isInteger(id));
     const ids = validIds.slice(0, normalizeLimit(limit));
     if (validIds.length > ids.length || validIds.length < storyIds.length) onIncomplete?.();
-    const stories = await Promise.all(ids.map((id) => this.getStory(id)));
+    const stories = await Promise.all(ids.map((id) => this.getStory(id, deadline)));
     if (stories.some((story) => story === null)) onIncomplete?.();
     return stories.filter((story): story is HackerNewsStory => story !== null);
   }
 
-  private async fetchStory(id: number): Promise<HackerNewsStory | null> {
-    const story = await this.fetchJson<unknown>(`${firebaseBaseUrl}/item/${id}.json`);
+  private async fetchStory(id: number, deadline?: AbortSignal): Promise<HackerNewsStory | null> {
+    const story = await this.fetchJson<unknown>(`${firebaseBaseUrl}/item/${id}.json`, deadline);
 
     if (!isRecord(story)) {
       return null;
@@ -228,6 +231,7 @@ export class HttpHackerNewsClient implements HackerNewsClientPort {
   }
 
   private async fetchJson<TValue>(url: string, deadline?: AbortSignal): Promise<TValue> {
+    if (deadline?.aborted) throw new Error('Hacker News historical scan incomplete: duration budget exhausted');
     const response = await fetch(url, {
       headers: {
         accept: 'application/json',
@@ -242,7 +246,9 @@ export class HttpHackerNewsClient implements HackerNewsClientPort {
       throw new Error(`Hacker News provider returned HTTP ${response.status}`);
     }
 
-    return response.json() as Promise<TValue>;
+    const value = await response.json() as TValue;
+    if (deadline?.aborted) throw new Error('Hacker News historical scan incomplete: duration budget exhausted');
+    return value;
   }
 }
 
