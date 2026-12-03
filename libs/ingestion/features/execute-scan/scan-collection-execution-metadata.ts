@@ -10,6 +10,8 @@ import type {
   SourceQuery,
 } from "../../ports";
 
+import { safeRssFeedDiagnostics } from "../../domain";
+
 type PersistedScanCollectionStatus = "succeeded" | "failed";
 
 export const successfulScanCollectionExecutionMetadata = (params: {
@@ -27,6 +29,7 @@ export const successfulScanCollectionExecutionMetadata = (params: {
   const window =
     telemetryWindow(params.telemetry) ?? queryWindow(params.sourceQuery);
   const telemetry = params.telemetry;
+  const rssDiagnostics = readRssDiagnostics(params.providerKey, telemetry);
 
   return collectionMetadata({
     status: "succeeded",
@@ -48,6 +51,7 @@ export const successfulScanCollectionExecutionMetadata = (params: {
               params.candidateMemorySuppressedItemCount ?? 0,
           }
         : {
+            ...(rssDiagnostics === undefined ? {} : { rssFeedDiagnostics: rssDiagnostics }),
             ...(telemetry.collectionComplete === undefined ? {} : {
               collectionComplete: telemetry.collectionComplete,
               backfillPending: telemetry.backfillPending ?? false,
@@ -180,4 +184,15 @@ const dateValue = (value: unknown): Date | undefined => {
   }
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? undefined : parsed;
+};
+
+const readRssDiagnostics = (
+  providerKey: string,
+  telemetry: SourceFetchTelemetry | undefined,
+): JsonObject | undefined => {
+  try {
+    return providerKey === "rss" ? safeRssFeedDiagnostics(telemetry?.rssFeedDiagnostics) : undefined;
+  } catch {
+    return undefined;
+  }
 };

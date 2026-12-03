@@ -24,3 +24,5 @@ export {
   type SourceContentCapture,
 } from './value-objects/source-content-capture';
 export { legacySourceSnapshotSha256 } from './value-objects/legacy-source-capture';
+
+export * from "./value-objects/rss-feed-diagnostics";

@@ -1,3 +1,4 @@
+import { safeRssFeedDiagnostics } from "../../domain";
 import type {
   SourceFetchTelemetry,
   SourceProviderScanContext,
@@ -22,7 +23,9 @@ export const buildSourceFetchTelemetry = (params: {
     params.context.config,
   );
 
+  const rssDiagnostics = readRssDiagnostics(params.scanned.result);
   return {
+    ...(rssDiagnostics === undefined ? {} : { rssFeedDiagnostics: rssDiagnostics }),
     ...(params.scanned.result.collection === undefined ? {} : {
       collectionComplete: params.scanned.result.collection.complete,
       backfillPending: params.scanned.result.collection.backfillPending,
@@ -137,4 +140,12 @@ const readDate = (value: unknown): Date | undefined => {
   const date = new Date(value);
 
   return Number.isNaN(date.getTime()) ? undefined : date;
+};
+
+const readRssDiagnostics = (result: SourceProviderScanResult): SourceProviderScanResult["rssFeedDiagnostics"] => {
+  try {
+    return safeRssFeedDiagnostics(result.rssFeedDiagnostics);
+  } catch {
+    return undefined;
+  }
 };
