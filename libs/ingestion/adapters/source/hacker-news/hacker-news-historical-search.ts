@@ -16,8 +16,12 @@ export async function searchCompleteHackerNewsWindow(
 ): Promise<readonly AlgoliaHit[]> {
   const startSecond = Math.ceil(from.getTime() / 1000);
   const endSecond = Math.ceil(to.getTime() / 1000);
+  if (!Number.isSafeInteger(startSecond) || !Number.isSafeInteger(endSecond)) {
+    throw new Error('Hacker News historical search incomplete: invalid time window');
+  }
   if (startSecond >= endSecond) return [];
   let requests = 0;
+  let nonExhaustiveSplits = 0;
   const deadline = scanDeadline ?? AbortSignal.timeout(historicalDurationBudgetMs);
   const fetchPage = async (url: URL): Promise<AlgoliaSearchResponse> => {
     if (deadline.aborted) {
@@ -28,7 +32,11 @@ export async function searchCompleteHackerNewsWindow(
     }
     requests += 1;
     try {
-      return await fetchJson(url.toString(), deadline);
+      const response = await fetchJson(url.toString(), deadline);
+      if (deadline.aborted) {
+        throw new Error('Hacker News historical search incomplete: duration budget exhausted');
+      }
+      return response;
     } catch (error) {
       if (deadline.aborted) {
         throw new Error('Hacker News historical search incomplete: duration budget exhausted');
@@ -49,10 +57,26 @@ export async function searchCompleteHackerNewsWindow(
         !Array.isArray(first.hits)) {
       throw new Error('Hacker News historical search incomplete: unknown Algolia coverage');
     }
+    const explicitlyNonExhaustive = first.exhaustiveNbHits === false && first.exhaustive?.nbHits === false;
+    if (!explicitlyNonExhaustive && !hasExhaustiveHitCount(first)) {
+      throw new Error('Hacker News historical search incomplete: unknown Algolia coverage');
+    }
+    if (explicitlyNonExhaustive && ++nonExhaustiveSplits > 16) {
+      throw new Error('Hacker News historical search incomplete: unknown Algolia coverage');
+    }
     if (count > historicalPageSize * historicalPageCeiling || pages > historicalPageCeiling) {
       const middle = start + Math.floor((end - start) / 2);
       if (middle <= start || middle >= end) {
         throw new Error('Hacker News historical search incomplete: provider pagination ceiling');
+      }
+      return [...await searchInterval(start, middle), ...await searchInterval(middle, end)];
+    }
+    // Explicitly non-exhaustive estimates may become exhaustive on smaller
+    // disjoint windows. Missing or conflicting flags remain a hard refusal.
+    if (explicitlyNonExhaustive) {
+      const middle = start + Math.floor((end - start) / 2);
+      if (middle <= start || middle >= end) {
+        throw new Error('Hacker News historical search incomplete: unknown Algolia coverage');
       }
       return [...await searchInterval(start, middle), ...await searchInterval(middle, end)];
     }
@@ -69,12 +93,17 @@ export async function searchCompleteHackerNewsWindow(
       }
       hits.push(...response.hits);
     }
-    if (hits.length !== count || new Set(hits.map((hit) => hit.objectID)).size !== count ||
-        hits.some((hit) => hit.objectID === undefined || !Number.isInteger(Number(hit.objectID)) ||
+    if (hits.length !== count || new Set(hits.map((hit) => hit?.objectID)).size !== count ||
+        hits.some((hit) => hit === null || typeof hit !== 'object' || typeof hit.objectID !== 'string' ||
+          !/^[1-9][0-9]*$/u.test(hit.objectID) || !Number.isSafeInteger(Number(hit.objectID)) ||
           !Number.isInteger(hit.created_at_i) || hit.created_at_i! < start || hit.created_at_i! >= end)) {
       throw new Error('Hacker News historical search incomplete: missing, duplicate or unbounded hits');
     }
     return hits;
   };
-  return searchInterval(startSecond, endSecond);
+  const result = await searchInterval(startSecond, endSecond);
+  if (new Set(result.map((hit) => hit.objectID)).size !== result.length) {
+    throw new Error('Hacker News historical search incomplete: missing, duplicate or unbounded hits');
+  }
+  return result;
 }
