@@ -165,6 +165,34 @@ loop runs at startup and every 60 seconds. Inspect bounded
 downtime and failed ticks affect erasure time; the cadence is not a one-minute
 guarantee. There is no separate edition expiry policy.
 
+### Before retiring the cleanup-capable worker
+
+An older worker does not call preliminary cleanup. Keeping the expanded schema
+after an application rollback therefore does not preserve physical erasure for
+editions left behind. The first rollout before any import has no preliminary
+payload to clear; this condition matters once publication has started.
+
+1. Finish publication work and reconcile every in-flight or unknown attempt in
+   the operator record. Account for each publication ID, including editions
+   already hidden after source or access changes.
+2. While the qualified API and cleanup-capable worker are available, withdraw
+   each recorded edition through the endpoint above. Require `status: withdrawn`
+   and a receipt matching its publication ID and edition digest. Repeat the
+   same withdrawal after an unknown response. On the qualified implementation,
+   this acknowledged operation atomically clears the live-table edition payload
+   and citation rows; its minimal receipt and audit remain.
+3. Record the withdrawal receipts before retiring the last cleanup-capable
+   runtime. If access loss or an unresolved attempt prevents confirmation, the
+   rollback plan must retain a qualified cleanup caller and verify completion.
+   Do not silently transfer that responsibility to a worker that lacks it.
+
+A missing addressed read, empty day, revoked access or aggregate cleanup log
+does not prove per-edition erasure. Where existing authorized storage inspection
+is used to verify cleanup, check `edition IS NULL` and zero citation rows for
+the recorded IDs without reading or exporting payloads. Unresolved erasure stays
+explicit in emergency rollback evidence. This does not claim deletion from
+backups or WAL or require a database restore for application rollback.
+
 Repeat independently for each recovered draft. Count a day as published only
 after its acknowledged receipt and successful addressed read. File recovery,
 preview, green unit tests and unknown outcomes do not establish publication.

@@ -50,12 +50,15 @@ See the working plan for limits.
 
 The requested outcome is seven **published and interface-verified daily
 summaries** for 26 November–2 December 2026, in the intended interest and
-`Europe/Kyiv` local-day windows. The prepared material contains 59 retained
-items; 22 unsupported items were excluded. The drafts and their source evidence
-were supplied by the owner in #835. Its archive includes draft text and public
-links, but not current production IDs, source revisions or private review
-snapshots. Before publication, verify those through authorized current reads;
-do not recreate excluded items or infer database identity from a public URL.
+`Europe/Kyiv` local-day windows. The recovered originals contained 59 items after
+22 earlier exclusions. A subsequent primary-source editorial check retained
+54 points across seven edited drafts and held back five unsupported points;
+repeated topics across days remain disclosed. The original archive in #835
+contains draft text and public links, but not current production IDs, source
+revisions or private review snapshots. The edited drafts are prepared inputs,
+not publication receipts. Before publication, match them through authorized
+current reads; do not recreate excluded items or infer database identity from a
+public URL.
 
 **The seven summaries have not been published.** They are editorially prepared,
 preliminary, and based on incomplete coverage. Preserve those labels and make

@@ -184,6 +184,15 @@ evidence or replace certified slots. The concrete scope is:
   pass on the existing worker's minute cadence, including import-only scopes.
   Its failure is isolated from assessment cleanup. No second scheduler, generic
   retention service or one-minute completion promise is introduced.
+  After real publication, application rollback must also account for this
+  cleanup responsibility: the older worker does not invoke it. Before retiring
+  the last cleanup-capable runtime, resolve pending publication attempts and
+  retain matching withdrawal receipts for all recorded editions, including
+  hidden ones, or retain a qualified cleanup caller and verify erasure. A
+  missing read is not evidence that stored content was cleared. The
+  [runbook](preliminary-summary-publication.md#before-retiring-the-cleanup-capable-worker)
+  describes the finite checks. This adds no merge condition before publication
+  and does not require schema rollback or full-database restore.
 - `/summaries/preliminary` accepts an explicit interest, local day, timezone and
   optional publication id; tenant/workspace come from the current session. The
   page labels preliminary, incomplete and not-Jev-assessed content, shows link
@@ -270,13 +279,15 @@ root independently approved the outbox and worker/factory changes.
 The [publication runbook](preliminary-summary-publication.md) covers current
 feed selection, bounded citation capture, review, exact-body preview, stable-key
 publication, unknown-result reconciliation, addressed read and withdrawal. The
-seven restored Markdown files contain 59 claims and 67 link occurrences
-(63 distinct HTTPS URLs), within the new payload bounds. They remain editorial
-inputs: current feed/source/binding IDs, revisions, actual review metadata and
-receipts are still absent. Repeated topics across days must not be described as
-59 unique news items. Historical snapshot counts in the draft prose have not
-been independently reproduced from the transfer; preserve supported coverage
-limitations without promoting those numbers into new verification evidence.
+seven restored Markdown files originally contained 59 claims and 67 link
+occurrences (63 distinct HTTPS URLs), within the new payload bounds. A subsequent
+primary-source editorial check retained 54 points in seven edited drafts, held
+back five unsupported points and corrected six overstatements. Unverified
+historical snapshot counts were removed from the publication text; repeated
+topics and incomplete coverage remain disclosed. The separately delivered edited
+package is still an input: current feed/source/binding IDs, revisions, actual
+production review metadata and receipts are absent. Current source matching and
+publication cannot be inferred from public-link checks or the prepared archive.
 
 Source-reference HTTP and DTO tests plus the affected worker/use-case/provider
 suites passed 48 tests. Generated contracts contain 99 operations; the complete

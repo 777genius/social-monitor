@@ -48,3 +48,42 @@ powers and no realistic client concurrency. Consequently this run does not
 qualify the archived repository/current Prisma fixture, authenticated roles or
 RLS, concurrent writers, RabbitMQ, the full native CI gate, or either deployment
 image. Those existing qualification requirements remain open.
+
+## Actual image compatibility TEST
+
+`scripts/ci/image-schema-compatibility.mts` exercises the four-migration delivery
+delta on disposable PostgreSQL 18. Supply a clean checkout of the exact target,
+its qualified candidate directory, and genuine old image bytes bound to current
+read-only runtime evidence. An old source SHA or rebuild is insufficient. A new
+export of the same immutable image is allowed; record that export's actual hash.
+
+Prepare an absolute-path JSON input outside the checkout with two objects:
+`old` contains `sha`, `ci_run_id`, `image_id`, `archive_sha256` and `archive`;
+`target` contains `sha`, `ci_run_id`, `image_id`, `archive_sha256`,
+`manifest_sha256` and `directory`. Digests include `sha256:`. Use the existing
+candidate manifest/phase identities, not example values. Preload those exact
+images and the PostgreSQL/Redis digest pins from `candidate-runtime-contract.mts`
+on an ordinary dedicated TEST Docker daemon. This runner never builds or pulls.
+
+```sh
+node scripts/ci/image-schema-compatibility.mts \
+  --source /absolute/clean-target-checkout --inputs /absolute/inputs.json \
+  --test-directory /absolute/TEST-image-schema-run \
+  --docker-host unix:///run/docker.sock
+```
+
+Create the empty output directory with mode `0700` outside the checkout. Supply
+the daemon's real canonical Unix socket explicitly; no default context, remote
+endpoint or socket alias is used. The runner verifies archives and full history,
+retains an actual old Prisma connection across migration, observes old/new row
+lock contention, checks metadata/CHECK/RLS, and restarts the old API on the
+expanded schema. Each process uses its own image's compiled code and Prisma.
+The first-ten-migration bootstrap mount contains matching historical SQL only.
+No current application implementation is mounted into the old image.
+
+Only `proof.json` after all cases and verified cleanup records success.
+`progress.json`, absent inputs and contract-test PASS do not establish native
+image qualification. This API/repository TEST does not qualify worker restart,
+cohort recovery, production roles/authority or backup restoration. Native execution
+needs the actual bytes; the existing CI automatically runs its offline contracts
+and strict TypeScript check without making missing old bytes a merge condition.

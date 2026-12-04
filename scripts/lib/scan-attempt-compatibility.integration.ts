@@ -75,8 +75,15 @@ test('forward migration repairs old writer transitions while preserving CHECK an
 
     const differentScope = { ...scope, workspaceId: 'efefefef-5555-4555-8555-555555555555' };
     await expect(runWithTenantDatabaseAccess(differentScope, () => legacy.findByScanJob({
-      tenantId: tenantId(scope.tenantId), workspaceId: workspaceId(scope.workspaceId), scanJobId: id,
+      tenantId: tenantId(differentScope.tenantId), workspaceId: workspaceId(differentScope.workspaceId), scanJobId: id,
     }))).resolves.toBeNull();
+    await expect(runWithTenantDatabaseAccess(differentScope, () => legacy.findByScanJob({
+      tenantId: tenantId(scope.tenantId), workspaceId: workspaceId(scope.workspaceId), scanJobId: id,
+    }))).rejects.toThrow('Prisma operation conflicts with database access scope');
+    expect(await runWithTenantDatabaseAccess(differentScope, () => connection!.$queryRaw`
+      SELECT scan_job_id FROM scan_attempts WHERE scan_job_id=${id}::uuid`)).toEqual([]);
+    expect(await runWithTenantDatabaseAccess(differentScope, () => connection!.$queryRaw`
+      UPDATE scan_attempts SET status='RUNNING' WHERE scan_job_id=${id}::uuid RETURNING scan_job_id`)).toEqual([]);
     await expect(runWithTenantDatabaseAccess(differentScope, () => legacy.save(running(4)))).rejects.toThrow();
     const policy = await admin.query("SELECT convalidated FROM pg_constraint WHERE conname='scan_attempt_failure_metadata_object'");
     expect(policy.rows).toEqual([{ convalidated: true }]);
