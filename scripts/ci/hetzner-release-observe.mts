@@ -374,6 +374,8 @@ const RELEASE_DIAGNOSTICS = new Set(['json-size', 'github-observation-timeout', 
   'cohort-host-denied', 'transport-uncertain', 'stale-main-skip', 'frontend-stale-main', 'main-race',
   'run-race', 'workflow-race', 'legacy-race', 'page-race', 'authority-changed', 'frontend-authority-changed',
   'cohort-unstarted', 'cohort-rolled-back', 'cohort-recovery-required',
+  'artifact-identity', 'artifact-binding', 'artifact-digest',
+  'frontend-artifact-identity', 'frontend-artifact-binding', 'frontend-artifact-digest',
   ...[...HOST_DENIALS].map(code => `host-${code}`), ...[...SSH_DIAGNOSTICS].map(code => `ssh-${code}`)]);
 /** Public receipt fields are finite constants; never copy error messages, causes or transport bodies. */
 export function safeReleaseFailure(step: string, error: unknown): { step: string; diagnostic: string; activation_denial?: string } {
@@ -897,6 +899,10 @@ export async function main(args: readonly string[], env: NodeJS.ProcessEnv): Pro
       frontend_artifact_id: frontend.artifact.id, frontend_manifest_sha256: frontendData.manifestHash });
     await summary('completed', 'activate'); await outputs({ phase: 'completed', lane: 'activate' });
   } catch (error) {
+    if (action === 'candidate') {
+      process.stderr.write(JSON.stringify({ phase: 'failed', lane: 'candidate',
+        ...safeReleaseFailure(step, error) }) + '\n');
+    }
     if (publicDirectory) {
       const recovery = error instanceof A.AuthorityError && ['cohort-unstarted', 'cohort-rolled-back', 'cohort-recovery-required'].includes(error.message)
         ? error.message : undefined;

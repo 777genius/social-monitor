@@ -105,6 +105,22 @@ no environment override was present. The legacy deploy workflow remained
 `disabled_manually`; the only queued release was our explicit read-only preflight
 run 47285772874. No activation/recovery operation was requested.
 
+That [preflight](https://github.com/777genius/social-monitor/actions/runs/47285772874)
+used main, `ci_run_id=46986426531` and `action=preflight`. At 08:22 UTC on
+4 December its candidate-data step failed; all host jobs were skipped and no
+receipt artifact was retained. The log exposed only a generic failed phase.
+The current-main CI had all 20 jobs successful, but its required API candidate
+was absent from the complete artifact listing. The
+[producer log](https://github.com/777genius/social-monitor/actions/runs/46986426531/job/143841309338)
+records artifact `15665344963` uploaded at 23:17:58 UTC on 2 December with
+one-day retention; only the seven-day frontend and X artifacts remained.
+Missing API artifact authority independently prevents admission. The timing
+is consistent with expiry, but neither the deletion event nor the historical
+internal failure code was retained. Do not infer either from the generic log.
+Do not rerun old main solely to recreate that artifact: the target main-push
+CI after a protected merge must produce fresh authority. No release replay or
+activation was performed by this investigation.
+
 Local execution resumed on 4 December after the executor outage. Locked
 dependencies and Prisma Client were generated with Node 24.22.3. Full project
 typecheck passed in a temporary source copy with its own physical dependencies;
