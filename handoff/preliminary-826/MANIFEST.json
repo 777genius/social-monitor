@@ -1,0 +1,491 @@
+{
+  "format": "social-monitor-preliminary-handoff-v1",
+  "baseCommit": "3d80474c23d70125cb00d3507c4713b31e5bc6fd",
+  "trackedModifiedFiles": 12,
+  "untrackedFiles": 86,
+  "draftFiles": 8,
+  "excluded": "private review snapshots, feed identifiers, credentials, caches and environment files",
+  "redactions": [
+    {
+      "path": "apps/frontend/features/summaries/test/infrastructure/mappers/preliminary_summary_preview_mapper_test.dart",
+      "reason": "replace test URL userinfo with explicit synthetic placeholders"
+    }
+  ],
+  "files": [
+    {
+      "path": "drafts/2026-11-26.md",
+      "bytes": 3334,
+      "sha256": "4487f10b1289e46be367f7ac687b27a2598e58fa3a83f9beb19696e89392c14d"
+    },
+    {
+      "path": "drafts/2026-11-27.md",
+      "bytes": 3439,
+      "sha256": "b4a93888c400d44943e053fee09dc357616410a186be490a7dfc0bea93f35a6b"
+    },
+    {
+      "path": "drafts/2026-11-28.md",
+      "bytes": 4079,
+      "sha256": "0d2a27c9c4c847210079097a8cdbc0cd88066a28d88930f505a415b2835f41ba"
+    },
+    {
+      "path": "drafts/2026-11-29.md",
+      "bytes": 2640,
+      "sha256": "0ac7af4eceb4923fcb99861d17a608b9ef87f46d30473ad2d9c006175e1b6cf5"
+    },
+    {
+      "path": "drafts/2026-11-30.md",
+      "bytes": 5716,
+      "sha256": "d2917d60e0633bc9cacd712fdb98069464040d9dbd04aee8fc5860e10b5b495e"
+    },
+    {
+      "path": "drafts/2026-12-01.md",
+      "bytes": 4996,
+      "sha256": "680953103c57aa833e74f2d848fec0c71f849fdbe6cf84e5581a2079a61b2af1"
+    },
+    {
+      "path": "drafts/2026-12-02.md",
+      "bytes": 4614,
+      "sha256": "13753c4468734fc388175cfd900be1d9b4cec97f18192f5233124fac9b87ff60"
+    },
+    {
+      "path": "drafts/INDEX.md",
+      "bytes": 1390,
+      "sha256": "24dc258febd84c35537fa34b8dc0373cea70e3a4caa6776c078398f615f25faa"
+    },
+    {
+      "path": "wip/tracked.patch",
+      "bytes": 25571,
+      "sha256": "2444d580c8390e11d966c17b2a250afceb6f5a73f554a3dec24d88847081dc07"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/features/summaries/lib/src/domain/entities/preliminary_summary_content.dart",
+      "bytes": 402,
+      "sha256": "111f7dbd07f0535f6f3660ba9bd12a2c3e2fd0cb31505b54d386e26bdf922c69"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/features/summaries/lib/src/domain/entities/preliminary_summary_preview.dart",
+      "bytes": 602,
+      "sha256": "07f384fefb421e591e3de0f9163f4333f1d7b92044ef1d49fd43019bba22c85b"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/features/summaries/lib/src/domain/entities/published_preliminary_summary.dart",
+      "bytes": 746,
+      "sha256": "c83c3b91957e47a840cea9c4b49a52b6a18b5d448fa988b5d05aa31716f5ea57"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/features/summaries/lib/src/infrastructure/mappers/preliminary_summary_preview_mapper.dart",
+      "bytes": 4645,
+      "sha256": "89c196124f5f6b4fc517b53dc50489ed9111f25f581c3e49956a4bf39d05061f"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/features/summaries/lib/src/presentation/components/preliminary_summary_content_section.dart",
+      "bytes": 2233,
+      "sha256": "6c4e256fcbb1f7a790ff59fedde50204f9461670b4dd159b3e8ce7815c7e24af"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/features/summaries/lib/src/presentation/components/preliminary_summary_preview_section.dart",
+      "bytes": 1225,
+      "sha256": "97a5022a01a0a674cd1db9e210a37b8d63e208ab6ec277cf9b6aada6982bbac0"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/features/summaries/lib/src/presentation/components/preliminary_summary_preview_widget.dart",
+      "bytes": 1144,
+      "sha256": "82dff1c70745b39bcb1a0e29fcf7f56d5d5020c1092c36899e18b1319b265ab7"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/features/summaries/lib/src/presentation/components/published_preliminary_summary_section.dart",
+      "bytes": 1181,
+      "sha256": "f4785ce9cab9572c64fa003e324e272a4b11f0323de4ede71c48903e374ed5fa"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/features/summaries/test/infrastructure/mappers/preliminary_summary_preview_fixture.dart",
+      "bytes": 1622,
+      "sha256": "1cdc2efae7ff00f36f0c878e781caf215cac7d0b0158c72b50ef583a24533c09"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/features/summaries/test/infrastructure/mappers/preliminary_summary_preview_mapper_test.dart",
+      "bytes": 5078,
+      "sha256": "8eaa422050a0b97b51c1f113b1cf154517b63de44e2cba83299213a307835239"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/features/summaries/test/presentation/preliminary_summary_preview_section_test.dart",
+      "bytes": 3151,
+      "sha256": "284b9220885730dc2efbff6c8cd8203f3c42500854c53fb747b926e199484e18"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/features/summaries/test/presentation/published_preliminary_summary_section_test.dart",
+      "bytes": 2364,
+      "sha256": "db5d7f6f55252f7029f3c86ed39b880e73cf3fa04f6319be3631d0d48d339cb5"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/packages/generated_api/lib/src/generated/models/preliminary_summary_citation_dto.dart",
+      "bytes": 890,
+      "sha256": "9090a7ca6eb698c8b4d4d51afeaefd391455db7fa395c1c619c85122a3b9736c"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/packages/generated_api/lib/src/generated/models/preliminary_summary_citation_dto.g.dart",
+      "bytes": 993,
+      "sha256": "e28fa7a1d74e5047bc740efb4b8425802ad6a6437af1200bd71ba60af662a75d"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/packages/generated_api/lib/src/generated/models/preliminary_summary_claim_dto.dart",
+      "bytes": 902,
+      "sha256": "d3143e9a623e7c1c00ca4cc139b261edcd5c266ca3e0ae92b7df4297d2db55c6"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/packages/generated_api/lib/src/generated/models/preliminary_summary_claim_dto.g.dart",
+      "bytes": 1058,
+      "sha256": "c2ad5110b580e46a29bf8ad87dda999aaaa1c197102a47d77124ceb760660360"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/packages/generated_api/lib/src/generated/models/preliminary_summary_preview_edition_dto.dart",
+      "bytes": 2133,
+      "sha256": "e23141c4e1c0fea4304f869fe9862209709028c818b8c01bf8136b97d1f07ed5"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/packages/generated_api/lib/src/generated/models/preliminary_summary_preview_edition_dto.g.dart",
+      "bytes": 2333,
+      "sha256": "68de0e2240e4a9879785c5f0c4a5198274fe2feefda469fac38b131baba07047"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/packages/generated_api/lib/src/generated/models/preliminary_summary_preview_edition_dto_assessment_assessment.dart",
+      "bytes": 1080,
+      "sha256": "336246bbf6df6914ed8954e2762693fa159e1b0f1a832957b830368cb7bb53bd"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/packages/generated_api/lib/src/generated/models/preliminary_summary_preview_edition_dto_coverage_coverage.dart",
+      "bytes": 1048,
+      "sha256": "e3f07f59755ce6fd132128ad557689d57e87509868ea5d8d1a64d75841f1c26a"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/packages/generated_api/lib/src/generated/models/preliminary_summary_preview_edition_dto_provenance_provenance.dart",
+      "bytes": 1128,
+      "sha256": "0d81b266ecdc72a12bbbae292e31141d81e594ee641a0291b782022770f50763"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/packages/generated_api/lib/src/generated/models/preliminary_summary_preview_edition_dto_schema_version_schema_version.dart",
+      "bytes": 1154,
+      "sha256": "13e1b3406979b205a8b9c6606fc64b9b1ba9894f036dad75f77b91c9a76bf28f"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/packages/generated_api/lib/src/generated/models/preliminary_summary_preview_request_dto.dart",
+      "bytes": 1222,
+      "sha256": "36a8911b17bdd5790523577c6d7b02d9628a5307274d7dc21271a75329ba6eaf"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/packages/generated_api/lib/src/generated/models/preliminary_summary_preview_request_dto.g.dart",
+      "bytes": 1521,
+      "sha256": "2a4aeafd7bce26b79661075802228e43e268b6fa48284747f492f4a0a73dbbb9"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/packages/generated_api/lib/src/generated/models/preliminary_summary_preview_response_dto.dart",
+      "bytes": 971,
+      "sha256": "dd3953ccc69bb468941ca8af6613f0e0204b47cdabe6cbb5c040c317e02bd50f"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/packages/generated_api/lib/src/generated/models/preliminary_summary_preview_response_dto.g.dart",
+      "bytes": 946,
+      "sha256": "aec548fd2d515310eddf3f2bf5e067700a0f8995d97dfeb4e752ad85ccd77030"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/packages/generated_api/lib/src/generated/models/preliminary_summary_preview_response_dto_kind_kind.dart",
+      "bytes": 1043,
+      "sha256": "3b2d11d3a6964da8d5cb6038d5080fc43bd43934f38374d624726bce8a006d6b"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/packages/generated_api/lib/src/generated/models/preliminary_summary_supporting_link_dto.dart",
+      "bytes": 721,
+      "sha256": "34d2bc28631863e6976f3155dd7b0542bd80b59b06a358dd8c94895a8b6390d0"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/packages/generated_api/lib/src/generated/models/preliminary_summary_supporting_link_dto.g.dart",
+      "bytes": 703,
+      "sha256": "56dc5ff5f631f132cc277a645a174f71b4962a5a1e14b62c27015ea3f4480bde"
+    },
+    {
+      "path": "wip/untracked/apps/frontend/packages/generated_api/test/preliminary_summary_preview_transport_test.dart",
+      "bytes": 2767,
+      "sha256": "80b29a804ccd61bf23536e9b7656bd34c318de430be2f58075c107d9bcd2fde9"
+    },
+    {
+      "path": "wip/untracked/libs/summary/adapters/persistence/preliminary-transactional-publication-store.spec.ts",
+      "bytes": 9942,
+      "sha256": "2dbc9132a1d4f3cda0deff3d0e49e3c81dd06a9da6d08d4e92e13e4c7c86ea11"
+    },
+    {
+      "path": "wip/untracked/libs/summary/adapters/persistence/preliminary-transactional-publication-store.ts",
+      "bytes": 8542,
+      "sha256": "c8144b1cfdc081f94c21713b43a5ab832812309fbc29d46163a99c5e3834c45d"
+    },
+    {
+      "path": "wip/untracked/libs/summary/adapters/persistence/prisma/prisma-preliminary-publication-boundary.spec.ts",
+      "bytes": 5723,
+      "sha256": "0ea0035e20664708c1bbd1b3d77d22ba944c366e7b7801fcb345121e8de212f0"
+    },
+    {
+      "path": "wip/untracked/libs/summary/adapters/persistence/prisma/prisma-preliminary-publication-boundary.ts",
+      "bytes": 3952,
+      "sha256": "50af5cf7460ad14a3bae322fb88b7e4379a91108d7004d16fc9c1a5337512b99"
+    },
+    {
+      "path": "wip/untracked/libs/summary/adapters/persistence/prisma/prisma-preliminary-publication-flow.postgres.spec.ts",
+      "bytes": 10618,
+      "sha256": "5c2eaebdb8936df854740793656e203b3a712c1aefa8548759ac4eb77c4a37f8"
+    },
+    {
+      "path": "wip/untracked/libs/summary/adapters/persistence/prisma/prisma-preliminary-publication-journal.postgres.spec.ts",
+      "bytes": 9962,
+      "sha256": "7eb5b044a24bcdcffb863e6e65a214fd722047d25a4a1d9a5b0eef7768f473f3"
+    },
+    {
+      "path": "wip/untracked/libs/summary/adapters/persistence/prisma/prisma-preliminary-publication-journal.spec.ts",
+      "bytes": 6354,
+      "sha256": "992e6baa15df22f31c50291bf4b51c03160f928e608db7291b593f130f79c2fa"
+    },
+    {
+      "path": "wip/untracked/libs/summary/adapters/persistence/prisma/prisma-preliminary-publication-journal.ts",
+      "bytes": 9511,
+      "sha256": "ccf6828a61df2407873e76ef52902febd758c1a20ecb36133cb0ea67c2784232"
+    },
+    {
+      "path": "wip/untracked/libs/summary/adapters/persistence/prisma/prisma-preliminary-publication-reader.spec.ts",
+      "bytes": 7540,
+      "sha256": "857d81e9ceeb1e5bbd1c38a346955cbbfd653c2bf1e1e1e20f0ed787ecc34872"
+    },
+    {
+      "path": "wip/untracked/libs/summary/adapters/persistence/prisma/prisma-preliminary-publication-reader.ts",
+      "bytes": 8735,
+      "sha256": "eeeac0a7d39f8bd8488dbd9a20fb59d83e1a2a94c00cf49c340e76cd6e22b8ee"
+    },
+    {
+      "path": "wip/untracked/libs/summary/adapters/persistence/prisma/prisma-preliminary-publication-transaction.spec.ts",
+      "bytes": 9199,
+      "sha256": "df2ee1b7609665d3d81c858413e9f455d68ef09eff9e56588de468cd5b7f8df1"
+    },
+    {
+      "path": "wip/untracked/libs/summary/adapters/persistence/prisma/prisma-preliminary-publication-transaction.ts",
+      "bytes": 12907,
+      "sha256": "680d1d7c8450094094dd635aed86a4bbbf6b36b0290d080234a11073db1ec45f"
+    },
+    {
+      "path": "wip/untracked/libs/summary/adapters/persistence/prisma/prisma-preliminary-source-fence.postgres.spec.ts",
+      "bytes": 12455,
+      "sha256": "9c37a7103550d773a8c3b78cf3811feac6e65d3c9505791c86caa4165a715e40"
+    },
+    {
+      "path": "wip/untracked/libs/summary/adapters/persistence/prisma/prisma-preliminary-summary-preview-sources.spec.ts",
+      "bytes": 7865,
+      "sha256": "24b531479d19d7ca720d17318ed9a4bdebb29793d5f97b44b01720438ae28faa"
+    },
+    {
+      "path": "wip/untracked/libs/summary/adapters/persistence/prisma/prisma-preliminary-summary-preview-sources.ts",
+      "bytes": 7863,
+      "sha256": "3511d450c3582fec8b60eb122910be1fd2431e90546dfeaa347bab0c35aeb197"
+    },
+    {
+      "path": "wip/untracked/libs/summary/application/contracts/preliminary-publication-reader.ts",
+      "bytes": 1313,
+      "sha256": "73139f7639b482fd47eaa9ef8cd9ece7fbb8ff255c3aac0e86524705fbfe74ea"
+    },
+    {
+      "path": "wip/untracked/libs/summary/application/contracts/preliminary-publication-transaction.ts",
+      "bytes": 3200,
+      "sha256": "57942d1ade727b8063653e9f940d4e6f442c6be6c5b4ea106f8e447a0e0e9fb1"
+    },
+    {
+      "path": "wip/untracked/libs/summary/application/contracts/preliminary-summary-preview-access.ts",
+      "bytes": 924,
+      "sha256": "45b896455053a91897b2cd91de5e816f32ece0cd07994553a5894d4f7f6fa0cc"
+    },
+    {
+      "path": "wip/untracked/libs/summary/application/contracts/preliminary-summary-publication.ts",
+      "bytes": 2319,
+      "sha256": "bc9bd3b903ce9e7faf962ac6e5af9e13520edd8272b020c46a10c2567998c18a"
+    },
+    {
+      "path": "wip/untracked/libs/summary/domain/services/preliminary-summary-source-check.spec.ts",
+      "bytes": 3707,
+      "sha256": "7723ce4a778a1a765154652bdd65cc47f272c95e6d567dc342f2b5009be94cdd"
+    },
+    {
+      "path": "wip/untracked/libs/summary/domain/services/preliminary-summary-source-check.ts",
+      "bytes": 3929,
+      "sha256": "b9fcaec8285efd29ff2a6d83021a39ed9211a0d33fa03f447cf0f52e52e8b149"
+    },
+    {
+      "path": "wip/untracked/libs/summary/domain/value-objects/preliminary-summary-edition.spec.ts",
+      "bytes": 4967,
+      "sha256": "5fea71c41d1208fa6ac15f264942ee4604528a38e1c76f23254170b27e46f211"
+    },
+    {
+      "path": "wip/untracked/libs/summary/domain/value-objects/preliminary-summary-edition.ts",
+      "bytes": 7085,
+      "sha256": "39f48ec57a90b5db802e83a23a14d86d620e0d7783f34b710880299d1ab913c3"
+    },
+    {
+      "path": "wip/untracked/libs/summary/features/preview-preliminary-summary/preview-preliminary-summary.use-case.spec.ts",
+      "bytes": 6558,
+      "sha256": "924d88b06a8adeb266522b0003a041eb889333548fc4e8ed7a8bed2c34b23f35"
+    },
+    {
+      "path": "wip/untracked/libs/summary/features/preview-preliminary-summary/preview-preliminary-summary.use-case.ts",
+      "bytes": 3154,
+      "sha256": "62adb2f84087c1f00ad5e68a02aa5a5426d972ad63b7b38aa4e5cca7089e0d50"
+    },
+    {
+      "path": "wip/untracked/libs/summary/features/publish-preliminary-summary/preliminary-publication-request.ts",
+      "bytes": 1982,
+      "sha256": "6b302a9b72ce041a168be893c53d3314aca49f7b896b89eca070efbf12423125"
+    },
+    {
+      "path": "wip/untracked/libs/summary/features/publish-preliminary-summary/publish-preliminary-summary.use-case.spec.ts",
+      "bytes": 6064,
+      "sha256": "1a94294a18eb6d684c21ce5f543f0acbb1855871bce5625af93cebcece799e0d"
+    },
+    {
+      "path": "wip/untracked/libs/summary/features/publish-preliminary-summary/publish-preliminary-summary.use-case.ts",
+      "bytes": 3076,
+      "sha256": "75245f3e7b939ec1afa714d44dd9041b1a62f8d44f9adce39a27276090a6f0d8"
+    },
+    {
+      "path": "wip/untracked/libs/summary/features/publish-preliminary-summary/reconcile-preliminary-publication.use-case.spec.ts",
+      "bytes": 3693,
+      "sha256": "e0d820f7aa5b18fc65fec8283b7e39b27aceac088cc5a6e7cb9096b12ace3c77"
+    },
+    {
+      "path": "wip/untracked/libs/summary/features/publish-preliminary-summary/reconcile-preliminary-publication.use-case.ts",
+      "bytes": 2353,
+      "sha256": "a37d863205b1c1bc6468e37cf1cf1e346ce017a2b2039dfffc01ac966a9b73f0"
+    },
+    {
+      "path": "wip/untracked/libs/summary/features/read-preliminary-publication/read-preliminary-publication-day.use-case.spec.ts",
+      "bytes": 4142,
+      "sha256": "6ae7cf838737d86d19f8a3be6fbe015921b4bae075a91606a9cd5495c998d328"
+    },
+    {
+      "path": "wip/untracked/libs/summary/features/read-preliminary-publication/read-preliminary-publication-day.use-case.ts",
+      "bytes": 2274,
+      "sha256": "df4b70b1b286471f9066960718ce5510ca16e5e809d9ed59470cffcfe2448b35"
+    },
+    {
+      "path": "wip/untracked/libs/summary/features/read-preliminary-publication/read-preliminary-publication.use-case.spec.ts",
+      "bytes": 4863,
+      "sha256": "de1b6e934fab43492ec7b9274bc3aa0e1a8a9f67a8b6569e10078b3a3627d3eb"
+    },
+    {
+      "path": "wip/untracked/libs/summary/features/read-preliminary-publication/read-preliminary-publication.use-case.ts",
+      "bytes": 1717,
+      "sha256": "08af775ed8f94806c0f25715a356a0cbb125f6b5fc672c14aec18a97ffdf3906"
+    },
+    {
+      "path": "wip/untracked/libs/summary/features/read-preliminary-publication/read-preliminary-publication.validation.ts",
+      "bytes": 3346,
+      "sha256": "0ccfb36519bcadbe20190d62c8cbd8ec1362e59f323efd42ea23088c43482c24"
+    },
+    {
+      "path": "wip/untracked/libs/summary/interfaces/authorization/preliminary-summary-preview-access.spec.ts",
+      "bytes": 3275,
+      "sha256": "89cdb068684ead494e3a1b9d3818f345d0a016f531546bc068d1f0fb92a7dc9a"
+    },
+    {
+      "path": "wip/untracked/libs/summary/interfaces/authorization/preliminary-summary-preview-access.ts",
+      "bytes": 2481,
+      "sha256": "e3e8e0721882217fd720c8f97ae26464452f471a6e27a6eae6a0a313f6f7b09e"
+    },
+    {
+      "path": "wip/untracked/libs/summary/interfaces/rest/preliminary-publication-day.controller.spec.ts",
+      "bytes": 4119,
+      "sha256": "bd9069ea28300af5746f562017fd2fe739ebb47bcca146bf5a8b54f3da20c29f"
+    },
+    {
+      "path": "wip/untracked/libs/summary/interfaces/rest/preliminary-publication-day.controller.ts",
+      "bytes": 3054,
+      "sha256": "42db2303bb2bd1afd1ab2408334f621f1582cba62b9c01a060eafb2cb461e538"
+    },
+    {
+      "path": "wip/untracked/libs/summary/interfaces/rest/preliminary-publication-native.postgres.spec.ts",
+      "bytes": 15645,
+      "sha256": "9b8b45158700af07c970fabdcb419c1aca34b325793cd4b3cb1ef80822756c4c"
+    },
+    {
+      "path": "wip/untracked/libs/summary/interfaces/rest/preliminary-publication-write.controller.spec.ts",
+      "bytes": 5843,
+      "sha256": "049498de78ac176c6a9e551821844a0ba3fe19d0a5aec4f2bf4be18a64a6500c"
+    },
+    {
+      "path": "wip/untracked/libs/summary/interfaces/rest/preliminary-publication-write.controller.ts",
+      "bytes": 4598,
+      "sha256": "3a170a5e4d6aa3d0b2e875dddef7ef2cacad1c1ba4918db10466e958a4714718"
+    },
+    {
+      "path": "wip/untracked/libs/summary/interfaces/rest/preliminary-publication-write.dto.ts",
+      "bytes": 1258,
+      "sha256": "e9ad999e1b94d8ec9268bf1bb3d0809647f9cb52514161ea9f2e2a69b0794bcd"
+    },
+    {
+      "path": "wip/untracked/libs/summary/interfaces/rest/preliminary-publication.controller.spec.ts",
+      "bytes": 4207,
+      "sha256": "d27b013a0fad15bb098b0156e220a4acf08b66fe215abb56973fee31e485664b"
+    },
+    {
+      "path": "wip/untracked/libs/summary/interfaces/rest/preliminary-publication.controller.ts",
+      "bytes": 2842,
+      "sha256": "a0fd104177b58428c327f5d0b02e5e0a2531c22d2706903fa3b1ae8655c1d72a"
+    },
+    {
+      "path": "wip/untracked/libs/summary/interfaces/rest/preliminary-publication.dto.ts",
+      "bytes": 491,
+      "sha256": "b59830cde4ce62dd3032fea4ff2d721f37716feaad0cf96e1f7ae905667ae8c0"
+    },
+    {
+      "path": "wip/untracked/libs/summary/interfaces/rest/preliminary-summary-edition.mapper.ts",
+      "bytes": 1184,
+      "sha256": "737c8a0c4deb873c2b89c405b40757c1961f1df79b6c311ac05f14f787fc03a2"
+    },
+    {
+      "path": "wip/untracked/libs/summary/interfaces/rest/preliminary-summary-edition.request-mapper.ts",
+      "bytes": 1427,
+      "sha256": "0d4ef5082976d5e9a7c610ebbff901c35ebe2ea545252b1a86ee602b5f3fee52"
+    },
+    {
+      "path": "wip/untracked/libs/summary/interfaces/rest/preliminary-summary-preview.controller.spec.ts",
+      "bytes": 4472,
+      "sha256": "57e826ba6377fd7182e1cd7028dc8f1224f9eb932629ec9c2d628b7d08ee9292"
+    },
+    {
+      "path": "wip/untracked/libs/summary/interfaces/rest/preliminary-summary-preview.controller.ts",
+      "bytes": 2710,
+      "sha256": "0f4a6705ed73198e46919ceb73015b6b9c1aa3ac2710dec144619eb66fef6a2d"
+    },
+    {
+      "path": "wip/untracked/libs/summary/interfaces/rest/preliminary-summary-preview.dto.ts",
+      "bytes": 3298,
+      "sha256": "0b45d7f26f1d4d256f71b96e22cb4304540a442ab3a15d2c067f4daa0a6b0894"
+    },
+    {
+      "path": "wip/untracked/libs/summary/interfaces/rest/preliminary-summary-preview.providers.spec.ts",
+      "bytes": 2385,
+      "sha256": "d111ac0a165dd5f6390662f5d42e3add5ecf90e4cd4db383d732d450072c49a9"
+    },
+    {
+      "path": "wip/untracked/libs/summary/interfaces/rest/preliminary-summary-preview.providers.ts",
+      "bytes": 1963,
+      "sha256": "d3ba1819ce2c7ceffca717166585b8511892af27f3cbcd1be601e7b4912d9819"
+    },
+    {
+      "path": "wip/untracked/scripts/lib/github-archive-finite-attempt-delegate.spec.ts",
+      "bytes": 4030,
+      "sha256": "125e5610ea72b4f8953c995ec23ab0e648d61af786430c9511e9c35fc0f3c50a"
+    },
+    {
+      "path": "wip/untracked/scripts/lib/github-archive-finite-attempt-postgres.spec.ts",
+      "bytes": 4049,
+      "sha256": "10a2994895af38d5e8416fad2a15ab3a41246e58b39d1bb0db6d082282de598d"
+    },
+    {
+      "path": "wip/untracked/scripts/lib/preliminary-preview-tenant-guard.spec.ts",
+      "bytes": 3425,
+      "sha256": "fbed3a7cb1580c408f0e4616dbaf8b9c0924bad98d192d65f40e58340efac27d"
+    }
+  ]
+}
