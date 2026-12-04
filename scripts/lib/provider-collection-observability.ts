@@ -17,7 +17,7 @@ export type ProviderAcquisitionMode =
   | "durable_snapshot_reuse";
 
 export type ProviderCollectionObservation = {
-  /** Explicit provider completeness is independent of volume/freshness SLO. */
+  /** Requested-range completeness; absent means unknown, independent of the SLO. */
   readonly collectionComplete?: boolean;
   readonly acquisitionMode?: ProviderAcquisitionMode;
   readonly targetItemCount: number | null;
@@ -36,6 +36,7 @@ export type ProviderCollectionObservation = {
     | "skipped";
   readonly rateLimitEventCount: number;
   readonly failureKind?: ProviderFailureKind;
+  /** Version 1 volume/freshness SLO state, not proof of upstream completeness. */
   readonly coverageState: ProviderCollectionCoverageState;
   readonly slo: ProviderCollectionSloEvaluation;
   readonly freshness: {
@@ -53,6 +54,7 @@ export const successfulProviderCollectionObservation = (params: {
   readonly targetWindowEndedAt: Date;
   readonly maxFreshnessLagSeconds?: number;
 }): ProviderCollectionObservation => {
+  assertProviderCollectionCompleteness(params.telemetry?.collectionComplete);
   const targetItemCount = params.telemetry?.targetItemCount ?? params.fetched;
   const collectedItemCount =
     params.telemetry?.collectedItemCount ?? params.fetched;
@@ -94,7 +96,7 @@ export const successfulProviderCollectionObservation = (params: {
     pageCount: params.telemetry?.pageCount ?? 1,
     paginationStopReason: stopReason,
     rateLimitEventCount,
-    coverageState: coverageState(slo, acceptedItemCount, rateLimitEventCount, params.telemetry?.collectionComplete),
+    coverageState: coverageState(slo, acceptedItemCount, rateLimitEventCount),
     slo,
     freshness: {
       ...(oldestAcceptedPublishedAt === undefined
@@ -214,6 +216,7 @@ export const withProviderCollectionWindowProof = (params: {
   readonly newestPublishedAt?: Date;
   readonly targetWindowEndedAt: Date;
 }): ProviderCollectionObservation => {
+  assertProviderCollectionCompleteness(params.observation.collectionComplete);
   const slo = evaluateProviderCollectionSlo({
     targetItemCount: params.observation.targetItemCount,
     acceptedItemCount: params.windowItemCount,
@@ -238,7 +241,6 @@ export const withProviderCollectionWindowProof = (params: {
       slo,
       params.windowItemCount,
       params.observation.rateLimitEventCount,
-      params.observation.collectionComplete,
     ),
     slo,
     freshness: {
@@ -289,7 +291,6 @@ const coverageState = (
   slo: ProviderCollectionSloEvaluation,
   acceptedItemCount: number,
   rateLimitEventCount: number,
-  collectionComplete?: boolean,
 ): ProviderCollectionCoverageState => {
   if (acceptedItemCount === 0) {
     return "unavailable";
@@ -301,8 +302,16 @@ const coverageState = (
     return "degraded";
   }
 
-  return collectionComplete !== false && slo.met ? "complete" : "partial";
+  return slo.met ? "complete" : "partial";
 };
+
+export function assertProviderCollectionCompleteness(
+  value: unknown,
+): asserts value is boolean | undefined {
+  if (value !== undefined && typeof value !== "boolean") {
+    throw new Error("Provider collection completeness must be a boolean or absent");
+  }
+}
 
 const recordValue = (
   value: unknown,
