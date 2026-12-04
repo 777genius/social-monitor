@@ -62,6 +62,45 @@ describe('RSS bounded continuation', () => {
     expect(second.collection?.backfillPending).not.toBe(true);
   });
 
+  it('prunes retired feeds at the fanout limit while retaining a failed active checkpoint', async () => {
+    const extras = Array.from({ length: 31 }, (_, index) => 'https://example.test/extra-' + index);
+    const flaky = extras[0]!;
+    const retired = extras[30]!;
+    const replacement = 'https://example.test/replacement';
+    const documents = { ...Object.fromEntries(extras.map(url => [url, rss()])),
+      [primary]: rss(item('a'), item('b'), item('c')),
+      [flaky]: rss(item('other-a', 11), item('other-b', 11)), [replacement]: rss() };
+    const f = fixture(documents);
+    const first = await f.scan(undefined, { extraFeedUrls: extras });
+    const activeCheckpoint = decodeMultiFeedCursor(first.nextCursor).get(flaky);
+    expect(activeCheckpoint?.continuation).toBeDefined();
+
+    const read = f.get.getMockImplementation()!;
+    let failActiveFeed = true;
+    f.get.mockImplementation(async input => {
+      if (failActiveFeed && input.url === flaky) throw new Error('TEST temporary feed failure');
+      return read(input);
+    });
+    const config = { extraFeedUrls: [...extras.slice(0, 30), replacement] };
+    const second = await f.scan(first.nextCursor, config);
+    const afterRetarget = decodeMultiFeedCursor(second.nextCursor);
+    expect(afterRetarget.size).toBe(32);
+    expect(afterRetarget.has(retired)).toBe(false);
+    expect(afterRetarget.has(replacement)).toBe(true);
+    expect(afterRetarget.get(flaky)).toEqual(activeCheckpoint);
+
+    failActiveFeed = false;
+    const ids = [...first.items, ...second.items].map(value => value.externalId);
+    let cursor = second.nextCursor;
+    for (let pass = 0; pass < 3; pass += 1) {
+      const result = await f.scan(cursor, config);
+      ids.push(...result.items.map(value => value.externalId));
+      cursor = result.nextCursor;
+    }
+    expect(ids).toEqual(['a', 'b', 'c', 'other-a', 'other-b']);
+    expect(decodeMultiFeedCursor(cursor).size).toBe(32);
+  });
+
   it('keeps the full-document age cutoff across feeds and passes', async () => {
     const f = fixture({ [primary]: rss(item('newest', 20)),
       [secondary]: rss(item('eligible-a', 19), item('eligible-b', 18), item('too-old', 17)) });

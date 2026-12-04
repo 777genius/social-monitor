@@ -256,7 +256,7 @@ export class RssSourceProvider implements SourceProviderPort {
         recencyWarnings: recencyWarnings.length,
       })),
       items: selectedItems,
-      nextCursor: encodeMultiFeedCursor(nextFeeds, plan.cursor),
+      nextCursor: encodeMultiFeedCursor(nextFeeds, plan.cursor, feedUrls),
       warnings: [
         ...(limitWarnings ? [rssLimitWarning(targetWindow !== undefined)] : []),
         ...(feeds.some(({ feed }) => feed.coverageUnknown === true) ? [rssCoverageWarning] : []),
