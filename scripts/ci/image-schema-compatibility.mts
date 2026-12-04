@@ -8,16 +8,20 @@ import { API_PROCESS_IDENTITY, failureReason } from './candidate-runtime.mts';
 import { DIGEST, SHA, RUN, ID, PG, REDIS, need, exact, object, array, same, hash, canonical,
   directory, fileHash, jsonFile, artifacts, manifest, history, ready, proof, owned, containerNetwork } from './candidate-runtime-contract.mts';
 import type { Binding, Manifest, Resource, Row, Role } from './candidate-runtime-contract.mts';
+import type { LocalImageManifest } from './candidate-runtime-contract.mts';
+import { inspectLocalArchive, localImage } from './image-local-archive.mts';
+import type { LocalArchiveBinding } from './image-local-archive.mts';
 
 const cases = ['old-api', 'retained-old-writer', 'metadata-transitions', 'writer-contention',
   'scoped-roles', 'new-api-and-old-image-rollback', 'paused-worker-bootstrap-and-drain'] as const;
 export const workerHelpers = ['test_image_worker_qualification.py', 'image_test_profile.py', 'operator_probe.py',
-  'worker_host.py', 'operator_adapter.py', 'operator_config.py', 'contract.py'] as const;
+  'worker_host.py', 'operator_adapter.py', 'operator_config.py', 'contract.py', 'image_local_archive.py', 'bounds.py'] as const;
 const suffix = ['20261130130000_scan_attempt_failure_metadata', '20261204110000_scan_attempt_legacy_metadata_compatibility',
   '20261204120000_reader_preliminary_publications', '20261204121000_reader_preliminary_publication_commands'];
 const keys = ['inputs', 'source', 'test-directory', 'docker-host'] as const;
 type Options = Record<typeof keys[number], string>;
-type Old = Omit<Binding, 'manifest_sha256'> & { archive: string };
+type Old = (Omit<Binding, 'manifest_sha256'> & { archive: string }) | LocalArchiveBinding;
+type OldManifest = Manifest | LocalImageManifest;
 interface Inputs { old: Old; target: Binding & { directory: string }; test_source_sha: string }
 interface Result { code: number | null; stdout: string; stderr: string }
 type Owned = Resource & { cleaned: boolean };
@@ -39,7 +43,19 @@ export function localSocket(host: string): string {
 export function inputs(value: unknown): Inputs {
   const v = exact(value, ['old', 'target', 'test_source_sha']);
   need(matches(SHA, v.test_source_sha), 'test-source-binding');
-  for (const [side, extra] of [['old', 'archive'], ['target', 'directory']] as const) {
+  const old = object(v.old);
+  if (old.provenance === 'hetzner-local') {
+    const local = exact(old, ['sha', 'source_tree', 'provenance', 'image_id', 'archive_sha256', 'archive']);
+    need(matches(SHA, local.sha) && matches(SHA, local.source_tree) && matches(DIGEST, local.image_id)
+      && matches(DIGEST, local.archive_sha256) && typeof local.archive === 'string'
+      && path.isAbsolute(local.archive), 'local-input-binding');
+  } else {
+    const b = exact(old, ['sha', 'ci_run_id', 'image_id', 'archive_sha256', 'archive']);
+    need(matches(SHA, b.sha) && matches(RUN, b.ci_run_id) && matches(DIGEST, b.image_id)
+      && matches(DIGEST, b.archive_sha256) && typeof b.archive === 'string'
+      && path.isAbsolute(b.archive), 'input-binding');
+  }
+  for (const [side, extra] of [['target', 'directory']] as const) {
     const b = exact(v[side], ['sha', 'ci_run_id', 'image_id', 'archive_sha256', extra,
       ...(side === 'target' ? ['manifest_sha256'] : [])]);
     need(matches(SHA, b.sha) && matches(RUN, b.ci_run_id)
@@ -49,7 +65,7 @@ export function inputs(value: unknown): Inputs {
   }
   return v as unknown as Inputs;
 }
-export function transition(old: Manifest, target: Manifest): void {
+export function transition(old: OldManifest, target: Manifest): void {
   need(old.sha !== target.sha && old.image_id !== target.image_id, 'distinct-images-required');
   need(same(target.migrations.slice(0, old.migrations.length), old.migrations)
     && same(target.migrations.slice(old.migrations.length).map(v => v.name), suffix), 'transition-history');
@@ -73,7 +89,7 @@ export function image(value: unknown, m: Manifest): Row {
     && object(v.RootFS).Type === 'layers' && same(object(v.RootFS).Layers, m.image_graph.diff_ids) && same(v.Descriptor, m.image_graph.descriptor)
     && Object.keys(object(c.Volumes ?? {})).length === 0, 'image-binding'); return v;
 }
-export function workerProof(value: unknown, old: Manifest, target: Manifest, testCode: Row): string[] {
+export function workerProof(value: unknown, old: OldManifest, target: Manifest, testCode: Row): string[] {
   const v = exact(value, ['schema', 'test_code', 'workers', 'scope', 'outcome']);
   need(v.schema === 'social-monitor-image-worker-TEST-v1' && v.scope === 'paused-bootstrap-and-drain'
     && v.outcome === 'observed' && same(v.test_code, { source_sha: testCode.source_sha, files: testCode.files }), 'worker-proof');
@@ -92,15 +108,21 @@ export function workerProof(value: unknown, old: Manifest, target: Manifest, tes
   });
   need(new Set(ids).size === 3, 'worker-proof'); return ids;
 }
-export function complete(value: unknown, old: Manifest, target: Manifest, binding: Binding, testSourceSha: string): Row {
+function oldReceipt(old: OldManifest): Row {
+  return 'provenance' in old
+    ? { sha: old.sha, source_tree: old.source_tree, provenance: old.provenance,
+      image_id: old.image_id, archive_sha256: old.archive_sha256 }
+    : { sha: old.sha, ci_run_id: old.ci_run_id, image_id: old.image_id, archive_sha256: old.archive_sha256 };
+}
+export function complete(value: unknown, old: OldManifest, target: Manifest, binding: Binding, testSourceSha: string): Row {
   const v = exact(value, ['schema', 'old', 'target', 'daemon_id', 'history_before', 'history_after', 'postgres_system_identifier',
     'postgres_major', 'cases', 'api_containers', 'retained_backend_pid', 'contention_observed', 'cleanup_verified', 'outcome', 'test_code', 'worker']);
   const code = exact(v.test_code, ['source_sha', 'runner_sha256', 'files']);
   need(matches(SHA, testSourceSha) && code.source_sha === testSourceSha && matches(DIGEST, code.runner_sha256)
     && Object.values(exact(code.files, workerHelpers)).every(v => matches(DIGEST, v)), 'test-source-binding');
   transition(old, target);
-  need(v.schema === 'social-monitor-image-schema-TEST-v2' && v.outcome === 'passed'
-    && same(v.old, { sha: old.sha, ci_run_id: old.ci_run_id, image_id: old.image_id, archive_sha256: old.archive_sha256 })
+  need(v.schema === ('provenance' in old ? 'social-monitor-image-schema-TEST-local-v1' : 'social-monitor-image-schema-TEST-v2')
+    && v.outcome === 'passed' && same(v.old, oldReceipt(old))
     && same(v.target, binding) && v.history_before === hash(canonical(old.migrations))
     && matches(/^[A-Za-z0-9:_-]{8,128}$/, v.daemon_id)
     && v.history_after === hash(canonical(target.migrations)) && same(v.cases, cases)
@@ -172,7 +194,13 @@ export async function run(o: Options): Promise<Row> {
       runner_sha256: (await fileHash(fileURLToPath(import.meta.url))).sha256 };
   };
   const code = await testCode();
-  const old = await inspectArchive(o.source, data.old.archive, data.old);
+  if ('provenance' in data.old) {
+    const tree = execute('git', ['rev-parse', `${data.old.sha}^{tree}`]).stdout.trim();
+    need(tree === data.old.source_tree, 'local-source-tree-mismatch');
+  }
+  const old = 'provenance' in data.old
+    ? await inspectLocalArchive(testSource, data.old)
+    : await inspectArchive(o.source, data.old.archive, data.old);
   need(same(await inspectArchive(o.source, path.join(candidateDirectory, 'candidate.tar'), binding), target), 'target-archive-graph');
   transition(old, target);
   const host = o['docker-host'];
@@ -192,7 +220,10 @@ export async function run(o: Options): Promise<Row> {
     need(daemon() === daemonId, 'daemon-changed'); return raw(args, stdin, allowed, timeout);
   };
   const images = new Map<string, Row>();
-  for (const m of [old, target]) images.set(m.image_id, image(JSON.parse(docker(['image', 'inspect', m.image_id]).stdout), m));
+  for (const m of [old, target]) {
+    const inspected: unknown = JSON.parse(docker(['image', 'inspect', m.image_id]).stdout);
+    images.set(m.image_id, 'provenance' in m ? localImage(inspected, m) : image(inspected, m));
+  }
   for (const ref of [PG, REDIS]) {
     const rows = array(JSON.parse(docker(['image', 'inspect', ref]).stdout)); need(rows.length === 1, 'dependency-count');
     const v = object(rows[0]); need(DIGEST.test(String(v.Id)) && v.Os === 'linux' && v.Architecture === 'amd64'
@@ -238,7 +269,7 @@ export async function run(o: Options): Promise<Row> {
   const poll = async (check: () => boolean): Promise<void> => {
     for (let n = 0; n < 90; n++) { if (check()) return; await delay(500); } throw Error('test-observation-timeout');
   };
-  const historyNow = (m: Manifest): string => history(JSON.parse(sql(`SELECT coalesce(json_agg(json_build_object(
+  const historyNow = (m: OldManifest): string => history(JSON.parse(sql(`SELECT coalesce(json_agg(json_build_object(
     'name',migration_name,'checksum',checksum,'finished_at',finished_at::text,'rolled_back_at',rolled_back_at::text)
     ORDER BY migration_name),'[]'::json) FROM public."_prisma_migrations";`)), m);
   try {
@@ -338,7 +369,9 @@ export async function run(o: Options): Promise<Row> {
           ...Object.entries(workerEnvironment).flatMap(([key, value]) => ['-e', key + '=' + String(value)])]);
       workers.push({ stage, id: r.id, name: r.name });
     }
-    const imageBinding = (m: Manifest): Row => ({ sha: m.sha, ci_run_id: m.ci_run_id, image_id: m.image_id });
+    const imageBinding = (m: OldManifest): Row => 'provenance' in m
+      ? { sha: m.sha, source_tree: m.source_tree, provenance: m.provenance, image_id: m.image_id }
+      : { sha: m.sha, ci_run_id: m.ci_run_id, image_id: m.image_id };
     const observed = execute('python3', ['-I', '-B', helper], JSON.stringify({ docker_host: host, daemon_id: daemonId,
       nonce, network: { id: network.id, name: network.name }, postgres: { id: pg.id, name: pg.name, image_id: pg.image },
       system_id: systemId, old: imageBinding(old), target: imageBinding(target), workers, environment: workerEnvironment,
@@ -365,8 +398,8 @@ export async function run(o: Options): Promise<Row> {
   }
   need(!failure, failureReason(failure));
   need(Date.now() < end, 'test-deadline');
-  const result = complete({ schema: 'social-monitor-image-schema-TEST-v2', old: { sha: old.sha, ci_run_id: old.ci_run_id,
-    image_id: old.image_id, archive_sha256: old.archive_sha256 }, target: binding, daemon_id: daemonId, history_before: before, history_after: after,
+  const result = complete({ schema: 'provenance' in old ? 'social-monitor-image-schema-TEST-local-v1' : 'social-monitor-image-schema-TEST-v2',
+    old: oldReceipt(old), target: binding, daemon_id: daemonId, history_before: before, history_after: after,
     postgres_system_identifier: systemId, postgres_major: 18, cases: passed, api_containers: apiIds,
     retained_backend_pid: retainedPid, contention_observed: contended, cleanup_verified: cleanupOk,
     test_code: code, worker, outcome: 'passed' }, old, target, binding, data.test_source_sha);

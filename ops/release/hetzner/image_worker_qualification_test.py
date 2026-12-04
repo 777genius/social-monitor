@@ -43,9 +43,15 @@ class DockerFixture:
             'Internal': True, 'Driver': 'bridge', 'Labels': labels(data, 'network')}
         for side in ('old', 'target'):
             image = data[side]
+            image_labels = {'org.opencontainers.image.revision': image['sha']}
+            if image.get('provenance') == 'hetzner-local':
+                image_labels.update({'org.social-monitor.tree': image['source_tree'],
+                                     'org.social-monitor.build-origin': 'hetzner-local'})
+            else:
+                image_labels['social-monitor.ci-run-id'] = image['ci_run_id']
             self.images[image['image_id']] = {'Id': image['image_id'], 'Os': 'linux', 'Architecture': 'amd64',
                 'Config': {'Env': ['PATH=/usr/local/bin:/usr/bin:/bin', 'IMAGE_DEFAULT=preserved'],
-                    'Labels': {'org.opencontainers.image.revision': image['sha'], 'social-monitor.ci-run-id': image['ci_run_id']},
+                    'Labels': image_labels,
                     'Entrypoint': ['docker-entrypoint.sh'], 'Cmd': ['sh', '-c', 'exec node packaged-worker.js'],
                     'WorkingDir': '/app', 'User': '', 'Volumes': {}}}
         for item in [data['postgres'], *data['workers']]:
@@ -132,6 +138,22 @@ class ImageWorkerContracts(unittest.TestCase):
         # Native mode reads the real host PID's signal mask. This unit transport has no processes.
         with patch.object(q.WorkerHost, 'signal_ready', return_value=True):
             return q.qualify(q.TestRuntime(fixture.data, fixture))
+
+    def test_local_old_image_requires_exact_origin_and_no_ci_claim(self):
+        data = inputs()
+        old = data['old']
+        old.pop('ci_run_id')
+        old.update(provenance='hetzner-local', source_tree='b' * 40)
+        fixture = DockerFixture(data)
+        q.request(data)
+        self.assertEqual(self.run_fixture(fixture)['outcome'], 'observed')
+        for key, value in (('org.social-monitor.tree', 'c' * 40),
+                           ('org.social-monitor.build-origin', 'github'),
+                           ('social-monitor.ci-run-id', '123')):
+            broken = DockerFixture(copy.deepcopy(data))
+            broken.images[old['image_id']]['Config']['Labels'][key] = value
+            with self.subTest(key=key), self.assertRaises(Denied):
+                self.run_fixture(broken)
 
     def test_actual_observer_sequence_requires_three_independent_packaged_lifecycles(self):
         fixture = DockerFixture(inputs())
