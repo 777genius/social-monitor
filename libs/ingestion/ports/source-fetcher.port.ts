@@ -6,6 +6,7 @@ import type {
 import type {
   FetchedConversationUnit,
   ProviderFailureKind,
+  RssFeedDiagnostics,
   SourceQuery,
 } from "./source-provider.port";
 
@@ -49,6 +50,7 @@ export type SourcePaginationStopReason =
   | "partial_retryable_failure";
 
 export type SourceFetchTelemetry = {
+  readonly rssFeedDiagnostics?: RssFeedDiagnostics;
   readonly collectionComplete?: boolean;
   readonly contentComplete?: boolean;
   readonly backfillPending?: boolean;

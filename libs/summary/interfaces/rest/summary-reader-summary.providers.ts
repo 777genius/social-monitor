@@ -46,7 +46,6 @@ import { InMemoryReaderSummaryArtifactRepository } from "../../adapters/persiste
 import { InMemoryReaderSummaryJobRepository } from "../../adapters/persistence/in-memory-reader-summary-job.repository";
 import { InMemoryReaderSummaryPolicyRepository } from "../../adapters/persistence/in-memory-reader-summary-policy.repository";
 import { InMemoryReaderSummaryTopicRecommendationDecisionRepository } from "../../adapters/persistence/in-memory-reader-summary-topic-recommendation-decision.repository";
-import { UsageSummaryQuotaAdapter } from "../../adapters/quota/usage-summary-quota.adapter";
 import type { PrismaSummaryClient } from "../../adapters/persistence/prisma/prisma-summary-client";
 import { PrismaReaderSummaryTopicRecommendationDecisionRepository } from "../../adapters/persistence/prisma/prisma-reader-summary-topic-recommendation-decision.repository";
 import { BuildReaderSummaryTopicMapUseCase } from "../../features/build-reader-summary-topic-map/build-reader-summary-topic-map.use-case";
@@ -58,7 +57,6 @@ import { GetReaderSummaryUseCase } from "../../features/get-reader-summary/get-r
 import { GetReaderSummaryWeeklyProjectionUseCase } from "../../features/get-reader-summary-weekly-projection/get-reader-summary-weekly-projection.use-case";
 import { ListReaderSummaryPeriodsUseCase } from "../../features/list-reader-summary-periods/list-reader-summary-periods.use-case";
 import { ListReaderSummariesUseCase } from "../../features/list-reader-summaries/list-reader-summaries.use-case";
-import { RequestReaderSummaryUseCase } from "../../features/request-reader-summary/request-reader-summary.use-case";
 import {
   NOOP_READER_SUMMARY_CONTEXT_PROVIDER,
   READER_SUMMARY_COVERAGE_COUNTER,
@@ -91,7 +89,6 @@ import {
   READER_SUMMARY_JOB_QUEUE,
   READER_SUMMARY_JOB_REPOSITORY,
   READER_SUMMARY_MODEL_PROVIDER_MODE,
-  READER_SUMMARY_SELECTION_STRATEGY,
   READER_SUMMARY_V3_PREFLIGHT,
   READER_SUMMARY_V3_PROMOTION,
   READER_SUMMARY_OPENAI_RESPONSES_MODEL_OPTIONS,
@@ -112,14 +109,16 @@ import {
   type SummaryJobQueueMode,
   type SummaryPersistenceMode,
 } from "./summary-provider-tokens";
-import type { ReaderSummarySelectionStrategyResolver } from
-  "../../features/request-reader-summary/request-reader-summary.use-case";
 import { readerSummaryCoverageProvider } from "./summary-reader-summary-coverage.provider";
 import { summaryReaderSummaryPersistenceProviders } from "./summary-reader-summary-persistence.providers";
 import { readerSummaryPublicationProvider } from "./summary-reader-summary-publication.provider";
 import { readerSummaryV3Providers } from
   "./summary-reader-summary-v3.providers";
+import { readerSummaryRequestProvider } from "./summary-reader-request.providers";
+import { readerSummaryRequestTransactionConfigProvider } from "./summary-reader-request-provider-tokens";
 export const summaryReaderSummaryProviders: Provider[] = [
+  readerSummaryRequestTransactionConfigProvider,
+  readerSummaryRequestProvider,
   CryptoIdGenerator,
   SystemClock,
   InMemoryReaderSummaryJobRepository,
@@ -312,29 +311,6 @@ export const summaryReaderSummaryProviders: Provider[] = [
       READER_SUMMARY_TOPIC_LABELER_MODE,
       AgentRuntimeReaderSummaryTopicLabeler,
       AgentRuntimeReaderSummaryTopicRelationVerifier,
-    ],
-  },
-  {
-    provide: RequestReaderSummaryUseCase,
-    useFactory: (
-      readerSummaryJobs: ReaderSummaryJobRepositoryPort,
-      readerSummaryJobQueue: ReaderSummaryJobQueuePort,
-      summaryQuota: UsageSummaryQuotaAdapter,
-      selectionStrategy: ReaderSummarySelectionStrategyResolver,
-    ) =>
-      new RequestReaderSummaryUseCase(
-        readerSummaryJobs,
-        readerSummaryJobQueue,
-        summaryQuota,
-        new CryptoIdGenerator(),
-        new SystemClock(),
-        selectionStrategy,
-      ),
-    inject: [
-      READER_SUMMARY_JOB_REPOSITORY,
-      READER_SUMMARY_JOB_QUEUE,
-      UsageSummaryQuotaAdapter,
-      READER_SUMMARY_SELECTION_STRATEGY,
     ],
   },
   {

@@ -6,6 +6,53 @@ const historicalPageCeiling = 10;
 const historicalRequestBudget = 512;
 export const historicalDurationBudgetMs = 120_000; // below the worker's 300s scan lease
 
+/** A local time limit always applies, even when a caller provides cancellation. */
+export function createHistoricalDeadline(parent?: AbortSignal): {
+  readonly signal: AbortSignal;
+  readonly dispose: () => void;
+} {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), historicalDurationBudgetMs);
+  timer.unref?.();
+  const onParentAbort = () => controller.abort(parent?.reason);
+  const dispose = () => {
+    clearTimeout(timer);
+    parent?.removeEventListener('abort', onParentAbort);
+    controller.signal.removeEventListener('abort', dispose);
+  };
+  controller.signal.addEventListener('abort', dispose, { once: true });
+  if (parent?.aborted) onParentAbort();
+  else parent?.addEventListener('abort', onParentAbort, { once: true });
+  return { signal: controller.signal, dispose };
+}
+
+export function awaitBeforeDeadline<T>(request: Promise<T>, deadline: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      deadline.removeEventListener('abort', onAbort);
+      reject(new Error('Hacker News historical search incomplete: duration budget exhausted'));
+    };
+    deadline.addEventListener('abort', onAbort, { once: true });
+    request.then(
+      (value) => { deadline.removeEventListener('abort', onAbort); resolve(value); },
+      (error: unknown) => { deadline.removeEventListener('abort', onAbort); reject(error); },
+    );
+    if (deadline.aborted) onAbort();
+  });
+}
+
+export async function runBeforeDeadline<T>(start: () => Promise<T>, deadline?: AbortSignal): Promise<T> {
+  if (deadline?.aborted) {
+    throw new Error('Hacker News historical scan incomplete: duration budget exhausted');
+  }
+  const result = start();
+  const value = deadline === undefined ? await result : await awaitBeforeDeadline(result, deadline);
+  if (deadline?.aborted) {
+    throw new Error('Hacker News historical scan incomplete: duration budget exhausted');
+  }
+  return value;
+}
+
 /** Recursively split crowded Algolia result windows until page completeness is provable. */
 export async function searchCompleteHackerNewsWindow(
   baseUrl: URL,
@@ -16,9 +63,14 @@ export async function searchCompleteHackerNewsWindow(
 ): Promise<readonly AlgoliaHit[]> {
   const startSecond = Math.ceil(from.getTime() / 1000);
   const endSecond = Math.ceil(to.getTime() / 1000);
+  if (!Number.isSafeInteger(startSecond) || !Number.isSafeInteger(endSecond)) {
+    throw new Error('Hacker News historical search incomplete: invalid time window');
+  }
   if (startSecond >= endSecond) return [];
   let requests = 0;
-  const deadline = scanDeadline ?? AbortSignal.timeout(historicalDurationBudgetMs);
+  let nonExhaustiveSplits = 0;
+  const scope = createHistoricalDeadline(scanDeadline);
+  const deadline = scope.signal;
   const fetchPage = async (url: URL): Promise<AlgoliaSearchResponse> => {
     if (deadline.aborted) {
       throw new Error('Hacker News historical search incomplete: duration budget exhausted');
@@ -28,7 +80,11 @@ export async function searchCompleteHackerNewsWindow(
     }
     requests += 1;
     try {
-      return await fetchJson(url.toString(), deadline);
+      const response = await awaitBeforeDeadline(fetchJson(url.toString(), deadline), deadline);
+      if (deadline.aborted) {
+        throw new Error('Hacker News historical search incomplete: duration budget exhausted');
+      }
+      return response;
     } catch (error) {
       if (deadline.aborted) {
         throw new Error('Hacker News historical search incomplete: duration budget exhausted');
@@ -49,10 +105,26 @@ export async function searchCompleteHackerNewsWindow(
         !Array.isArray(first.hits)) {
       throw new Error('Hacker News historical search incomplete: unknown Algolia coverage');
     }
+    const explicitlyNonExhaustive = first.exhaustiveNbHits === false && first.exhaustive?.nbHits === false;
+    if (!explicitlyNonExhaustive && !hasExhaustiveHitCount(first)) {
+      throw new Error('Hacker News historical search incomplete: unknown Algolia coverage');
+    }
+    if (explicitlyNonExhaustive && ++nonExhaustiveSplits > 16) {
+      throw new Error('Hacker News historical search incomplete: unknown Algolia coverage');
+    }
     if (count > historicalPageSize * historicalPageCeiling || pages > historicalPageCeiling) {
       const middle = start + Math.floor((end - start) / 2);
       if (middle <= start || middle >= end) {
         throw new Error('Hacker News historical search incomplete: provider pagination ceiling');
+      }
+      return [...await searchInterval(start, middle), ...await searchInterval(middle, end)];
+    }
+    // Explicitly non-exhaustive estimates may become exhaustive on smaller
+    // disjoint windows. Missing or conflicting flags remain a hard refusal.
+    if (explicitlyNonExhaustive) {
+      const middle = start + Math.floor((end - start) / 2);
+      if (middle <= start || middle >= end) {
+        throw new Error('Hacker News historical search incomplete: unknown Algolia coverage');
       }
       return [...await searchInterval(start, middle), ...await searchInterval(middle, end)];
     }
@@ -69,12 +141,21 @@ export async function searchCompleteHackerNewsWindow(
       }
       hits.push(...response.hits);
     }
-    if (hits.length !== count || new Set(hits.map((hit) => hit.objectID)).size !== count ||
-        hits.some((hit) => hit.objectID === undefined || !Number.isInteger(Number(hit.objectID)) ||
+    if (hits.length !== count || new Set(hits.map((hit) => hit?.objectID)).size !== count ||
+        hits.some((hit) => hit === null || typeof hit !== 'object' || typeof hit.objectID !== 'string' ||
+          !/^[1-9][0-9]*$/u.test(hit.objectID) || !Number.isSafeInteger(Number(hit.objectID)) ||
           !Number.isInteger(hit.created_at_i) || hit.created_at_i! < start || hit.created_at_i! >= end)) {
       throw new Error('Hacker News historical search incomplete: missing, duplicate or unbounded hits');
     }
     return hits;
   };
-  return searchInterval(startSecond, endSecond);
+  try {
+    const result = await searchInterval(startSecond, endSecond);
+    if (new Set(result.map((hit) => hit.objectID)).size !== result.length) {
+      throw new Error('Hacker News historical search incomplete: missing, duplicate or unbounded hits');
+    }
+    return result;
+  } finally {
+    scope.dispose();
+  }
 }

@@ -275,4 +275,17 @@ describe('HttpRssClient', () => {
     });
     expect(overflow.truncated).toBe(true);
   });
+
+  it.each([false, true])('reports exactly N versus N+1 parsed entries with window=%s', async (withWindow) => {
+    const entry = (id: string, date: string) => `<item><guid>${id}</guid><title>${id}</title><link>https://example.test/${id}</link>${date}</item>`;
+    const old = entry('old', '<pubDate>Thu, 02 Dec 2026 01:00:00 GMT</pubDate>');
+    const current = entry('current', '<pubDate>Thu, 03 Dec 2026 01:00:00 GMT</pubDate>');
+    const undated = entry('undated', '');
+    const options = withWindow ? { targetPublishedWindow: { startInclusive: new Date('2026-12-03T00:00:00Z'), endExclusive: new Date('2026-12-04T00:00:00Z') } } : {};
+    globalThis.fetch = jest.fn(async () => new Response(`<rss><channel>${old}${current}${undated}</channel></rss>`)) as unknown as typeof fetch;
+    const client = new HttpRssClient();
+    const matchingCount = withWindow ? 2 : 3;
+    expect((await client.readFeed('https://example.test/feed', matchingCount, options)).truncated).toBeUndefined();
+    expect((await client.readFeed('https://example.test/feed', matchingCount - 1, options)).truncated).toBe(true);
+  });
 });

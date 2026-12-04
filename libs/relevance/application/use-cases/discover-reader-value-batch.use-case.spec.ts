@@ -46,6 +46,39 @@ describe('bounded reader-value discovery sweep', () => {
     expect(fixture.prepare.mock.calls[0]).toEqual([rows[0]!.source, 'revision']);
   });
 
+  it('discovers normalized Telegram messages and excludes contradictory identities before building', async () => {
+    const valid = item(1);
+    const invalid = item(2);
+    const metadata = { channel: 'example_channel', messageId: '42', nativeContentComplete: true,
+      nativeContentIncomplete: false, externalLinks: [] };
+    const fixture = setup([
+      { ...valid, metadata, source: { ...valid.source, providerKey: 'telegram', canonicalUrl: 'https://t.me/example_channel/42' } },
+      { ...invalid, metadata: { ...metadata, kind: 'reddit_comment' },
+        source: { ...invalid.source, providerKey: 'telegram', canonicalUrl: 'https://t.me/example_channel/42' } },
+    ]);
+    expect(await fixture.useCase.execute(command)).toMatchObject({ ok: true, value: {
+      discovered: 2, unsupportedKind: 1, retained: 1,
+    } });
+    expect(fixture.prepare).toHaveBeenCalledTimes(1);
+    expect(fixture.prepare.mock.calls[0]![0].providerKey).toBe('telegram');
+    expect(fixture.ensure).toHaveBeenCalledTimes(1);
+  });
+
+  it('revisits a previously unsupported Telegram row on the next sweep without cursor reset', async () => {
+    const base = item(1);
+    const row = { ...base, source: { ...base.source, providerKey: 'telegram',
+      canonicalUrl: 'https://t.me/example_channel/42' }, metadata: {} };
+    const rows: ReaderValueInventoryItem[] = [row];
+    const fixture = setup(rows);
+    expect(await fixture.useCase.execute(command)).toMatchObject({ ok: true, value: {
+      unsupportedKind: 1, retained: 0, completedSweeps: 1 } });
+    rows[0] = { ...row, metadata: { channel: 'example_channel', messageId: '42',
+      nativeContentComplete: true, nativeContentIncomplete: false, externalLinks: [] } };
+    expect(await fixture.useCase.execute(command)).toMatchObject({ ok: true, value: {
+      unsupportedKind: 0, retained: 1, completedSweeps: 1 } });
+    expect(fixture.ensure).toHaveBeenCalledTimes(1);
+  });
+
   it('restart replays discovery into durable exact keys without a scoring call', async () => {
     const fixture = setup([item(1)]);
     expect(await fixture.useCase.execute(command)).toMatchObject({ value: { assessedCacheHits: 1 } });

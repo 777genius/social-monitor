@@ -2,6 +2,7 @@ import type { JsonObject, TenantId, WorkspaceId } from "@social-monitor/shared-k
 
 import type {
   ProviderFailureKind,
+  RssFeedDiagnostics,
   SourceCapabilityProfile,
   SourceContentUnit,
   SourceCursorModel,
@@ -14,6 +15,7 @@ import type { SourceRuntimeConfig } from "./source-config-reader.port";
 
 export type ProviderKey = SourceProviderKey;
 export type {
+  RssFeedDiagnostics,
   ProviderFailureKind,
   SourceCapabilityProfile,
   SourceContentUnit,
@@ -48,6 +50,7 @@ export type SourceProviderScanResult = {
   readonly conversationUnits?: readonly FetchedConversationUnit[];
   readonly nextCursor?: string;
   readonly warnings: readonly string[];
+  readonly rssFeedDiagnostics?: RssFeedDiagnostics;
   /** Coverage of the requested range, separate from transport success. */
   readonly collection?: {
     readonly complete: boolean;

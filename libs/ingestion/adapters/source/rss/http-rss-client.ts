@@ -47,7 +47,7 @@ export class HttpRssClient implements RssClientPort {
     return {
       items: matching.slice(0, boundedLimit),
       ...(rejectedEntries > 0 ? { rejectedEntries } : {}),
-      ...(window !== undefined && matching.length > boundedLimit ? { truncated: true } : {}),
+      ...(matching.length > boundedLimit ? { truncated: true } : {}),
       etag,
       lastModified,
     };

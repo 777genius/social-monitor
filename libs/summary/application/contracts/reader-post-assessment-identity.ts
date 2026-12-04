@@ -7,6 +7,7 @@ export type ReaderPostAssessmentSource = {
   readonly title: string; readonly body: string; readonly interest: string;
   readonly contentHash: string;
   readonly sourceMetadata: JsonObject; readonly providerMetadata: JsonObject;
+  readonly sourceBindingConfig?: JsonObject;
 };
 
 export type ReaderPostAssessmentIdentity = {

@@ -96,6 +96,15 @@ jobs:
           shellcheck ops/ci/static-quality-root.sh
           node --experimental-strip-types --test ops/ci/static-quality-runner.test.mts
           node --test scripts/ci/check-release-gate-ci.test.mjs
+          node --test scripts/ci/reader-summary-outbox-ci.test.mjs
+
+      - name: Verify isolated reader-summary outbox delivery
+        run: |
+          set -euo pipefail
+          docker pull postgres@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f
+          docker pull rabbitmq@sha256:c601bbed8c3138c74d13439d1db867c106ec76029c3c9e458c11e18c3de25b2e
+          docker pull node@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
+          npm run check:reader-summary-outbox-integration
 
       - name: Join release controller contracts and serial static quality
         env:

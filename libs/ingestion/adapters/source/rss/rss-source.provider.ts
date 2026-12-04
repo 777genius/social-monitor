@@ -11,6 +11,7 @@ import type {
   SourceQuery,
 } from "../../../ports";
 import { validateFeedUrl } from "./feed-url-policy";
+import { captureRssFeedDiagnostics, rssFeedDiagnostics } from "./rss-feed-diagnostics";
 import {
   decodeCursor,
   decodeMultiFeedCursor,
@@ -129,6 +130,7 @@ export class RssSourceProvider implements SourceProviderPort {
       } catch (error) {
         if (targetWindow === undefined || !(error instanceof RssEntityEvidenceError)) throw error;
         return { items: [], nextCursor: plan.cursor,
+          rssFeedDiagnostics: captureRssFeedDiagnostics(() => rssFeedDiagnostics({ feeds: [], failedFeeds: 1, entityWarnings: 1 })),
           warnings: ["RSS XML entity references could not be safely resolved; historical acquisition is incomplete."] };
       }
       const filteredItems = filterItemsForWindow(
@@ -137,21 +139,27 @@ export class RssSourceProvider implements SourceProviderPort {
         targetWindow,
       );
 
+      const historicalWarnings = rssHistoricalRejectionWarnings(feed.rejectedEntries,
+        filteredItems.map((item) => ({ item, feedUrl })), targetWindow !== undefined);
+      const normalizationWarnings = rssWarnings(feed.items.map((item) => ({ item, feedUrl })));
+      const recencyWarnings = rssRecencyWarnings(
+        feed.items, filteredItems, targetWindow === undefined ? maxItemAgeHours : undefined,
+      );
       return {
+        rssFeedDiagnostics: captureRssFeedDiagnostics(() => rssFeedDiagnostics({ feeds: [feed], failedFeeds: 0,
+          limitWarnings: feed.truncated ? 1 : 0,
+          historicalWarnings: historicalWarnings.length,
+          normalizationWarnings: normalizationWarnings.length,
+          recencyWarnings: recencyWarnings.length })),
         items: filteredItems.flatMap((item, index) =>
           normalizeItem(item, index, feedUrl),
         ),
         nextCursor: encodeCursor(feed, plan.cursor),
         warnings: [
-          ...(feed.truncated ? ["RSS recovery window exceeds maxItems; acquisition is incomplete."] : []),
-          ...rssHistoricalRejectionWarnings(feed.rejectedEntries,
-            filteredItems.map((item) => ({ item, feedUrl })), targetWindow !== undefined),
-          ...rssWarnings(feed.items.map((item) => ({ item, feedUrl }))),
-          ...rssRecencyWarnings(
-            feed.items,
-            filteredItems,
-            targetWindow === undefined ? maxItemAgeHours : undefined,
-          ),
+          ...(feed.truncated ? [rssLimitWarning(targetWindow !== undefined)] : []),
+          ...historicalWarnings,
+          ...normalizationWarnings,
+          ...recencyWarnings,
         ],
       };
     }
@@ -206,24 +214,31 @@ export class RssSourceProvider implements SourceProviderPort {
             right.publishedAt.getTime() - left.publishedAt.getTime(),
         );
 
+    const limitWarnings = feeds.some(({ feed }) => feed.truncated) || normalizedItems.length > plan.maxItems ? 1 : 0;
+    const historicalWarnings = rssHistoricalRejectionWarnings(
+      feeds.reduce((count, { feed }) => count + (feed.rejectedEntries ?? 0), 0),
+      filteredSourcedItems, targetWindow !== undefined,
+    );
+    const normalizationWarnings = rssWarnings(sourcedItems);
+    const recencyWarnings = rssRecencyWarnings(
+      allItems, filteredItems, targetWindow === undefined ? maxItemAgeHours : undefined,
+    );
     return {
+      rssFeedDiagnostics: captureRssFeedDiagnostics(() => rssFeedDiagnostics({
+        feeds: feeds.map(({ feed }) => feed), failedFeeds: feedReadWarnings.length,
+        limitWarnings, historicalWarnings: historicalWarnings.length,
+        entityWarnings: feedResults.filter((result) => !result.ok && result.error instanceof RssEntityEvidenceError).length,
+        normalizationWarnings: normalizationWarnings.length,
+        recencyWarnings: recencyWarnings.length,
+      })),
       items: normalizedItems.slice(0, plan.maxItems),
       nextCursor: encodeMultiFeedCursor(feeds, plan.cursor),
       warnings: [
-        ...(feeds.some(({ feed }) => feed.truncated) || normalizedItems.length > plan.maxItems
-          ? ["RSS recovery window exceeds maxItems; acquisition is incomplete."] : []),
-        ...rssHistoricalRejectionWarnings(
-          feeds.reduce((count, { feed }) => count + (feed.rejectedEntries ?? 0), 0),
-          filteredSourcedItems,
-          targetWindow !== undefined,
-        ),
+        ...(limitWarnings ? [rssLimitWarning(targetWindow !== undefined)] : []),
+        ...historicalWarnings,
         ...feedReadWarnings,
-        ...rssWarnings(sourcedItems),
-        ...rssRecencyWarnings(
-          allItems,
-          filteredItems,
-          targetWindow === undefined ? maxItemAgeHours : undefined,
-        ),
+        ...normalizationWarnings,
+        ...recencyWarnings,
       ],
     };
   }
@@ -249,6 +264,10 @@ export class RssSourceProvider implements SourceProviderPort {
     };
   }
 }
+
+const rssLimitWarning = (historical: boolean): string => historical
+  ? "RSS recovery window exceeds maxItems; acquisition is incomplete."
+  : "RSS response exceeds the item limit; coverage is unknown.";
 
 const readFeedSafely = async (
   client: RssClientPort,

@@ -12,9 +12,9 @@ export function observedHnArchiveClient(base: HackerNewsClientPort): {
     client: {
       searchStories: (query, limit, value) => base.searchStories(query, limit, options(value)),
       searchComments: (query, limit, value) => base.searchComments(query, limit, options(value)),
-      getStory: id => base.getStory(id),
+      getStory: (id, deadline) => base.getStory(id, deadline),
       listStoryComments: request => base.listStoryComments(request),
-      listStories: (listing, limit, onIncomplete) => base.listStories(listing, limit, onIncomplete),
+      listStories: (listing, limit, onIncomplete, deadline) => base.listStories(listing, limit, onIncomplete, deadline),
     },
   };
 }

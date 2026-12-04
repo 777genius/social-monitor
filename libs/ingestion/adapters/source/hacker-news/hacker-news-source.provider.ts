@@ -19,6 +19,7 @@ import type {
 } from "./hacker-news-client.port";
 import { normalizeHackerNewsStoriesWithOptionalComments } from './hacker-news-comment-enrichment';
 import { collectHackerNewsScanPasses } from './hacker-news-multi-pass-collector';
+import { createHistoricalDeadline, runBeforeDeadline } from './hacker-news-historical-search';
 import {
   hackerNewsRecencyWarnings,
   hackerNewsWarnings,
@@ -150,60 +151,78 @@ export class HackerNewsSourceProvider implements SourceProviderPort {
       });
     }
 
-    const stories =
-      plan.query.mode === "listing"
-        ? await this.client.listStories(
-            plan.query.query as HackerNewsListing,
-            plan.maxItems,
-          )
-        : await this.client.searchStories(
-            plan.query.query,
-            plan.maxItems,
-            searchOptions,
-          );
-    const cursorTime = decodeTimeCursor(plan.cursor);
-    const sourceKey =
-      plan.query.mode === "listing" ? plan.query.query : "search";
-    const searchQuery =
-      plan.query.mode === "search" ? plan.query.query : undefined;
-    const normalized = await normalizeHackerNewsStoriesWithOptionalComments({
-      client: this.client,
-      stories,
-      sourceKey,
-      searchQuery,
-      includeComments,
-      maxCommentedStories,
-      maxCommentsPerPost,
-      commentDepth,
-      targetWindow,
-    });
-    const items = normalized.items.filter(
-      (item) =>
-        cursorTime === undefined || item.publishedAt.getTime() > cursorTime,
-    );
-    const filteredItems = filterItemsByMaxAge(
-      items,
-      recencyFilterHours,
-      this.clock.now(),
-    );
-    const returnedRootExternalIds = new Set(
-      filteredItems.map((item) => item.externalId),
-    );
+    const scanTime = this.clock.now().getTime();
+    const historical = targetWindow !== undefined &&
+      !(targetWindow.startInclusive.getTime() <= scanTime && scanTime < targetWindow.endExclusive.getTime());
+    if (historical && plan.query.mode === "listing") {
+      throw new Error("Hacker News historical listing incomplete: historical ranking unavailable");
+    }
+    const deadlineScope = historical ? createHistoricalDeadline(searchOptions?.deadline) : undefined;
+    const deadline = deadlineScope?.signal;
+    try {
+      const stories =
+        plan.query.mode === "listing"
+          ? await runBeforeDeadline(() => this.client.listStories(
+              plan.query.query as HackerNewsListing,
+              plan.maxItems,
+              undefined,
+              deadline,
+            ), deadline)
+          : await runBeforeDeadline(() => this.client.searchStories(
+              plan.query.query,
+              plan.maxItems,
+              deadline === undefined ? searchOptions : { ...searchOptions, deadline },
+            ), deadline);
+      const cursorTime = decodeTimeCursor(plan.cursor);
+      const sourceKey =
+        plan.query.mode === "listing" ? plan.query.query : "search";
+      const searchQuery =
+        plan.query.mode === "search" ? plan.query.query : undefined;
+      const normalized = await runBeforeDeadline(() => normalizeHackerNewsStoriesWithOptionalComments({
+        client: this.client,
+        stories,
+        sourceKey,
+        searchQuery,
+        includeComments,
+        maxCommentedStories,
+        maxCommentsPerPost,
+        commentDepth,
+        targetWindow,
+        deadline,
+      }), deadline);
+      const items = normalized.items.filter(
+        (item) =>
+          cursorTime === undefined || item.publishedAt.getTime() > cursorTime,
+      );
+      const filteredItems = filterItemsByMaxAge(
+        items,
+        recencyFilterHours,
+        this.clock.now(),
+      );
+      const returnedRootExternalIds = new Set(
+        filteredItems.map((item) => item.externalId),
+      );
 
-    return {
-      items: filteredItems,
-      conversationUnits: normalized.conversationUnits.filter((unit) =>
-        returnedRootExternalIds.has(unit.rootExternalId),
-      ),
-      nextCursor: encodeTimeCursor(filteredItems, plan.cursor),
-      warnings: [
-        ...hackerNewsWarnings(stories),
-        ...normalized.warnings,
-        ...hackerNewsRecencyWarnings(items, filteredItems, recencyFilterHours),
-        ...(targetWindow !== undefined && stories.length > plan.maxItems
-          ? ["Hacker News historical search incomplete: maxItems exceeded"] : []),
-      ],
-    };
+      if (deadline?.aborted) {
+        throw new Error('Hacker News historical scan incomplete: duration budget exhausted');
+      }
+      return {
+        items: filteredItems,
+        conversationUnits: normalized.conversationUnits.filter((unit) =>
+          returnedRootExternalIds.has(unit.rootExternalId),
+        ),
+        nextCursor: encodeTimeCursor(filteredItems, plan.cursor),
+        warnings: [
+          ...hackerNewsWarnings(stories),
+          ...normalized.warnings,
+          ...hackerNewsRecencyWarnings(items, filteredItems, recencyFilterHours),
+          ...(targetWindow !== undefined && stories.length > plan.maxItems
+            ? ["Hacker News historical search incomplete: maxItems exceeded"] : []),
+        ],
+      };
+    } finally {
+      deadlineScope?.dispose();
+    }
   }
 
   classifyError(error: unknown): ProviderFailure {

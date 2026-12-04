@@ -44,6 +44,47 @@ describe("All posts current assessment identity over real SQL", () => {
       engagement: 104, likeCount: 100, usefulness: null, relevance: null, quotedContext: "not_captured",
     })]);
   });
+  it("binds Telegram current identity to the active source binding configuration", async () => {
+    const post = await fixture.insertPost();
+    const metadata = { channel: "example_channel", messageId: "42", nativeContentComplete: true,
+      nativeContentIncomplete: false, externalLinks: [] };
+    await fixture.db.query("UPDATE source_catalog_entries SET provider_key='telegram'");
+    await fixture.db.query("UPDATE source_bindings SET config=$1", [JSON.stringify({ channel: "example_channel" })]);
+    await fixture.db.query("UPDATE source_items SET provider_key='telegram',canonical_url=$1,metadata=$2 WHERE id=$3",
+      ["https://t.me/example_channel/42", JSON.stringify(metadata), post.input.sourceItemId]);
+    await fixture.db.query("UPDATE feed_items SET provider_key='telegram',provider_metadata=$1 WHERE id=$2", [JSON.stringify(metadata), post.id]);
+    const prepare = jest.spyOn(fixture.identity, "prepare");
+    await fixture.reader.read(fixture.window);
+    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ sourceBindingConfig: { channel: "example_channel" } }));
+    expect(prepare.mock.results[0]?.value).toBeDefined();
+    prepare.mockClear();
+    await fixture.db.query("UPDATE source_bindings SET config=$1", [JSON.stringify({ channel: "another_channel" })]);
+    await fixture.reader.read(fixture.window);
+    expect(prepare.mock.results[0]?.value).toBeUndefined();
+    prepare.mockClear();
+    await fixture.db.query("UPDATE source_bindings SET config=$1", [JSON.stringify({ channel: "example_channel", query: null })]);
+    await fixture.reader.read(fixture.window);
+    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ sourceBindingConfig: { channel: "example_channel", query: null } }));
+    expect(prepare.mock.results[0]?.value).toBeUndefined();
+  });
+  it("does not expose non-Telegram binding config to current identity", async () => {
+    await fixture.insertPost();
+    await fixture.db.query("UPDATE source_bindings SET config=$1", [JSON.stringify({ channel: "synthetic-private-value" })]);
+    const prepare = jest.spyOn(fixture.identity, "prepare");
+    await fixture.reader.read(fixture.window);
+    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ sourceBindingConfig: {} }));
+  });
+  it("charges Telegram binding configuration against the read ceiling before identity", async () => {
+    const post = await fixture.insertPost();
+    await fixture.db.query("UPDATE source_catalog_entries SET provider_key='telegram'");
+    await fixture.db.query("UPDATE source_items SET provider_key='telegram' WHERE id=$1", [post.input.sourceItemId]);
+    await fixture.db.query("UPDATE feed_items SET provider_key='telegram' WHERE id=$1", [post.id]);
+    await fixture.db.query("UPDATE source_bindings SET config=$1", [JSON.stringify({ channel: "x".repeat(5000) })]);
+    Object.defineProperty(fixture.identity, "maxSourceBytes", { value: 1000 });
+    const prepare = jest.spyOn(fixture.identity, "prepare");
+    await expect(fixture.reader.read(fixture.window)).rejects.toMatchObject({ code: "operation.conflict" });
+    expect(prepare).not.toHaveBeenCalled();
+  });
   it("keeps raw likes separate from Model engagement and does not invent missing X likes", async () => {
     const post = await fixture.insertPost();
     await fixture.db.query("UPDATE feed_items SET provider_metadata=$1 WHERE id=$2",
@@ -128,7 +169,7 @@ describe("All posts current assessment identity over real SQL", () => {
     const interest = randomUUID(), id = randomUUID(), binding = randomUUID();
     await fixture.db.query("INSERT INTO interests VALUES($1,$2,$3,'Current robot topic','ENABLED',NULL)",
       [interest, post.input.tenantId, post.input.workspaceId]);
-    await fixture.db.query("INSERT INTO source_bindings SELECT $1,tenant_id,workspace_id,$2,source_catalog_entry_id,'ENABLED',NULL FROM source_bindings LIMIT 1", [binding, interest]);
+    await fixture.db.query("INSERT INTO source_bindings SELECT $1,tenant_id,workspace_id,$2,source_catalog_entry_id,'ENABLED',NULL,config FROM source_bindings LIMIT 1", [binding, interest]);
     await fixture.db.query("INSERT INTO feed_items SELECT $1,tenant_id,workspace_id,source_item_id,provider_key,$2,$3,published_at,provider_metadata,status FROM feed_items LIMIT 1", [id, interest, binding]);
     const prepared = fixture.builder.prepare({ ...post.source, interestId: interest, interest: "Current robot topic" }, "revision");
     if (!prepared.ok) throw new Error("Synthetic input refused");

@@ -120,6 +120,16 @@ describe('Jev capture qualification', () => {
     expect((await f.qualifier.qualify(params, [{ ...f.item, sourceText: prefix, bodyPreview: prefix }])).items).toEqual([]);
     expect(f.find).not.toHaveBeenCalled();
   });
+  it('does not admit assessment-only Telegram to reader summary qualification', async () => {
+    const f = setup((entry) => ({ ...entry, metadata: { channel: 'example_channel', messageId: '42',
+      nativeContentComplete: true, nativeContentIncomplete: false, externalLinks: [] },
+      source: { ...entry.source, providerKey: 'telegram', canonicalUrl: 'https://t.me/example_channel/42' } }));
+    const item = { ...f.item, providerKey: 'telegram', canonicalUrl: 'https://t.me/example_channel/42' };
+    const result = await f.qualifier.qualify(params, [item]);
+    expect(result.items).toEqual([]);
+    expect(result.audit.candidates).toEqual([{ feedItemId: item.feedItemId, admitted: false }]);
+    expect(f.find).not.toHaveBeenCalled();
+  });
   it('requires an explicit cutoff', async () => {
     const f = setup(); await expect(f.qualifier.qualify({ ...params, observedThrough: undefined }, [f.item]))
       .rejects.toThrow('explicit cutoff');

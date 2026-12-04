@@ -13,6 +13,7 @@ import {
   normalizeHackerNewsStory,
 } from "./hacker-news-item-normalizer";
 import type { HackerNewsScanPass } from "./hacker-news-scan-pass-support";
+import { runBeforeDeadline } from './hacker-news-historical-search';
 
 export type HackerNewsCommentExpansion = {
   readonly maxCommentedStories: number | undefined;
@@ -67,6 +68,7 @@ export const normalizeHackerNewsStoriesWithOptionalComments = async (params: {
   readonly maxCommentsPerPost: number | undefined;
   readonly commentDepth: number;
   readonly targetWindow?: TargetWindow;
+  readonly deadline?: AbortSignal;
 }): Promise<NormalizedHackerNewsStoriesResult> => {
   const expansion = params.includeComments
     ? {
@@ -89,12 +91,14 @@ export const normalizeHackerNewsCommentSearchPass = async (params: {
   readonly sourceKey: string;
   readonly searchQuery: string | undefined;
   readonly targetWindow?: TargetWindow;
+  readonly deadline?: AbortSignal;
 }): Promise<NormalizedHackerNewsStoriesResult> => {
   const items: FetchedSourceItem[] = [];
   const conversationUnits = new Map<string, FetchedConversationUnit>();
   const warnings: string[] = [];
 
   for (const comment of params.comments) {
+    if (params.deadline?.aborted) throw new Error('Hacker News historical scan incomplete: duration budget exhausted');
     if (params.targetWindow !== undefined && !commentInWindow(comment, params.targetWindow)) {
       if (comment.time === undefined) warnings.push(`Hacker News comment missing timestamp (${comment.id}); comment skipped.`);
       continue;
@@ -108,6 +112,7 @@ export const normalizeHackerNewsCommentSearchPass = async (params: {
       itemsById: params.rootStoriesById,
       comment,
       warnings,
+      deadline: params.deadline,
     });
     if (storyId === null) continue;
 
@@ -117,6 +122,7 @@ export const normalizeHackerNewsCommentSearchPass = async (params: {
       storyId,
       commentId: comment.id,
       warnings,
+      deadline: params.deadline,
     });
 
     if (rootStory === null) {
@@ -166,6 +172,7 @@ const normalizeStoriesWithCommentExpansion = async (params: {
   readonly searchQuery: string | undefined;
   readonly expansion: HackerNewsCommentExpansion | undefined;
   readonly targetWindow?: TargetWindow;
+  readonly deadline?: AbortSignal;
 }): Promise<NormalizedHackerNewsStoriesResult> => {
   const items: FetchedSourceItem[] = [];
   const conversationUnits: FetchedConversationUnit[] = [];
@@ -173,6 +180,7 @@ const normalizeStoriesWithCommentExpansion = async (params: {
   let commentedStoryCount = 0;
 
   for (const story of params.stories) {
+    if (params.deadline?.aborted) throw new Error('Hacker News historical scan incomplete: duration budget exhausted');
     const rootItems = normalizeHackerNewsStory(
       story,
       params.sourceKey,
@@ -190,7 +198,8 @@ const normalizeStoriesWithCommentExpansion = async (params: {
     if (rootItem === undefined || params.expansion === undefined) {
       continue;
     }
-    if (commentedStoryCount >= (params.expansion.maxCommentedStories ?? Number.POSITIVE_INFINITY)) {
+    const expansion = params.expansion;
+    if (commentedStoryCount >= (expansion.maxCommentedStories ?? Number.POSITIVE_INFINITY)) {
       if (params.targetWindow !== undefined) warnings.push('Hacker News comment expansion incomplete: maxCommentedStories exceeded');
       continue;
     }
@@ -198,14 +207,16 @@ const normalizeStoriesWithCommentExpansion = async (params: {
 
     let comments: readonly HackerNewsStory[];
     try {
-      comments = await params.client.listStoryComments({
+      comments = await runBeforeDeadline(() => params.client.listStoryComments({
         storyId: story.id,
-        limit: params.expansion.maxCommentsPerPost ?? 5,
-        depth: params.expansion.commentDepth,
+        limit: expansion.maxCommentsPerPost ?? 5,
+        depth: expansion.commentDepth,
         expectedComments: story.comments,
         requireComplete: params.targetWindow !== undefined,
-      });
+        deadline: params.deadline,
+      }), params.deadline);
     } catch (error) {
+      if (params.deadline?.aborted) throw error;
       warnings.push(formatCommentEnrichmentWarning(rootItem, error));
       continue;
     }
@@ -236,11 +247,13 @@ const resolveHackerNewsCommentRootId = async (params: {
   readonly itemsById: Map<number, HackerNewsStory | null>;
   readonly comment: HackerNewsStory;
   readonly warnings: string[];
+  readonly deadline?: AbortSignal;
 }): Promise<number | null> => {
   const visited = new Set<number>([params.comment.id]);
   let parentId = params.comment.parentId;
 
   for (let hops = 0; hops < maxCommentParentHops; hops += 1) {
+    if (params.deadline?.aborted) throw new Error('Hacker News historical scan incomplete: duration budget exhausted');
     if (parentId === undefined || !Number.isSafeInteger(parentId) || parentId <= 0) {
       params.warnings.push(`Hacker News comment coverage incomplete: parent unavailable (comment:${params.comment.id}).`);
       return null;
@@ -253,10 +266,12 @@ const resolveHackerNewsCommentRootId = async (params: {
 
     let parent = params.itemsById.get(parentId);
     if (!params.itemsById.has(parentId)) {
+      const currentParentId = parentId;
       try {
-        parent = await params.client.getStory(parentId);
+        parent = await runBeforeDeadline(() => params.client.getStory(currentParentId, params.deadline), params.deadline);
         params.itemsById.set(parentId, parent);
       } catch (error) {
+        if (params.deadline?.aborted) throw error;
         const message = error instanceof Error ? error.message : "Unknown Hacker News parent lookup error";
         params.warnings.push(`Hacker News comment coverage incomplete: parent lookup failed (comment:${params.comment.id}): ${redactSensitiveText(message)}`);
         return null;
@@ -287,13 +302,14 @@ const readHackerNewsRootStory = async (params: {
   readonly storyId: number;
   readonly commentId: number;
   readonly warnings: string[];
+  readonly deadline?: AbortSignal;
 }): Promise<HackerNewsStory | null> => {
   if (params.rootStoriesById.has(params.storyId)) {
     return params.rootStoriesById.get(params.storyId) ?? null;
   }
 
   try {
-    const rootStory = await params.client.getStory(params.storyId);
+    const rootStory = await runBeforeDeadline(() => params.client.getStory(params.storyId, params.deadline), params.deadline);
     params.rootStoriesById.set(params.storyId, rootStory);
     if (rootStory === null) {
       params.warnings.push(
@@ -303,6 +319,7 @@ const readHackerNewsRootStory = async (params: {
 
     return rootStory;
   } catch (error) {
+    if (params.deadline?.aborted) throw error;
     params.rootStoriesById.set(params.storyId, null);
     const message =
       error instanceof Error
