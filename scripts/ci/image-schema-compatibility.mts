@@ -294,7 +294,10 @@ export async function run(o: Options): Promise<Row> {
       '-e', 'POSTGRES_DB=e2e', '-e', 'POSTGRES_PASSWORD=synthetic-e2e-only', '-e', 'PGDATA=/var/lib/postgresql/18/docker',
       '-e', 'POSTGRES_INITDB_ARGS=--auth-local=trust --auth-host=scram-sha-256'], ['postgres', '-c', 'shared_buffers=32MB', '-c', 'max_connections=15']);
     const redis = await create('redis', 'redis', REDIS, ['--tmpfs', '/data:rw,nosuid,nodev,size=16777216'], ['redis-server', '--save', '', '--appendonly', 'no']);
-    start(pg); start(redis); await poll(() => exec(pg!, ['pg_isready', '-U', 'postgres', '-d', 'e2e'], '', true).code === 0);
+    start(pg); start(redis);
+    // The entrypoint's temporary init server accepts Unix-socket probes, then
+    // stops. TCP becomes available only on the final PostgreSQL server.
+    await poll(() => exec(pg!, ['pg_isready', '-h', '127.0.0.1', '-U', 'postgres', '-d', 'e2e'], '', true).code === 0);
     need(/^18[0-9]{4}$/.test(sql('SHOW server_version_num;')), 'postgres18');
     systemId = sql('SELECT system_identifier::text FROM pg_control_system();');
     need(systemId !== '7688442011877063482' && /^[1-9][0-9]{0,19}$/.test(systemId), 'test-system-id'); sql(String(plan.roles_sql));
