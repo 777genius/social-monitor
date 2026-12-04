@@ -8,10 +8,12 @@ export const maximumRssSeenItems = 4096;
 export const maximumRssFeeds = 32;
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
 
-/** Same publication identity as projection; skipped entries still make progress. */
+const skippedItemIdentity = (item: RssFeedItem): string =>
+  JSON.stringify([item.guid, item.link, item.title, item.content, item.publishedAt?.toISOString()]);
+
+/** Dedupe by publication identity, but only skip the exact revision already consumed. */
 export const rssContinuationItemKey = (item: RssFeedItem, feedUrl: string): string =>
-  digest(normalizeItem(item, 0, feedUrl)[0]?.externalId ??
-    JSON.stringify([item.guid, item.link, item.title, item.content, item.publishedAt?.toISOString()]));
+  digest(JSON.stringify(normalizeItem(item, 0, feedUrl)[0] ?? skippedItemIdentity(item)));
 
 export const readRssContinuation = (value: unknown): RssFeedContinuation | undefined => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
@@ -47,13 +49,13 @@ export const selectRssFeedPage = (
     ? matching.filter(item => item.publishedAt === undefined || item.publishedAt.getTime() >= cutoff!) : matching;
   const unique = new Map<string, RssFeedItem>();
   for (const item of eligible) {
-    const key = rssContinuationItemKey(item, feedUrl);
-    if (!unique.has(key)) unique.set(key, item);
+    const identity = normalizeItem(item, 0, feedUrl)[0]?.externalId ?? skippedItemIdentity(item);
+    if (!unique.has(identity)) unique.set(identity, item);
   }
   const snapshot = digest(JSON.stringify([...new Set(matching.map(item =>
     rssContinuationItemKey(item, feedUrl)))].sort()));
   const seen = new Set(previous?.seen);
-  const pending = [...unique].filter(([key]) => !seen.has(key)).map(([, item]) => item);
+  const pending = [...unique.values()].filter(item => !seen.has(rssContinuationItemKey(item, feedUrl)));
   const boundedLimit = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100) : 1;
   const coverageUnknown = options.coverageUnknown === true || previous?.coverageUnknown === true ||
     (previous !== undefined && previous.snapshot !== snapshot);
@@ -74,9 +76,11 @@ export const advanceRssFeedCursor = (
   feed: RssReadFeedResult, feedUrl: string, deferredIds: ReadonlySet<string> = new Set(),
   cutoff?: number, retainDrained = false,
 ): RssReadFeedOptions => {
+  const coverageUnknown = feed.coverageUnknown === true || feed.continuation?.coverageUnknown === true ||
+    (feed.rejectedEntries ?? 0) > 0 || feed.items.some(item => normalizeItem(item, 0, feedUrl).length === 0);
   if (!feed.truncated && deferredIds.size === 0 && !retainDrained) {
     return { etag: feed.etag, lastModified: feed.lastModified,
-      ...(feed.coverageUnknown === true ? { coverageUnknown: true } : {}) };
+      ...(coverageUnknown ? { coverageUnknown: true } : {}) };
   }
   if (feed.continuation === undefined) {
     // A legacy/custom client cannot skip consumed entries: never commit its validator.
@@ -93,6 +97,7 @@ export const advanceRssFeedCursor = (
     throw new Error('RSS continuation exceeds the bounded identity limit; narrow the feed or recovery window.');
   }
   return { continuation: { ...feed.continuation, seen: [...seen],
+    ...(coverageUnknown ? { coverageUnknown: true } : {}),
     ...(cutoff === undefined ? {} : { cutoff }) } };
 };
 
