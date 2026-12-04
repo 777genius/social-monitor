@@ -195,7 +195,7 @@ export class XTwitterSourceProvider implements SourceProviderPort {
           nextCursorsByQuery.set(searchQuery, result.nextCursor);
         }
 
-        if (result.warnings.some((warning) => INCOMPLETE_WARNING_CODES.has(warning.code))) {
+        if (result.incomplete || result.warnings.some((warning) => INCOMPLETE_WARNING_CODES.has(warning.code))) {
           knownIncomplete = true;
         }
         warnings.push(
@@ -280,6 +280,7 @@ export class XTwitterSourceProvider implements SourceProviderPort {
     readonly warnings: readonly XDailyCollectorWarning[];
     readonly nextCursor: string | undefined;
     readonly queryTargetItems: number;
+    readonly incomplete: boolean;
   }> {
     const queryTargetItems =
       params.paginationPolicy === undefined
@@ -298,6 +299,7 @@ export class XTwitterSourceProvider implements SourceProviderPort {
     let cursor = params.initialCursor;
     let nextCursor: string | undefined;
     let duplicateCount = 0;
+    let incomplete = false;
 
     for (let page = 0; page < maxPages; page += 1) {
       const expandedMaxItems = Math.min(
@@ -344,6 +346,7 @@ export class XTwitterSourceProvider implements SourceProviderPort {
         }
       }
 
+      incomplete ||= result.run?.partial === true;
       warnings.push(...result.warnings);
       nextCursor = result.nextCursor;
       if (
@@ -387,6 +390,7 @@ export class XTwitterSourceProvider implements SourceProviderPort {
       warnings,
       nextCursor,
       queryTargetItems,
+      incomplete,
     };
   }
 

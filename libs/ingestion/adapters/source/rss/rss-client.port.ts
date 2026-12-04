@@ -28,7 +28,19 @@ export type RssFeedItem = RssFeedItemFields & (
   | { readonly titleType?: NonXhtmlTextType; readonly contentType?: NonXhtmlTextType; readonly xhtmlReadability?: never }
 );
 
+/** Bounded, hashed identities of entries consumed from an unfinished feed. */
+export type RssFeedContinuation = {
+  readonly scope: string;
+  readonly snapshot: string;
+  readonly seen: readonly string[];
+  readonly cutoff?: number;
+  readonly coverageUnknown?: true;
+};
+
 export type RssReadFeedOptions = {
+  readonly continuation?: RssFeedContinuation;
+  readonly coverageUnknown?: true;
+  readonly maxItemAgeHours?: number;
   readonly etag?: string;
   readonly lastModified?: string;
   readonly targetPublishedWindow?: {
@@ -38,6 +50,11 @@ export type RssReadFeedOptions = {
 };
 
 export type RssReadFeedResult = {
+  readonly continuation?: RssFeedContinuation;
+  readonly coverageUnknown?: true;
+  /** Full-document time bound, before page selection. */
+  readonly newestPublishedAt?: Date;
+  readonly recencyFiltered?: true;
   readonly items: readonly RssFeedItem[];
   /** Feed entries the XML parser could not normalize into an item. */
   readonly rejectedEntries?: number;

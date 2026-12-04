@@ -1,0 +1,61 @@
+# RSS continuation and partial X collection
+
+RSS still uses its existing scan cursor and idempotent source projection.
+There is no additional queue, table or automatic historical replay.
+
+## RSS cursor behavior
+
+A truncated response stores hashes of consumed publication identities, scoped
+to the feed and selection settings. Until its known suffix is drained, the
+next request is unconditional and skips those identities before selecting its
+next page. Duplicates and undated/unusable entries cannot trap the scan on the
+same prefix. A global multi-feed limit marks only returned or deliberately
+filtered entries consumed. Feeds without HTTP validators retain their consumed
+identities while another feed still has pending work.
+
+The age cutoff is calculated from full documents before slicing and retained
+across pending passes. Reordering is safe because continuation uses identities,
+not offsets. Feed insertion/removal during continuation keeps coverage unknown,
+including later 304 responses. The code cannot retrieve entries an upstream
+publisher has removed. A drained response does not prove historical upstream
+completeness.
+
+Resources are bounded by the existing 5 MiB HTTP response limit and 100-item
+page cap, plus 32 feeds, 4096 consumed identities per feed and 512 KiB serialized
+cursor. Reaching a cursor limit refuses advancement with an actionable failure;
+it does not silently discard remaining identities or commit the validator.
+
+Legacy validator-only cursors retain their prior meaning. This fix prevents
+new suffix loss; it cannot infer entries omitted before upgrade. Malformed
+continuation state drops its validator and safely replays the bounded prefix.
+No titles, bodies or raw publication IDs are added to continuation state.
+Existing feed URLs in multi-feed cursors keep their existing storage boundary.
+
+## Rollback and completion
+
+Pending cursors deliberately omit top-level ETag/Last-Modified values. Older
+binaries therefore replay the feed instead of acknowledging an unfinished
+snapshot through 304. Projection must remain idempotent. After a completed
+cursor has been persisted, conditional polling resumes normally.
+
+A partial RSS result exposes collectionComplete=false and backfillPending=true
+only when its client supplied a usable bounded continuation. Missing
+completeness stays unknown. Invalid source entries and changed feeds remain
+explicitly incomplete rather than becoming complete because enough rows exist.
+
+## X partial snapshots
+
+Known interruption/budget signals and an explicit collector run.partial flag
+retain useful posts while recording incomplete collection without a safe resume
+cursor. Existing admission applies its bounded transient cooldown to these
+successful partial snapshots. Resumable partial results remain eligible for
+continuation. Quantity/freshness SLO and explicit collection completeness stay
+separate through scan metadata and artifact window-proof aggregation.
+
+## Verification boundary
+
+Focused fixtures exercise real HTTP RSS parsing/provider continuation and the
+X provider/registry/metadata/admission/artifact path without external accounts.
+They do not establish live provider availability, recover historical gaps or
+qualify a production deployment. The integrated release gate records executed
+tests and deployment evidence separately.

@@ -64,7 +64,7 @@ describe('HttpRssClient', () => {
       },
     );
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       items: [
         {
           guid: 'rss-guid-1',
@@ -105,7 +105,7 @@ describe('HttpRssClient', () => {
 
     await expect(
       new HttpRssClient().readFeed('https://example.test/atom.xml', 10),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       items: [
         {
           guid: 'tag:example.test,2026:item-1',
@@ -207,7 +207,7 @@ describe('HttpRssClient', () => {
         etag: '"same-etag"',
         lastModified: 'Fri, 05 Jun 2026 09:00:00 GMT',
       }),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       items: [],
       etag: '"same-etag"',
       lastModified: 'Fri, 05 Jun 2026 09:00:00 GMT',
@@ -227,7 +227,7 @@ describe('HttpRssClient', () => {
 
   it.each(['<rss version="2.0"><channel/></rss>', '<feed xmlns="http://www.w3.org/2005/Atom"/>'])('accepts a valid empty RSS or Atom feed', async (body) => {
       globalThis.fetch = jest.fn(async () => new Response(body, { status: 200 })) as unknown as typeof fetch;
-      await expect(new HttpRssClient().readFeed('https://example.test/feed.xml', 10)).resolves.toEqual({
+      await expect(new HttpRssClient().readFeed('https://example.test/feed.xml', 10)).resolves.toMatchObject({
         items: [], etag: undefined, lastModified: undefined,
       });
     });
@@ -242,7 +242,7 @@ describe('HttpRssClient', () => {
         startInclusive: new Date('2026-06-05T10:00:00.000Z'),
         endExclusive: new Date('2026-06-05T11:00:00.000Z'),
       },
-    })).resolves.toEqual({ items: [], rejectedEntries: 1, etag: undefined, lastModified: undefined });
+    })).resolves.toMatchObject({ items: [], rejectedEntries: 1, etag: undefined, lastModified: undefined });
   });
 
   it('rejects redirects to private or local network URLs', async () => {

@@ -81,6 +81,16 @@ export const providerFailureBackoffUntil = (params: {
       continue;
     }
 
+    if (snapshot.status === 'succeeded' && snapshot.completedAt !== undefined &&
+        snapshot.executionMetadata?.collectionComplete === false &&
+        snapshot.executionMetadata.backfillPending === false) {
+      // A partial snapshot has no qualified resume cursor. Keep it degraded,
+      // but do not let manual requests or scheduler ticks immediately replay it.
+      if (consecutiveProviderFailures > 0) break;
+      const retryAt = new Date(snapshot.completedAt.getTime() + params.backoffSeconds * 1000);
+      return retryAt.getTime() > params.now.getTime() ? retryAt : null;
+    }
+
     if (snapshot.status !== 'failed' || snapshot.completedAt === undefined) {
       break;
     }
