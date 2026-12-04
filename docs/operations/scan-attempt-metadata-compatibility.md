@@ -122,8 +122,10 @@ concurrent with DDL or establish a production migration latency bound.
 The v2 proof also covers three separate packaged intelligence-worker processes:
 old, new and old-image rollback, all with summary execution paused and globally
 empty work tables. It requires bootstrap observations, the exact process's
-SIGTERM drain marker, bounded observed pool sessions and pool closure. The new
-worker must also complete an empty preliminary-publication cleanup. The proof
+SIGTERM module-drain marker, bounded observed pool sessions and
+`sessions_absent_after_exit`. Session absence is observed after the process has
+exited; it does not establish that the worker called `pool.end()` during drain.
+The new worker must also complete an empty preliminary-publication cleanup. The proof
 binds R's commit and runner/helper hashes separately from T and both images.
 
 Only `proof.json` with schema `social-monitor-image-schema-TEST-v2`, after all

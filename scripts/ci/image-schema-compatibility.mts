@@ -80,11 +80,11 @@ export function workerProof(value: unknown, old: Manifest, target: Manifest, tes
   const workers = array(v.workers); need(workers.length === 3, 'worker-proof');
   const ids = workers.map((row, index) => {
     const w = exact(row, ['stage', 'container_id', 'image_id', 'started_at_sha256', 'observed_pool_max',
-      'pool_closed', 'empty_work', 'bootstrap', 'drain_marker', 'preliminary_empty_cleanup']);
+      'sessions_absent_after_exit', 'empty_work', 'bootstrap', 'drain_marker', 'preliminary_empty_cleanup']);
     const marker = exact(w.drain_marker, ['marker', 'signal', 'pid', 'completed_at_ms']);
     need(w.stage === ['old', 'new', 'rollback'][index] && matches(ID, w.container_id)
       && w.image_id === (index === 1 ? target.image_id : old.image_id) && matches(DIGEST, w.started_at_sha256)
-      && (w.observed_pool_max === 1 || w.observed_pool_max === 2) && w.pool_closed === true
+      && (w.observed_pool_max === 1 || w.observed_pool_max === 2) && w.sessions_absent_after_exit === true
       && w.empty_work === true && w.bootstrap === true && w.preliminary_empty_cleanup === (index === 1)
       && marker.marker === 'social-monitor-worker-modules-drained-v1' && marker.signal === 'SIGTERM'
       && marker.pid === 1 && Number.isSafeInteger(marker.completed_at_ms) && Number(marker.completed_at_ms) > 0, 'worker-proof');

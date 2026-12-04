@@ -1,8 +1,9 @@
 """Finite, paused actual-image TEST; the caller owns and removes every resource.
 
-This exercises packaged worker bootstrap, SIGTERM drain and shared-pool closure
-on an already expanded TEST schema. It does not certify jobs, provider calls,
-cohort cutover, crash recovery, production authority, or deletion of live data.
+This exercises packaged worker bootstrap, the SIGTERM module-drain marker and
+session absence after exit on an already expanded TEST schema. It does not prove
+pool.end() during drain, jobs, provider calls, cohort cutover, crash recovery,
+production authority, or deletion of live data.
 """
 import hashlib
 import json
@@ -19,7 +20,7 @@ from operator_adapter import Runner
 from operator_config import DIGEST, SHA, RUN, SYSTEM_ID, decode, exact, match
 from operator_probe import worker_capability, worker_probe, worker_drain
 from worker_host import SERVICE, WorkerHost
-from image_test_profile import worker_environment, validate_worker_environment
+from image_test_profile import TEST_POSTGRES_PASSWORD, worker_environment, validate_worker_environment
 
 HELPERS = ('test_image_worker_qualification.py', 'image_test_profile.py', 'operator_probe.py',
            'worker_host.py', 'operator_adapter.py', 'operator_config.py', 'contract.py')
@@ -225,7 +226,7 @@ def qualify(runtime):
         require(value['State']['Status'] == 'created' and value['State']['Running'] is False,
                 'worker-test-already-started')
     # This is the existing disposable TEST login, not a new role or capability.
-    runtime.sql("ALTER ROLE e2e_system PASSWORD 'synthetic-e2e-only';")
+    runtime.sql(f"ALTER ROLE e2e_system PASSWORD '{TEST_POSTGRES_PASSWORD}';")
     results = []
     for item in data['workers']:
         runtime.recheck(); runtime.no_work()
@@ -261,7 +262,7 @@ def qualify(runtime):
         require(logs_ready(runtime.docker('logs', '--tail', '1000', item['id'], limit=2 * 1024**2),
                            item['stage'] == 'new'), 'worker-test-final-logs')
         results.append({'stage': item['stage'], **binding, 'started_at_sha256': digest(before['State']['StartedAt']),
-                        'observed_pool_max': peak, 'pool_closed': True, 'empty_work': True,
+                        'observed_pool_max': peak, 'sessions_absent_after_exit': True, 'empty_work': True,
                         'bootstrap': True, 'drain_marker': drain['marker'],
                         'preliminary_empty_cleanup': item['stage'] == 'new'})
     runtime.recheck()

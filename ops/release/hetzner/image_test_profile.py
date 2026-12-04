@@ -5,6 +5,9 @@ caller must own an internal Docker network and an empty-work disposable database
 No setting is copied from the operator environment or a production env file.
 """
 import json
+from typing import Final
+
+TEST_POSTGRES_PASSWORD: Final[str] = 'synthetic-e2e-only'
 
 
 def worker_environment():
@@ -18,7 +21,7 @@ def worker_environment():
         'NODE_ENV': 'test', 'SERVICE': 'intelligence',
         'SOCIAL_MONITOR_RUNTIME_PROFILE': 'deterministic-test',
         'COLLECTOR_RUNTIME_PROFILE': 'in-memory',
-        'DATABASE_URL': 'postgresql://e2e_system:synthetic-e2e-only@postgres:5432/e2e',
+        'DATABASE_URL': f'postgresql://e2e_system:{TEST_POSTGRES_PASSWORD}@postgres:5432/e2e',
         'REDIS_URL': 'redis://redis:6379/0',
         'SOCIAL_MONITOR_METRICS_MODE': 'in-memory',
         'POSTGRES_RUNTIME_PROCESS': 'intelligence-worker',

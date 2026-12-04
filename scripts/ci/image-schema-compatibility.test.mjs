@@ -155,7 +155,7 @@ const evidence = () => ({ schema: 'social-monitor-image-schema-TEST-v2',
     test_code: { source_sha: testSourceSha, files: testCode().files }, scope: 'paused-bootstrap-and-drain', outcome: 'observed',
     workers: ['old', 'new', 'rollback'].map((stage, index) => ({ stage, container_id: String(7 + index).repeat(64),
       image_id: index === 1 ? target.image_id : old.image_id, started_at_sha256: hash('observed start ' + index),
-      observed_pool_max: 2, pool_closed: true, empty_work: true, bootstrap: true, preliminary_empty_cleanup: index === 1,
+      observed_pool_max: 2, sessions_absent_after_exit: true, empty_work: true, bootstrap: true, preliminary_empty_cleanup: index === 1,
       drain_marker: { marker: 'social-monitor-worker-modules-drained-v1', signal: 'SIGTERM', pid: 1, completed_at_ms: 1796380000000 + index } })) },
   contention_observed: true, cleanup_verified: true, outcome: 'passed' });
 test('bounded TEST receipt rejects missing scenarios, fake restarts, unobserved contention and failed cleanup', () => {
@@ -167,7 +167,8 @@ test('bounded TEST receipt rejects missing scenarios, fake restarts, unobserved 
     v => v.production_qualified = true, v => v.test_code.source_sha = binding.sha,
     v => delete v.test_code.files['worker_host.py'], v => delete v.worker, v => v.worker.outcome = 'incomplete',
     v => v.worker.test_code.source_sha = binding.sha, v => v.worker.workers[1].image_id = old.image_id,
-    v => v.worker.workers[1].observed_pool_max = 3, v => v.worker.workers[1].pool_closed = false,
+    v => v.worker.workers[1].observed_pool_max = 3, v => v.worker.workers[1].sessions_absent_after_exit = false,
+    v => { delete v.worker.workers[1].sessions_absent_after_exit; v.worker.workers[1].pool_closed = true; },
     v => v.worker.workers[1].empty_work = false, v => v.worker.workers[1].preliminary_empty_cleanup = false,
     v => delete v.worker.workers[1].drain_marker, v => v.worker.workers[1].drain_marker.pid = 2,
     v => v.worker.workers[2].container_id = v.worker.workers[0].container_id]) {

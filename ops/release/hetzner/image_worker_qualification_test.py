@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from contract import Denied, canonical
 import test_image_worker_qualification as q
-from image_test_profile import worker_environment
+from image_test_profile import TEST_POSTGRES_PASSWORD, worker_environment
 
 
 def inputs():
@@ -93,7 +93,7 @@ class DockerFixture:
                 return b'1' if running or self.pool_left and self.markers else b'0'
             if sql == 'SELECT system_identifier::text FROM pg_control_system();':
                 return self.data['system_id'].encode()
-            if sql == "ALTER ROLE e2e_system PASSWORD 'synthetic-e2e-only';":
+            if sql == f"ALTER ROLE e2e_system PASSWORD '{TEST_POSTGRES_PASSWORD}';":
                 self.password_changed = True
                 return b''
             raise AssertionError('unexpected TEST SQL')
@@ -139,7 +139,11 @@ class ImageWorkerContracts(unittest.TestCase):
         self.assertEqual([w['stage'] for w in result['workers']], list(q.STAGES))
         self.assertEqual(result['outcome'], 'observed')
         self.assertEqual([w['preliminary_empty_cleanup'] for w in result['workers']], [False, True, False])
-        self.assertTrue(all(w['pool_closed'] and w['observed_pool_max'] == 1 for w in result['workers']))
+        for worker in result['workers']:
+            self.assertTrue(worker['sessions_absent_after_exit'])
+            self.assertNotIn('pool_closed', worker)
+            self.assertEqual(worker['observed_pool_max'], 1)
+        self.assertTrue(fixture.password_changed)
         self.assertEqual([call[-1] for call in fixture.calls if call[0] == 'start'],
                          [w['id'] for w in fixture.data['workers']])
         self.assertEqual(sum(call[:3] == ['kill', '--signal', 'SIGTERM'] for call in fixture.calls), 3)
@@ -183,7 +187,7 @@ class ImageWorkerContracts(unittest.TestCase):
             with self.subTest(flag=flag), self.assertRaisesRegex(Denied, reason):
                 self.run_fixture(fixture)
 
-    def test_leftover_pool_connections_fail_observation(self):
+    def test_sessions_remaining_after_exit_fail_observation(self):
         fixture = DockerFixture(inputs()); fixture.pool_left = True
         def one_observation(check, _seconds):
             if not check():

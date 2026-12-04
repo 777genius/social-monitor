@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from image_test_profile import worker_environment, validate_worker_environment
+from image_test_profile import TEST_POSTGRES_PASSWORD, worker_environment, validate_worker_environment
 
 
 class WorkerImageTestProfile(unittest.TestCase):
@@ -18,6 +18,7 @@ class WorkerImageTestProfile(unittest.TestCase):
         database = urlsplit(value['DATABASE_URL'])
         self.assertEqual((database.hostname, database.username, database.path),
                          ('postgres', 'e2e_system', '/e2e'))
+        self.assertEqual(database.password, TEST_POSTGRES_PASSWORD)
         self.assertNotIn('unexpected-operator-value', json.dumps(value))
         self.assertNotIn('HTTP_PROXY', value)
         value['DATABASE_URL'] = 'changed'
@@ -35,8 +36,8 @@ class WorkerImageTestProfile(unittest.TestCase):
 
     def test_modified_authority_and_generation_settings_are_refused(self):
         changes = (
-            ('DATABASE_URL', 'postgresql://postgres:synthetic-e2e-only@postgres:5432/e2e'),
-            ('DATABASE_URL', 'postgresql://e2e_system:synthetic-e2e-only@example.invalid:5432/e2e'),
+            ('DATABASE_URL', f'postgresql://postgres:{TEST_POSTGRES_PASSWORD}@postgres:5432/e2e'),
+            ('DATABASE_URL', f'postgresql://e2e_system:{TEST_POSTGRES_PASSWORD}@example.invalid:5432/e2e'),
             ('OPENROUTER_API_KEY', 'unexpected-operator-value'),
             ('INTELLIGENCE_SUMMARY_EXECUTION_PAUSED', 'false'),
             ('INTELLIGENCE_PERIODIC_READER_SUMMARY_SCHEDULER', 'enabled'),
