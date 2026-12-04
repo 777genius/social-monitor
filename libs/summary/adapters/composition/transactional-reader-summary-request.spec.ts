@@ -1,7 +1,7 @@
 import { FixedClock, ok, tenantId, workspaceId } from '@social-monitor/shared-kernel';
 import type { ReaderSummaryRequestUnitOfWork } from '../../application/contracts/reader-summary-request-unit-of-work';
 import type { RequestReaderSummaryCommand } from '../../features/request-reader-summary/request-reader-summary.command';
-import { ReaderSummaryJob } from '../../domain';
+import { ReaderSummaryJob, type ReaderSummarySelectionStrategy } from '../../domain';
 import { InMemoryReaderSummaryJobRepository } from '../persistence/in-memory-reader-summary-job.repository';
 import { TransactionalReaderSummaryRequest } from './transactional-reader-summary-request';
 
@@ -26,6 +26,25 @@ const fixture = (strategy: 'legacy_v2' | 'jev_primary_v3' = 'jev_primary_v3') =>
   const resolve = jest.fn(() => strategy);
   return { execute, resolve, request: new TransactionalReaderSummaryRequest(unitOfWork,
     { generate: () => 'TEST-new' }, new FixedClock(new Date('2026-12-04T00:00:00Z')), { resolve }) };
+};
+
+const scopedFixture = (initialStrategy: ReaderSummarySelectionStrategy = 'jev_primary_v3') => {
+  let strategy = initialStrategy;
+  const jobs = new InMemoryReaderSummaryJobRepository();
+  const save = jest.spyOn(jobs, 'save');
+  const queue = { canAccept: jest.fn(async () => true), enqueue: jest.fn(async () => undefined) };
+  const quota = { reserveSummaryJob: jest.fn(async () => ok({
+    remaining: 9, resetAt: '2026-12-04T01:00:00Z',
+  })) };
+  const unitOfWork: ReaderSummaryRequestUnitOfWork & { close(): Promise<void> } = {
+    execute: operation => operation({ jobs, queue, quota }),
+    close: async () => undefined,
+  };
+  return { jobs, save, queue, quota,
+    setStrategy: (value: ReaderSummarySelectionStrategy) => { strategy = value; },
+    request: new TransactionalReaderSummaryRequest(unitOfWork,
+      { generate: () => 'TEST-accepted' }, new FixedClock(new Date('2026-12-04T00:00:00Z')),
+      { resolve: () => strategy }) };
 };
 
 describe('transactional reader summary reconciliation', () => {
@@ -67,12 +86,51 @@ describe('transactional reader summary reconciliation', () => {
     expect(f.execute).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects unfenced legacy execution before reserving quota or writing a job', async () => {
-    const f = fixture('legacy_v2');
-    await expect(f.request.execute(command)).resolves.toMatchObject({
+  it.each(['legacy_v2', 'jev_shadow'] as const)(
+    'rejects a new %s request before reserving quota or writing a job', async (strategy) => {
+      const f = scopedFixture(strategy);
+      await expect(f.request.execute(command)).resolves.toMatchObject({
+        ok: false, error: { code: 'operation.conflict' },
+      });
+      expect(f.save).not.toHaveBeenCalled();
+      expect(f.quota.reserveSummaryJob).not.toHaveBeenCalled();
+      expect(f.queue.canAccept).not.toHaveBeenCalled();
+      expect(f.queue.enqueue).not.toHaveBeenCalled();
+    });
+
+  it.each(['legacy_v2', 'jev_shadow'] as const)(
+    'reconciles an accepted V3 key after configuration rolls back to %s', async (strategy) => {
+      const f = scopedFixture();
+      // Simulate an accepted request whose HTTP acknowledgement was lost.
+      await expect(f.request.execute(command)).resolves.toMatchObject({
+        ok: true, value: { readerSummaryJobId: 'TEST-accepted', created: true },
+      });
+      f.setStrategy(strategy);
+      await expect(f.request.execute(command)).resolves.toMatchObject({
+        ok: true, value: { readerSummaryJobId: 'TEST-accepted', created: false },
+      });
+      expect(f.save).toHaveBeenCalledTimes(1);
+      expect(f.quota.reserveSummaryJob).toHaveBeenCalledTimes(1);
+      expect(f.queue.canAccept).toHaveBeenCalledTimes(1);
+      expect(f.queue.enqueue).toHaveBeenCalledTimes(1);
+    });
+
+  it.each([
+    { workspaceId: workspaceId('TEST-other-workspace') },
+    { scope: { type: 'interest' as const, interestId: 'TEST-other-interest' } },
+    { userId: 'TEST-other-user' },
+    { period: { startedAt: new Date('2026-12-03T00:00:00Z'),
+      endedAt: new Date('2026-12-04T00:00:00Z'), timezone: 'UTC' } },
+  ])('keeps exact scoped replay checks after a configuration rollback: %j', async (changed) => {
+    const f = scopedFixture();
+    await f.request.execute(command);
+    f.setStrategy('legacy_v2');
+    await expect(f.request.execute({ ...command, ...changed })).resolves.toMatchObject({
       ok: false, error: { code: 'operation.conflict' },
     });
-    expect(f.execute).not.toHaveBeenCalled();
+    expect(f.save).toHaveBeenCalledTimes(1);
+    expect(f.quota.reserveSummaryJob).toHaveBeenCalledTimes(1);
+    expect(f.queue.enqueue).toHaveBeenCalledTimes(1);
   });
 
   it.each([

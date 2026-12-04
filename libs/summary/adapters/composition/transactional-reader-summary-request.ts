@@ -24,16 +24,24 @@ export class TransactionalReaderSummaryRequest {
       workspaceId: command.workspaceId,
       interestId: command.scope.type === 'interest' ? command.scope.interestId : undefined,
     });
-    if (strategy !== 'jev_primary_v3') {
-      return err(new DomainError('operation.conflict',
-        'Transactional reader summaries require the V3 execution fence'));
-    }
     // A transaction retry must not move an implicit period across midnight.
     const requestClock = new FixedClock(this.clock.now());
-    const execute = () => this.unitOfWork.execute(services => new RequestReaderSummaryUseCase(
-      services.jobs, services.queue, services.quota, this.ids, requestClock,
-      { resolve: () => strategy },
-    ).execute(command));
+    const execute = () => this.unitOfWork.execute(async services => {
+      if (strategy !== 'jev_primary_v3') {
+        const existing = await services.jobs.findByIdempotencyKey({
+          tenantId: command.tenantId, workspaceId: command.workspaceId,
+          idempotencyKey: command.idempotencyKey.trim(),
+        });
+        if (existing === null) return err(new DomainError('operation.conflict',
+          'Transactional reader summaries require the V3 execution fence'));
+        // Serializable preserves this row for the use case's exact request
+        // comparison. The frozen non-V3 strategy also prevents recovery jobs.
+      }
+      return new RequestReaderSummaryUseCase(
+        services.jobs, services.queue, services.quota, this.ids, requestClock,
+        { resolve: () => strategy },
+      ).execute(command);
+    });
     try {
       return await execute();
     } catch (error) {
