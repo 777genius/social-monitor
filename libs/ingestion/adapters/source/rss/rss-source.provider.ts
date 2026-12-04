@@ -12,6 +12,7 @@ import type {
 } from "../../../ports";
 import { validateFeedUrl } from "./feed-url-policy";
 import { captureRssFeedDiagnostics, rssFeedDiagnostics } from "./rss-feed-diagnostics";
+import { advanceRssFeedCursor, maximumRssFeeds, rssFullDocumentCutoff } from './rss-feed-continuation';
 import {
   decodeCursor,
   decodeMultiFeedCursor,
@@ -118,6 +119,10 @@ export class RssSourceProvider implements SourceProviderPort {
       targetWindow,
     );
 
+    if (feedUrls.length > maximumRssFeeds) {
+      throw new Error('Feed URL count exceeds the bounded RSS limit of ' + maximumRssFeeds);
+    }
+
     if (feedUrls.length === 1) {
       const feedUrl = feedUrls[0] ?? plan.query.query;
       let feed: RssReadFeedResult;
@@ -125,11 +130,11 @@ export class RssSourceProvider implements SourceProviderPort {
         feed = await this.client.readFeed(
           feedUrl,
           plan.maxItems,
-          { ...decodeCursor(plan.cursor), ...(targetWindow === undefined ? {} : { targetPublishedWindow: targetWindow }) },
+          { ...decodeCursor(plan.cursor), maxItemAgeHours, ...(targetWindow === undefined ? {} : { targetPublishedWindow: targetWindow }) },
         );
       } catch (error) {
         if (targetWindow === undefined || !(error instanceof RssEntityEvidenceError)) throw error;
-        return { items: [], nextCursor: plan.cursor,
+        return { items: [], nextCursor: plan.cursor, collection: { complete: false, backfillPending: false },
           rssFeedDiagnostics: captureRssFeedDiagnostics(() => rssFeedDiagnostics({ feeds: [], failedFeeds: 1, entityWarnings: 1 })),
           warnings: ["RSS XML entity references could not be safely resolved; historical acquisition is incomplete."] };
       }
@@ -142,10 +147,12 @@ export class RssSourceProvider implements SourceProviderPort {
       const historicalWarnings = rssHistoricalRejectionWarnings(feed.rejectedEntries,
         filteredItems.map((item) => ({ item, feedUrl })), targetWindow !== undefined);
       const normalizationWarnings = rssWarnings(feed.items.map((item) => ({ item, feedUrl })));
-      const recencyWarnings = rssRecencyWarnings(
-        feed.items, filteredItems, targetWindow === undefined ? maxItemAgeHours : undefined,
+      const recencyWarnings = rssPageRecencyWarnings(
+        feed, filteredItems, targetWindow === undefined ? maxItemAgeHours : undefined,
       );
+      const next = advanceRssFeedCursor(feed, feedUrl);
       return {
+        ...rssCollectionState([{ feedUrl, feed }], [next]),
         rssFeedDiagnostics: captureRssFeedDiagnostics(() => rssFeedDiagnostics({ feeds: [feed], failedFeeds: 0,
           limitWarnings: feed.truncated ? 1 : 0,
           historicalWarnings: historicalWarnings.length,
@@ -154,9 +161,10 @@ export class RssSourceProvider implements SourceProviderPort {
         items: filteredItems.flatMap((item, index) =>
           normalizeItem(item, index, feedUrl),
         ),
-        nextCursor: encodeCursor(feed, plan.cursor),
+        nextCursor: encodeCursor(next, plan.cursor),
         warnings: [
           ...(feed.truncated ? [rssLimitWarning(targetWindow !== undefined)] : []),
+          ...(feed.coverageUnknown === true ? [rssChangedWarning] : []),
           ...historicalWarnings,
           ...normalizationWarnings,
           ...recencyWarnings,
@@ -175,7 +183,7 @@ export class RssSourceProvider implements SourceProviderPort {
           this.client,
           feedUrl,
           perFeedLimit,
-          { ...feedCursor.get(feedUrl), ...(targetWindow === undefined ? {} : { targetPublishedWindow: targetWindow }) },
+          { ...feedCursor.get(feedUrl), maxItemAgeHours, ...(targetWindow === undefined ? {} : { targetPublishedWindow: targetWindow }) },
         ),
       ),
     );
@@ -197,11 +205,13 @@ export class RssSourceProvider implements SourceProviderPort {
         index,
       })),
     );
+    const cutoff = targetWindow === undefined
+      ? rssFullDocumentCutoff(feeds.map(({ feed }) => feed), maxItemAgeHours) : undefined;
     const filteredSourcedItems = filterSourcedItemsByRelativeAge(
       sourcedItems,
       maxItemAgeHours,
       targetWindow,
-    );
+    ).filter(({ item }) => cutoff === undefined || item.publishedAt === undefined || item.publishedAt.getTime() >= cutoff);
     const allItems = sourcedItems.map(({ item }) => item);
     const filteredItems = filteredSourcedItems.map(({ item }) => item);
 
@@ -214,16 +224,30 @@ export class RssSourceProvider implements SourceProviderPort {
             right.publishedAt.getTime() - left.publishedAt.getTime(),
         );
 
+    const selectedItems = normalizedItems.slice(0, plan.maxItems);
+    const deferred = normalizedItems.slice(plan.maxItems);
+    const pending = feeds.some(({ feed }) => feed.truncated) || deferred.length > 0;
+    const nextFeeds = feeds.map(({ feedUrl, feed }) => ({
+      feedUrl,
+      feed: advanceRssFeedCursor(feed, feedUrl,
+        new Set(deferred.filter(item => item.metadata.feedUrl === feedUrl).map(item => item.externalId)), cutoff,
+        pending && feed.etag === undefined && feed.lastModified === undefined),
+    }));
     const limitWarnings = feeds.some(({ feed }) => feed.truncated) || normalizedItems.length > plan.maxItems ? 1 : 0;
     const historicalWarnings = rssHistoricalRejectionWarnings(
       feeds.reduce((count, { feed }) => count + (feed.rejectedEntries ?? 0), 0),
       filteredSourcedItems, targetWindow !== undefined,
     );
     const normalizationWarnings = rssWarnings(sourcedItems);
-    const recencyWarnings = rssRecencyWarnings(
+    const recencyWarnings = [...rssRecencyWarnings(
       allItems, filteredItems, targetWindow === undefined ? maxItemAgeHours : undefined,
-    );
+    )];
+    if (recencyWarnings.length === 0 && targetWindow === undefined && maxItemAgeHours !== undefined &&
+        feeds.some(({ feed }) => feed.recencyFiltered)) {
+      recencyWarnings.push(...rssPageRecencyWarnings({ items: [], recencyFiltered: true }, [], maxItemAgeHours));
+    }
     return {
+      ...rssCollectionState(feeds, nextFeeds.map(({ feed }) => feed), feedReadWarnings.length),
       rssFeedDiagnostics: captureRssFeedDiagnostics(() => rssFeedDiagnostics({
         feeds: feeds.map(({ feed }) => feed), failedFeeds: feedReadWarnings.length,
         limitWarnings, historicalWarnings: historicalWarnings.length,
@@ -231,10 +255,11 @@ export class RssSourceProvider implements SourceProviderPort {
         normalizationWarnings: normalizationWarnings.length,
         recencyWarnings: recencyWarnings.length,
       })),
-      items: normalizedItems.slice(0, plan.maxItems),
-      nextCursor: encodeMultiFeedCursor(feeds, plan.cursor),
+      items: selectedItems,
+      nextCursor: encodeMultiFeedCursor(nextFeeds, plan.cursor),
       warnings: [
         ...(limitWarnings ? [rssLimitWarning(targetWindow !== undefined)] : []),
+        ...(feeds.some(({ feed }) => feed.coverageUnknown === true) ? [rssChangedWarning] : []),
         ...historicalWarnings,
         ...feedReadWarnings,
         ...normalizationWarnings,
@@ -257,9 +282,10 @@ export class RssSourceProvider implements SourceProviderPort {
       };
     }
 
+    const invalidQuery = rawMessage.includes("Feed URL") || rawMessage.startsWith('RSS continuation exceeds');
     return {
-      kind: rawMessage.includes("Feed URL") ? "invalid_query" : "unavailable",
-      retryable: !rawMessage.includes("Feed URL"),
+      kind: invalidQuery ? "invalid_query" : "unavailable",
+      retryable: !invalidQuery,
       message,
     };
   }
@@ -299,3 +325,25 @@ const formatFeedReadWarning = (feedUrl: string, error: unknown): string => {
   return `RSS feed ${redactSensitiveText(feedUrl)} could not be read: ${redactSensitiveText(message)}`;
 };
 
+
+const rssChangedWarning = 'RSS feed changed during continuation; coverage is unknown.';
+
+const rssCollectionState = (
+  feeds: readonly RssFeedRead[], cursors: readonly RssReadFeedOptions[], failedFeeds = 0,
+): Pick<SourceProviderScanResult, 'collection'> => {
+  const backfillPending = cursors.some(cursor => cursor.continuation !== undefined);
+  const incomplete = backfillPending || failedFeeds > 0 || cursors.some(cursor => cursor.coverageUnknown) ||
+    feeds.some(({ feed, feedUrl }) => feed.truncated || feed.coverageUnknown ||
+      (feed.rejectedEntries ?? 0) > 0 || feed.items.some(item => normalizeItem(item, 0, feedUrl).length === 0));
+  return incomplete ? { collection: { complete: false, backfillPending } } : {};
+};
+
+const rssPageRecencyWarnings = (
+  feed: RssReadFeedResult, filteredItems: RssReadFeedResult['items'], maxItemAgeHours?: number,
+): string[] => {
+  const warnings = [...rssRecencyWarnings(feed.items, filteredItems, maxItemAgeHours)];
+  if (warnings.length === 0 && feed.recencyFiltered && maxItemAgeHours !== undefined) {
+    warnings.push('Some RSS items were older than maxItemAgeHours=' + maxItemAgeHours + '; they were skipped.');
+  }
+  return warnings;
+};

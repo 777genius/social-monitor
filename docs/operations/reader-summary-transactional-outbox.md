@@ -1,27 +1,32 @@
 # Reader summary transactional outbox rollout
 
-The transactional API path is disabled unless `READER_SUMMARY_TRANSACTIONAL_OUTBOX_ENABLED=true` is explicitly configured. Enabling requires Prisma persistence and the RabbitMQ summary queue. It changes the reader-summary request path: the job, its quota reservation and a command outbox record are committed together. The command relay publishes asynchronously, so a request may be acknowledged before delivery to the broker. Flag-off preserves the old API request path, but the release still refactors the shared quota ledger and changes relay routing for any existing reader-summary command rows; it is not a global no-op.
+The transactional API path is disabled unless `READER_SUMMARY_TRANSACTIONAL_OUTBOX_ENABLED=true` is explicitly configured. It requires Prisma, the RabbitMQ summary queue, and the `jev_primary_v3` strategy with its existing provider-start fence. A request freezes that strategy; legacy/shadow requests are rejected before quota or job writes on this opt-in path. Flag-off preserves the existing API request path, while shared quota-ledger and relay changes still apply.
+
+The job, quota reservation and command commit together. Acknowledgement means durable acceptance; execution and publication remain asynchronous. The per-workspace pending cap and existing quota are bounded admission checks, not a bound on global broker or provider load.
 
 ## Release order
 
-1. Release the relay routing support to every event-relay instance while the API flag is absent or `false`. Existing scan and delivery command routes continue to use their current publishers. Verify all relay instances have the new revision, command relay is enabled, and its RabbitMQ exchange, routing key, queue name, dead-letter exchange, queue type and permissions agree with the reader-summary consumer. A lazy configuration failure affects the summary command, not the other routes.
-2. Verify the scoped synthetic or staging outbox-to-reader route, relay leasing, broker confirmation, consumer availability and metrics without executing user-project agent flows. Verify production database roles and row-level policies separately. Do not infer these checks from CI or a healthy process.
-3. Only after independent review and those checks, enable the API flag. This candidate has not satisfied all enablement conditions; keep it off until the unresolved issues below have owners and evidence.
+1. Deploy the reader-summary route to every event relay with the API flag off. Verify relay/consumer exchange, routing key, queue, dead-letter configuration, queue type and permissions match.
+2. Verify the scoped outbox-to-reader flow, leasing, broker confirmation and consumer availability. Qualify actual database roles and the V3 preparation/provider-start path; CI's synthetic role is not production-role evidence.
+3. Enable the API flag only after independent review and target rollout qualification. No flag is enabled by this PR.
+
+## Failure and replay behavior
+
+- A recognized Prisma unique violation on the reader job's tenant/idempotency key proves the transaction rolled back. One fresh transaction reconciles through the existing exact request comparison. An inaccessible/conflicting scope returns a generic conflict. Other unique violations and lost commit acknowledgements are not blindly retried.
+- Broker redelivery remains at least once. V3 owns execution: a duplicate does not start a second provider call; an expired unknown provider outcome remains terminal for reconciliation. Legacy execution's known stale-lease behavior is not changed or enabled by this path.
+- When dispatch exhausts retries, the durable command and a matching still-REQUESTED job become terminal atomically. The job records `dispatch_exhausted`; late delivery cannot start it. Tenant/workspace and payload identity must match the command. Already claimed, running, completed or failed jobs retain their own outcome.
+- Correcting broker configuration does not silently requeue a terminal command. Repeating the same request returns its failed status. No automatic new key or duplicate paid generation is authorized.
 
 ## Rollback
 
-Turn the API flag off to stop creating new reader-summary outbox commands. Keep the updated relay routing deployed while any previously accepted commands may still be pending or leased. Inspect pending, leased and failed command counts and reconcile them under a separately authorized procedure; removing the route or switching to an older relay while pending commands exist can send them to the wrong topology. Disabling the flag does not retract confirmed broker deliveries, undo quota reservations or cancel running jobs.
+Turn the API flag off to stop accepting new outbox requests. Keep the updated relay while accepted commands can still be pending or leased. Inspect and reconcile remaining commands through the authorized operator path before removing their route. Disabling the flag neither retracts confirmed broker deliveries nor cancels running jobs.
 
-## Current limitations
-
-- The per-workspace pending outbox cap does not bound all workspaces, already published commands, broker backlog, running jobs or provider load. The associated query and indexes need scale review.
-- A relay failure after broker confirmation and before marking the outbox row published may deliver the same job more than once. V3 provider-start fencing treats stale uncertain outcomes as failed for manual review; legacy execution can invoke the model again after a stale lease. Do not enable until duplicate delivery and uncertain paid outcomes are qualified for the selected runtime.
-- Command outbox rows can become terminal `FAILED` after retry exhaustion. Correcting routing or configuration does not automatically reactivate them. No automatic or manual requeue authority is provided by this change; a separately reviewed, scoped reconciliation procedure is required.
-- The flag proves neither relay availability nor matching API/relay/consumer configuration. Test those independently, including exchange, queue, dead-letter configuration and deployed versions.
-- Historical owner authorization, source and release custody, and P2002 reconciliation are outside this change. This flag does not authorize a historical generation.
+The scan-attempt compatibility migration is separate; follow [the compatibility notes](scan-attempt-metadata-compatibility.md). Retain the compatible schema when rolling back an application image.
 
 ## Isolated integration gate
 
-`npm run check:reader-summary-outbox-integration` is a Linux-only test gate intended for a dedicated CI worker. It requires a generated Prisma client, Docker access and the three exact image digests listed in the runner; it never pulls images itself. The pull-request workflow pulls those digests and runs the gate in the unconditional static-quality job after `npm ci` and Prisma generation. The test process uses a Node binary extracted from the pinned Node image, not the host binary. The ordinary cross-platform `npm run verify` does not invoke this Linux-only gate; the unconditional pull-request static-quality CI job invokes it separately, without a platform-based skip. The test uses fresh named containers, private synthetic databases, an internal network and a temporary Unix socket; it does not read production connection URLs or send requests to real providers. The fixture's runtime role has synthetic system capability for the relay test and is not a proof of production role parity.
+`npm run check:reader-summary-outbox-integration` is an unconditional Linux CI gate using disposable PostgreSQL/RabbitMQ containers and the pinned image digests in its runner. It exercises request rollback, same-key concurrency and scope isolation, terminal dispatch, broker retry/lost acknowledgement, and V3 crash recovery. Broker retry tests wait for durable dispatch eligibility instead of fixed sleeps. It also runs the scan-attempt compatibility regression.
 
-The test checkout is mounted writable and the temporary socket is writable by local users. Use only a dedicated trusted CI worker and synthetic data; isolation from other host users is not guaranteed. Normal completion and ordinary failures remove the temporary resources. A host crash, SIGKILL or out-of-memory termination can bypass cleanup, so ephemeral CI worker disposal or separately authorized TEST-resource cleanup is required.
+No production connection or provider is used. The relay fixture has synthetic system capability; the scan writer fixture uses a separate role without superuser, BYPASSRLS or system membership. These checks do not qualify the complete deployed images, all production grants or an actual rollout.
+
+The checkout and temporary socket are writable within a dedicated trusted CI worker. Ordinary completion/failure cleans up the captured test resources; disposal of an ephemeral worker covers host crash/SIGKILL. The ordinary cross-platform `verify` command does not invoke this Linux-only gate.

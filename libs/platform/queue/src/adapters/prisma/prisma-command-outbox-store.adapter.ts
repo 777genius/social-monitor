@@ -185,6 +185,32 @@ export class PrismaCommandOutboxStoreAdapter
                   },
                 });
               }
+              if (params.terminal && params.commandType === 'reader_summary.job.execute') {
+                // A late broker delivery must not restart an unclaimed terminal job.
+                // A claimed/provider-started job owns its outcome and is untouched.
+                await transaction.$executeRaw`
+                  UPDATE public."reader_summary_jobs" AS job
+                  SET "status" = 'FAILED',
+                      "failed_at" = ${params.failedAt},
+                      "failure_reason" = 'Reader summary command publication exhausted retries',
+                      "terminal_failure_code" = 'dispatch_exhausted',
+                      "preparation_next_check_at" = NULL,
+                      "updated_at" = ${params.failedAt}
+                  FROM public."outbox_events" AS command
+                  WHERE command."id" = ${params.id}::uuid
+                    AND command."message_kind" = 'COMMAND'
+                    AND command."event_type" = 'reader_summary.job.execute'
+                    AND command."status" = 'FAILED'
+                    AND job."id" = command."id"
+                    AND job."tenant_id" = command."tenant_id"
+                    AND job."workspace_id" = command."workspace_id"
+                    AND command."payload"->>'readerSummaryJobId' = job."id"::text
+                    AND command."payload"->>'tenantId' = job."tenant_id"::text
+                    AND command."payload"->>'workspaceId' = job."workspace_id"::text
+                    AND job."status" = 'REQUESTED'
+                    AND job."terminal_failure_code" IS NULL
+                `;
+              }
             },
             { isolationLevel: 'Serializable' },
           ),

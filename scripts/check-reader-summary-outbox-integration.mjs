@@ -13,7 +13,7 @@ const useSudo=process.env.TEST_READER_SUMMARY_DOCKER_SUDO==='1';
 const docker=(args,opts={})=>execFileSync(useSudo?'sudo':'docker',useSudo?['-n','docker',...args]:args,{encoding:'utf8',stdio:['pipe','pipe','pipe'],...opts});
 const cleanup=(args)=>{try{docker(args)}catch{/* Cleanup is best effort. */}};
 const images=['postgres@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f','rabbitmq@sha256:c601bbed8c3138c74d13439d1db867c106ec76029c3c9e458c11e18c3de25b2e','node@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530'];
-const tests=['reader-summary-outbox-rabbit','reader-summary-uow-postgres','reader-summary-worker-recovery'];
+const tests=['reader-summary-outbox-rabbit','reader-summary-uow-postgres','reader-summary-worker-recovery','reader-summary-request-reliability','scan-attempt-compatibility'];
 const migration=readFileSync(join(root,'prisma/migrations/20260723153000_tenant_row_level_security/migration.sql'),'utf8').replace(/^SET LOCAL ROLE .*;\s*$/gmu,'');
 const deps=realpathSync(join(root,'node_modules'));
 const mounts=['--mount',`type=bind,src=${root},dst=${root}`];
@@ -39,7 +39,7 @@ try{
   if(!ready){const state=docker(['inspect','--format','{{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}',container]).trim();let logs='';try{logs=docker(['logs','--tail','30',container])}catch{/* Diagnostics are best effort. */}throw Error(`Synthetic container ${container} did not become ready: ${state}\n${logs}`);}
  }
  docker(['create','--name',nodeImage,images[2]]);docker(['cp',`${nodeImage}:/usr/local/bin/node`,`${tmp}/node`]);docker(['rm',nodeImage]);
- psql('postgres',"CREATE ROLE social_monitor_tenant_system_runtime NOLOGIN; CREATE ROLE test_summary_runtime LOGIN PASSWORD 'password' NOSUPERUSER NOBYPASSRLS; GRANT social_monitor_tenant_system_runtime TO test_summary_runtime;");
+ psql('postgres',"CREATE ROLE social_monitor_public_schema_owner NOLOGIN; CREATE ROLE test_scan_runtime LOGIN PASSWORD 'password' NOSUPERUSER NOBYPASSRLS; CREATE ROLE social_monitor_tenant_system_runtime NOLOGIN; CREATE ROLE test_summary_runtime LOGIN PASSWORD 'password' NOSUPERUSER NOBYPASSRLS; GRANT social_monitor_tenant_system_runtime TO test_summary_runtime;");
  for(let i=0;i<tests.length;i++){
   const database=`test_reader_summary_${id}_${i}`;psql('postgres',`CREATE DATABASE ${database}`);
   nodeRun(database,['./node_modules/prisma/build/index.js','db','push']);

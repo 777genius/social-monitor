@@ -12,6 +12,7 @@ import { activeAssessmentPin, assessmentTransaction, liveAssessmentScope,
   type AssessmentSqlTransaction } from './assessment-sql';
 import { cleanupReaderValueAssessments, pinReaderValueAssessments, readReaderValueAssessments, type AssessmentCleanupCursor } from './reader-value-retention';
 import { sha256 } from './reader-value-source-snapshot';
+import { readReaderValueDispatchIdentity, readerValueDispatchIdentityPredicate } from './reader-value-dispatch-identity';
 
 type Rows = { row: AssessmentRecord }[];
 export class PrismaReaderValueAssessmentStore implements ReaderValueAssessmentStore {
@@ -96,25 +97,32 @@ export class PrismaReaderValueAssessmentStore implements ReaderValueAssessmentSt
         FOR KEY SHARE OF j
       )` : '';
     const requiresPinnedAuthorization = pinnedOnly ? 'AND EXISTS (SELECT 1 FROM active_pin)' : '';
-    return assessmentTransaction(this.client, claim.input, async (tx) => (await tx.$executeRawUnsafe(`
+    return assessmentTransaction(this.client, claim.input, async (tx) => {
+      const identity = await readReaderValueDispatchIdentity(tx, claim.input);
+      if (identity !== null && identity.length === 0) return false;
+      return (await tx.$executeRawUnsafe(`
       ${pinnedAuthorization}
       UPDATE reader_value_assessments a SET attempt_history=jsonb_set(a.attempt_history,ARRAY[(a.attempts-1)::text],
         a.attempt_history->(a.attempts-1) || jsonb_build_object('sentAt',clock_timestamp()))
       WHERE a.tenant_id=$1::uuid AND a.workspace_id=$2::uuid AND a.id=$3::uuid AND a.lease_token=$4::uuid
         AND a.state='running' AND a.lease_until>clock_timestamp()
         AND a.attempt_history->(a.attempts-1)->>'sentAt' IS NULL ${requiresPinnedAuthorization}
-        AND ${liveAssessmentScope}`,
-    claim.input.tenantId,claim.input.workspaceId,claim.id,claim.leaseToken)) === 1);
+        AND ${liveAssessmentScope} AND ${readerValueDispatchIdentityPredicate('$5')}`,
+    claim.input.tenantId,claim.input.workspaceId,claim.id,claim.leaseToken,JSON.stringify(identity))) === 1;
+    });
   }
 
   complete(claim: ReaderValueAssessment, outcome: ReaderValueScoringOutcome): Promise<boolean> {
     if (outcome.ok && !validateReaderValueAnswers(outcome.answers).ok) throw new Error('Invalid reader value result');
     return assessmentTransaction(this.client, claim.input, async (tx) => {
+      const identity = await readReaderValueDispatchIdentity(tx, claim.input);
+      if (identity !== null && identity.length === 0) return false;
       const locks = await tx.$queryRawUnsafe<{ now: string }[]>(`SELECT clock_timestamp()::text AS now
         FROM reader_value_assessments a WHERE a.tenant_id=$1::uuid AND a.workspace_id=$2::uuid
         AND a.id=$3::uuid AND a.lease_token=$4::uuid AND a.state='running' AND a.lease_until>clock_timestamp()
         AND a.attempt_history->(a.attempts-1)->>'sentAt' IS NOT NULL
-        AND ${liveAssessmentScope} FOR UPDATE OF a`, claim.input.tenantId,claim.input.workspaceId,claim.id,claim.leaseToken);
+        AND ${liveAssessmentScope} AND ${readerValueDispatchIdentityPredicate('$5')} FOR UPDATE OF a`,
+      claim.input.tenantId,claim.input.workspaceId,claim.id,claim.leaseToken,JSON.stringify(identity));
       if (locks.length === 0) return false;
       const decision = outcome.ok ? null : readerValueRetryDecision(claim.attempts,outcome.failure,new Date(locks[0]!.now));
       const execution = outcome.execution;
@@ -131,7 +139,8 @@ export class PrismaReaderValueAssessmentStore implements ReaderValueAssessmentSt
           a.attempt_history->(a.attempts-1) || jsonb_build_object('finishedAt',clock_timestamp(),
           'requestId',$15::text,'inputTokens',$17::integer,'outputTokens',$18::integer,'costUsd',$19::numeric,'usageUnknown',$20::boolean,'errorCode',$6::text))
         WHERE a.tenant_id=$1::uuid AND a.workspace_id=$2::uuid AND a.id=$3::uuid AND a.lease_token=$4::uuid
-          AND a.state='running' AND a.lease_until>clock_timestamp() AND ${liveAssessmentScope}`,
+          AND a.state='running' AND a.lease_until>clock_timestamp() AND ${liveAssessmentScope}
+          AND ${readerValueDispatchIdentityPredicate('$21')}`,
       claim.input.tenantId,claim.input.workspaceId,claim.id,claim.leaseToken,
       outcome.ok ? 'assessed' : decision!.state,
       outcome.ok ? null : decision!.state === 'permanent_failed' ? decision!.code : outcome.failure.code,
@@ -140,7 +149,7 @@ export class PrismaReaderValueAssessmentStore implements ReaderValueAssessmentSt
       outcome.ok ? outcome.answers.context_sufficiency.choice : null,outcome.ok ? outcome.answers.evidence_basis.choice : null,
       outcome.ok ? JSON.stringify(outcome.answers) : null,outcome.ok ? outcome.execution.resolvedModel : null,outcome.ok ? outcome.execution.provider : null,
       execution?.requestId ?? null,execution?.latencyMs ?? null,execution?.inputTokens ?? null,execution?.outputTokens ?? null,
-      costUsd,usageUnknown);
+      costUsd,usageUnknown,JSON.stringify(identity));
       return changed === 1;
     });
   }

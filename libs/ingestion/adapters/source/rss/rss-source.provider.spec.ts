@@ -32,7 +32,7 @@ describe("RssSourceProvider", () => {
     expect(result.warnings).toContain('RSS response exceeds the item limit; coverage is unknown.');
   });
 
-  it("does not claim overflow is recovered when the next conditional read returns 304", async () => {
+  it("drains overflow before accepting a conditional 304", async () => {
     const body = '<rss><channel><item><guid>a</guid><title>A</title><link>https://example.test/a</link><pubDate>Thu, 03 Dec 2026 01:00:00 GMT</pubDate></item><item><guid>b</guid><title>B</title><link>https://example.test/b</link><pubDate>Thu, 03 Dec 2026 02:00:00 GMT</pubDate></item></channel></rss>';
     const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => {
       const conditional = (init?.headers as Record<string, string>)?.['if-none-match'] === '"synthetic"';
@@ -46,12 +46,16 @@ describe("RssSourceProvider", () => {
     const first = await provider.scan(plan, context);
     expect(first.items).toHaveLength(1);
     expect(first.warnings).toContain('RSS response exceeds the item limit; coverage is unknown.');
-    expect(JSON.parse(first.nextCursor ?? '{}')).toEqual({ etag: '"synthetic"' });
+    expect(JSON.parse(first.nextCursor ?? '{}')).toMatchObject({ continuation: { seen: expect.any(Array) } });
+    expect(JSON.parse(first.nextCursor ?? '{}')).not.toHaveProperty('etag');
     const second = await provider.scan({ ...plan, cursor: first.nextCursor }, context);
-    expect(second.items).toHaveLength(0);
+    expect(second.items.map(item => item.externalId)).toEqual(['b']);
     expect(second.warnings).toEqual([]);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock.mock.calls[1]?.[1]?.headers).toEqual(expect.objectContaining({ 'if-none-match': '"synthetic"' }));
+    expect(fetchMock.mock.calls[1]?.[1]?.headers).not.toHaveProperty('if-none-match');
+    const third = await provider.scan({ ...plan, cursor: second.nextCursor }, context);
+    expect(third.items).toHaveLength(0);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[2]?.[1]?.headers).toEqual(expect.objectContaining({ 'if-none-match': '"synthetic"' }));
   });
 
   it("warns when the merged feeds exceed the global item limit", async () => {
@@ -319,12 +323,12 @@ describe("RssSourceProvider", () => {
       {
         feedUrl: primaryFeedUrl,
         limit: 2,
-        options: { etag: '"old-primary-etag"' },
+        options: { etag: '"old-primary-etag"', maxItemAgeHours: 48 },
       },
       {
         feedUrl: extraFeedUrl,
         limit: 2,
-        options: { etag: '"old-extra-etag"' },
+        options: { etag: '"old-extra-etag"', maxItemAgeHours: 48 },
       },
     ]);
     expect(result.items.map((item) => item.externalId)).toEqual([
