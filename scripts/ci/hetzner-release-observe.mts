@@ -468,7 +468,7 @@ export async function githubAuth(transport: Transport, sha: string, run: string,
   } finally { bytes.fill(0); }
 }
 async function runAuthClear(env: NodeJS.ProcessEnv): Promise<void> {
-  A.requireValue(env.GITHUB_JOB === 'activate', 'github-auth-job');
+  A.requireValue(env.GITHUB_JOB === 'activate' || env.GITHUB_JOB === 'migration', 'github-auth-job');
   const root = A.text(env.RUNNER_TEMP, /^\/[a-zA-Z0-9_./-]+$/u, 'runner-temp');
   const directory = A.text(env.HETZNER_PRIVATE_DIRECTORY, /^\/[a-zA-Z0-9_./-]+$/u, 'private-directory');
   A.requireValue(dirname(directory) === root && /^hetzner-private-[a-zA-Z0-9]+$/u.test(directory.slice(root.length + 1)), 'private-directory');

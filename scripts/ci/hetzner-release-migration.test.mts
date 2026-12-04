@@ -118,3 +118,45 @@ test('actual recovery CLI uses retained pair with no CI/artifact requests, candi
     cp.spawn=original; syncBuiltinESMExports(); await rm(root,{recursive:true,force:true});
   }
 });
+
+test('actual migration auth-clear CLI clears only its retained bound lease; other jobs and foreign bindings deny', async () => {
+  const { mkdtemp, mkdir, writeFile, rm, readdir } = await import('node:fs/promises');
+  const { realpathSync } = await import('node:fs');
+  const { homedir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { EventEmitter } = await import('node:events');
+  const { PassThrough } = await import('node:stream');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const cp = createRequire(import.meta.url)('node:child_process') as typeof import('node:child_process');
+  const original = cp.spawn;
+  const root = await mkdtemp(join(realpathSync(homedir()), '.TEST-sm-migration-auth-clear-'));
+  const directory = join(root, 'hetzner-private-test'), lease = 'c'.repeat(32);
+  const calls: string[] = [], bodies: string[] = [];
+  try {
+    await mkdir(directory, {mode:0o700});
+    await writeFile(join(directory,'github-auth.json'), JSON.stringify({sha,run,lease}), {mode:0o600});
+    cp.spawn = ((program: string, args: readonly string[]) => {
+      assert.equal(program,'/usr/bin/ssh'); calls.push(args.at(-1)!);
+      const child = new EventEmitter() as ReturnType<typeof original>;
+      const input = new PassThrough(), parts: Buffer[] = [];
+      input.on('data', part => parts.push(Buffer.from(part)));
+      input.on('finish', () => { bodies.push(Buffer.concat(parts).toString()); });
+      Object.assign(child,{stdin:input,stdout:new PassThrough(),stderr:new PassThrough(),kill(){throw Error('unexpected kill');}});
+      setImmediate(()=>{ child.stdout!.emit('data',Buffer.from(JSON.stringify({sha,ci_run_id:run,cleared:true})));child.emit('close',0); });
+      return child;
+    }) as typeof original;
+    syncBuiltinESMExports();
+    const env = {GITHUB_JOB:'migration',RUNNER_TEMP:root,HETZNER_PRIVATE_DIRECTORY:directory,
+      EXPECTED_SHA:sha,EXPECTED_RUN:run,HETZNER_HOST:'fixture.invalid',HETZNER_PORT:'22',
+      HETZNER_PRIVATE_KEY:'synthetic-test-fixture',HETZNER_KNOWN_HOSTS:'synthetic-test-fixture'};
+    await O.main(['auth-clear'],env);
+    assert.deepEqual(calls,[`github-auth-clear ${sha} ${run}`]);
+    assert.deepEqual(bodies.map(value=>JSON.parse(value)),[{lease}]);
+    for (const job of ['preflight','recover','candidate'])
+      await assert.rejects(O.main(['auth-clear'],{...env,GITHUB_JOB:job}),/github-auth-job/);
+    await assert.rejects(O.main(['auth-clear'],{...env,EXPECTED_SHA:'d'.repeat(40)}),/github-auth-binding/);
+    await assert.rejects(O.main(['auth-clear'],{...env,EXPECTED_RUN:'999'}),/github-auth-binding/);
+    assert.equal(calls.length,1);
+    assert.deepEqual(await readdir(root),['hetzner-private-test']);
+  } finally {cp.spawn=original;syncBuiltinESMExports();await rm(root,{recursive:true,force:true});}
+});
