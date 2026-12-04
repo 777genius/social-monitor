@@ -50,7 +50,8 @@ describe('PrismaReaderValueAssessmentStore dispatch authorization', () => {
   ])('classifies a bounded pin timeout as preparation over budget', async (failure) => {
     const claim = dispatchClaim();
     const transaction: AssessmentSqlTransaction = {
-      $queryRawUnsafe: async <T>() => [] as T,
+      $queryRawUnsafe: async <T>(query: string) =>
+        (query.includes('reader_value_dispatch_provider') ? [{ provider_key: 'rss' }] : []) as T,
       $executeRawUnsafe: async () => 0,
     };
     const client: AssessmentSqlClient = { ...transaction,
@@ -92,7 +93,8 @@ describe('PrismaReaderValueAssessmentStore dispatch authorization', () => {
 
   it('claims with read committed so parallel SKIP LOCKED workers do not serialize the same candidate scan', async () => {
     const transaction: AssessmentSqlTransaction = {
-      $queryRawUnsafe: async <T>() => [] as T,
+      $queryRawUnsafe: async <T>(query: string) =>
+        (query.includes('reader_value_dispatch_provider') ? [{ provider_key: 'rss' }] : []) as T,
       $executeRawUnsafe: async () => 0,
     };
     const isolationLevels: string[] = [];
@@ -111,7 +113,8 @@ describe('PrismaReaderValueAssessmentStore dispatch authorization', () => {
   it('locks a live pinned summary job before recording legacy-drain sentAt', async () => {
     const queries: string[] = [];
     const transaction: AssessmentSqlTransaction = {
-      $queryRawUnsafe: async <T>() => [] as T,
+      $queryRawUnsafe: async <T>(query: string) =>
+        (query.includes('reader_value_dispatch_provider') ? [{ provider_key: 'rss' }] : []) as T,
       $executeRawUnsafe: async (query) => {
         queries.push(query);
         return query.includes('UPDATE reader_value_assessments') ? 1 : 0;
@@ -134,7 +137,8 @@ describe('PrismaReaderValueAssessmentStore dispatch authorization', () => {
   it('keeps ordinary discovery on the current-source authorization path', async () => {
     const queries: string[] = [];
     const transaction: AssessmentSqlTransaction = {
-      $queryRawUnsafe: async <T>() => [] as T,
+      $queryRawUnsafe: async <T>(query: string) =>
+        (query.includes('reader_value_dispatch_provider') ? [{ provider_key: 'rss' }] : []) as T,
       $executeRawUnsafe: async (query) => {
         queries.push(query);
         return query.includes('UPDATE reader_value_assessments') ? 1 : 0;
