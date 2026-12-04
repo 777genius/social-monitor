@@ -1,6 +1,6 @@
 # Reader summary transactional outbox rollout
 
-The transactional API path is disabled unless `READER_SUMMARY_TRANSACTIONAL_OUTBOX_ENABLED=true` is explicitly configured. It requires Prisma, the RabbitMQ summary queue, and the `jev_primary_v3` strategy with its existing provider-start fence. A request freezes that strategy; legacy/shadow requests are rejected before quota or job writes on this opt-in path. Flag-off preserves the existing API request path, while shared quota-ledger and relay changes still apply.
+The transactional API path is disabled unless `READER_SUMMARY_TRANSACTIONAL_OUTBOX_ENABLED=true` is explicitly configured. It requires Prisma, the RabbitMQ summary queue, and the `jev_primary_v3` strategy with its existing provider-start fence. A request freezes that strategy and the clock used for its implicit period, including transaction retries across a day/week/month boundary; legacy/shadow requests are rejected before quota or job writes on this opt-in path. Flag-off preserves the existing API request path, while shared quota-ledger and relay changes still apply.
 
 The job, quota reservation and command commit together. Acknowledgement means durable acceptance; execution and publication remain asynchronous. The per-workspace pending cap and existing quota are bounded admission checks, not a bound on global broker or provider load.
 

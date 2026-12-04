@@ -1,4 +1,4 @@
-import { DomainError, err, type Clock, type IdGenerator, type Result } from '@social-monitor/shared-kernel';
+import { DomainError, FixedClock, err, type Clock, type IdGenerator, type Result } from '@social-monitor/shared-kernel';
 import type { ReaderSummaryRequestUnitOfWork } from '../../application/contracts/reader-summary-request-unit-of-work';
 import type { RequestReaderSummaryCommand } from '../../features/request-reader-summary/request-reader-summary.command';
 import type { RequestReaderSummaryResult } from '../../features/request-reader-summary/request-reader-summary.result';
@@ -28,8 +28,10 @@ export class TransactionalReaderSummaryRequest {
       return err(new DomainError('operation.conflict',
         'Transactional reader summaries require the V3 execution fence'));
     }
+    // A transaction retry must not move an implicit period across midnight.
+    const requestClock = new FixedClock(this.clock.now());
     const execute = () => this.unitOfWork.execute(services => new RequestReaderSummaryUseCase(
-      services.jobs, services.queue, services.quota, this.ids, this.clock,
+      services.jobs, services.queue, services.quota, this.ids, requestClock,
       { resolve: () => strategy },
     ).execute(command));
     try {

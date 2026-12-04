@@ -1,6 +1,8 @@
-import { FixedClock, tenantId, workspaceId } from '@social-monitor/shared-kernel';
+import { FixedClock, ok, tenantId, workspaceId } from '@social-monitor/shared-kernel';
 import type { ReaderSummaryRequestUnitOfWork } from '../../application/contracts/reader-summary-request-unit-of-work';
 import type { RequestReaderSummaryCommand } from '../../features/request-reader-summary/request-reader-summary.command';
+import { ReaderSummaryJob } from '../../domain';
+import { InMemoryReaderSummaryJobRepository } from '../persistence/in-memory-reader-summary-job.repository';
 import { TransactionalReaderSummaryRequest } from './transactional-reader-summary-request';
 
 const command: RequestReaderSummaryCommand = {
@@ -71,5 +73,54 @@ describe('transactional reader summary reconciliation', () => {
       ok: false, error: { code: 'operation.conflict' },
     });
     expect(f.execute).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { cadence: 'daily' as const, timezone: 'Europe/Kyiv',
+      before: '2026-12-04T21:59:59.999Z', after: '2026-12-04T22:00:00Z',
+      startedAt: '2026-12-03T22:00:00.000Z' },
+    { cadence: 'weekly' as const, timezone: 'UTC',
+      before: '2026-12-06T23:59:59.999Z', after: '2026-12-07T00:00:00Z',
+      startedAt: '2026-11-30T00:00:00.000Z' },
+    { cadence: 'monthly' as const, timezone: 'UTC',
+      before: '2026-12-31T23:59:59.999Z', after: '2027-01-01T00:00:00Z',
+      startedAt: '2026-12-01T00:00:00.000Z' },
+  ])('keeps the $cadence request period when a same-key race crosses its boundary', async (boundary) => {
+    let now = boundary.before;
+    const jobs = new InMemoryReaderSummaryJobRepository();
+    const persistWinner = jobs.save.bind(jobs);
+    jest.spyOn(jobs, 'save').mockImplementationOnce(async (job) => {
+      // The competing transaction committed this same request before our
+      // insert lost the unique-key race. Only its job survives the rollback.
+      await persistWinner(ReaderSummaryJob.rehydrate({
+        ...job.toSnapshot(), id: 'TEST-winner',
+      }));
+      now = boundary.after;
+      throw conflict;
+    });
+    const queue = { canAccept: jest.fn(async () => true), enqueue: jest.fn(async () => undefined) };
+    const quota = { reserveSummaryJob: jest.fn(async () => ok({
+      remaining: 9, resetAt: '2027-01-02T00:00:00Z',
+    })) };
+    let transactions = 0;
+    const unitOfWork: ReaderSummaryRequestUnitOfWork & { close(): Promise<void> } = {
+      execute: (operation) => {
+        transactions += 1;
+        return operation({ jobs, queue, quota });
+      },
+      close: async () => undefined,
+    };
+    const request = new TransactionalReaderSummaryRequest(unitOfWork,
+      { generate: () => 'TEST-loser' }, { now: () => new Date(now) },
+      { resolve: () => 'jev_primary_v3' });
+    await expect(request.execute({
+      ...command, cadence: boundary.cadence, timezone: boundary.timezone,
+    })).resolves.toMatchObject({
+      ok: true, value: { created: false, readerSummaryJobId: 'TEST-winner',
+        period: { startedAt: boundary.startedAt } },
+    });
+    expect(transactions).toBe(2);
+    expect(quota.reserveSummaryJob).toHaveBeenCalledTimes(1);
+    expect(queue.enqueue).not.toHaveBeenCalled();
   });
 });
