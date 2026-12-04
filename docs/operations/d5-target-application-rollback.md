@@ -1,0 +1,101 @@
+# Exact D5 to T release with application-only rollback
+
+This finite operator profile is separate from the historical November migration
+profile. Its recovery retains the expanded schema and committed database writes;
+it does not restore a database backup. The historical restore observer and
+journals retain their original meaning and behavior.
+
+## Immutable application inputs
+
+- Base: `d5e94b4264112583235b42fe2fd9fa1450b2af50`, actual local image
+  `sha256:f4a44bf2d51cd6a241b4df9d2b6062a453c0e3b1c4fb89431a232bb6d7a5da59`.
+- Target: `6f38b03e160b354ebc3421923c4b24f9b2d52381`, successful main-push run
+  `47370116513`, attempt 1, backend artifact `15859712533`, image
+  `sha256:f4665fa8b34774d7c983f2c910d2d83998816724c0bc9fdc6f097b3358036c27`.
+- The entire 441-path source delta and four SQL suffix migrations are pinned in
+  `exact_d5_target_policy.py`. All 113 prefix migration checksums remain bound.
+  The full observed history retains rolled-back attempts; 114 attempt rows do
+  not mean 114 successful migrations.
+
+The profile accepts only the existing authenticated cohort release lane.
+Backend-only admission refuses this target because it lacks the three-service
+publication rollback fence.
+
+## Qualification and operator installation
+
+Before reviewing/installing R, bind its native proof digest, TEST source SHA and
+daemon ID to the actual successful `social-monitor-image-schema-TEST-local-v1`
+receipt. The proof must cover the genuine old and target archives, the exact
+113/117 history, retained old connection, metadata transitions, contention,
+scoped roles, old API rollback, paused worker bootstrap/drain and owned cleanup.
+Contract fixtures, readiness alone, failed runs and empty `cases` do not qualify.
+
+The native receipt is read from the fixed root-owned private path
+`/etc/social-monitor/release/d5-target-image-schema-proof.json`. Its actual raw
+digest is part of reviewed R; caller input cannot choose a path, digest or TEST
+revision. The raw proof is checked again before preparation/migration.
+
+Review the complete deployed-to-target source delta. The existing review contract
+is reused at the separate fixed root-owned path
+`/etc/social-monitor/release/d5-target-compatibility-review.json`, with its exact
+raw digest pinned in R. Leave the historical `compatibility-review.json` intact.
+The new file must represent the completed review, including shared consumers.
+Do not manufacture review fields from CI success.
+
+Use the separately reviewed exact-file operator upgrade procedure with before
+and after hashes. `install.py` remains bootstrap-only. Preserve all admissions,
+journals, backups, receipts and previous review/proof files. Keep main at T through initial activation;
+merge the reviewed R normally only afterwards. No new transport is introduced.
+
+Existing current-main, full CI, archive, latch, backup, runtime-root, worker pause,
+writer/unit, snapshot, role and replay checks still apply. The new migration
+journal has its own schema and `rollback_qualification` field; it never labels
+native image qualification as a database restore proof. Unknown migration
+outcomes retain `start-intent` and require the existing explicit recovery path.
+
+## Publication-safe rollback
+
+Initial admission requires publication tables to be absent before the suffix
+migrations, then present and empty before activating T. Publishing the seven
+editions is a separate authenticated product operation after verified activation.
+
+After publication, first use normal authenticated withdraw for every active
+edition and resolve unknown results. Withdraw erases its payload and source
+references transactionally and preserves its receipt/audit. Keep the T worker
+available for its normal cleanup. Do not use direct SQL writes, new grants or
+role changes to force erasure.
+
+The finite rollback path, while holding the existing cohort lock:
+
+1. Requires a complete global zero census before an availability effect.
+2. Journals the exact T API identity and stop intent before one Docker stop with
+   a 60-second timeout. The engine may then send SIGKILL. Replay only re-observes;
+   it sends no second signal and does not retry the stop.
+3. Requires the same API lifecycle to be terminal, non-OOM and normally exited,
+   with no API PostgreSQL sessions or prepared transactions. Exit 137 is
+   uncertain: cutover is refused and explicit recovery is required.
+4. Uses the existing peer-postgres boundary for a fixed READ ONLY snapshot of
+   aggregate counts. Superuser visibility is verified so FORCE RLS cannot hide
+   rows. No new database privileges or runtime publication authority are added.
+5. Rechecks zero active editions, payloads and source references before worker
+   drain and each cohort cutover effect. The API remains stopped until the old
+   immutable API, which has no preliminary import endpoint, replaces it.
+6. Uses the existing worker drain marker, runtime/source guards and three-service
+   rollback journal; verifies the restored cohort before a terminal receipt.
+
+An already terminal exact T API uses a distinct `terminal-recovery` branch,
+never a graceful-drain assertion. It journals the terminal lifecycle before
+disabling that exact container's restart policy without a signal, then requires
+unchanged identity, complete zero census and no API sessions/transactions.
+Compose restores the normal policy when it creates the old API.
+
+If an exact old API is still present because initial activation never replaced
+it, it needs no stop; publication emptiness still applies. Any ambiguous stop,
+restart, session, payload or cleanup result refuses cutover. A race that becomes
+visible only after API stop leaves that exact API stopped for explicit recovery;
+do not restart or rewrite journal state manually to bypass the refusal.
+
+The native worker case uses empty work. It does not establish erasure of seven
+nonempty real editions. The post-publication withdraw, complete census and API
+fence are required separately at the actual rollback boundary. Database restore
+would be a different recovery mode requiring its own target-bound qualification.

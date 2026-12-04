@@ -1,6 +1,9 @@
 """Exact stopped-process marker and deployed source capability, no Docker effects."""
 import copy
 import json
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 from contract import Denied, canonical, digest
 from operator_probe import worker_drain, worker_capability
@@ -75,6 +78,40 @@ class ProbeTests(unittest.TestCase):
         self.runner.source = '0' * 64
         with self.assertRaisesRegex(Denied, 'worker-signal-replay-source'):
             worker_capability(Config(), self.runner, {'container_id': ID, 'image_id': IMAGE})
+
+    def test_executable_identity_accepts_mainthread_and_rejects_non_node_binary(self):
+        with tempfile.TemporaryDirectory(prefix='TEST-worker-executable-') as folder:
+            scripts = {
+                'grep': 'if [ "$3" = /proc/1/comm ]; then [ "$2" = "$TEST_COMM" ]; else exit 0; fi',
+                'readlink': 'test "$1" = /proc/1/exe && echo "$TEST_EXE"',
+            }
+            for name, body in scripts.items():
+                entry = Path(folder) / name
+                entry.write_text('#!/bin/sh\n' + body + '\n')
+                entry.chmod(0o700)
+            for comm, executable, accepted in (
+                    ('MainThread', '/usr/local/bin/node', True),
+                    ('node', '/usr/local/bin/node', True),
+                    ('node', '/bin/sh', False)):
+                self.runner = Runner(); self.runner.value['State']['Running'] = True
+                original = self.runner.run
+                def run(argv, **kwargs):
+                    if '/bin/sh' in argv:
+                        result = subprocess.run(['/bin/sh', '-c', argv[-1]], capture_output=True,
+                            env={'PATH': folder, 'TEST_COMM': comm, 'TEST_EXE': executable})
+                        if result.returncode:
+                            raise Denied('operator-command-status')
+                        return result.stdout
+                    return original(argv, **kwargs)
+                self.runner.run = run
+                with self.subTest(comm=comm, executable=executable):
+                    if accepted:
+                        self.assertTrue(worker_capability(Config(), self.runner,
+                            {'container_id': ID, 'image_id': IMAGE})['supported'])
+                    else:
+                        with self.assertRaisesRegex(Denied, 'operator-command-status'):
+                            worker_capability(Config(), self.runner,
+                                {'container_id': ID, 'image_id': IMAGE})
 
     def test_created_and_started_oom_defaults_match_but_disabling_does_not(self):
         value = {'Config': {'Env': ['PAUSED=true']}, 'Mounts': [],
