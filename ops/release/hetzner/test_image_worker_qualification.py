@@ -24,7 +24,7 @@ from image_test_profile import TEST_POSTGRES_PASSWORD, worker_environment, valid
 
 HELPERS = ('test_image_worker_qualification.py', 'image_test_profile.py', 'operator_probe.py',
            'worker_host.py', 'operator_adapter.py', 'operator_config.py', 'contract.py',
-           'image_local_archive.py', 'bounds.py')
+           'image_local_archive.py', 'archive.py', 'bounds.py')
 STAGES = ('old', 'new', 'rollback')
 NO_RESTART = {'Name': 'no', 'MaximumRetryCount': 0}
 WORK_TABLES = ('summary_jobs', 'reader_summary_jobs', 'reader_summary_daily_model_jobs',

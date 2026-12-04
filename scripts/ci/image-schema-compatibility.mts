@@ -15,7 +15,7 @@ import type { LocalArchiveBinding } from './image-local-archive.mts';
 const cases = ['old-api', 'retained-old-writer', 'metadata-transitions', 'writer-contention',
   'scoped-roles', 'new-api-and-old-image-rollback', 'paused-worker-bootstrap-and-drain'] as const;
 export const workerHelpers = ['test_image_worker_qualification.py', 'image_test_profile.py', 'operator_probe.py',
-  'worker_host.py', 'operator_adapter.py', 'operator_config.py', 'contract.py', 'image_local_archive.py', 'bounds.py'] as const;
+  'worker_host.py', 'operator_adapter.py', 'operator_config.py', 'contract.py', 'image_local_archive.py', 'archive.py', 'bounds.py'] as const;
 const suffix = ['20261130130000_scan_attempt_failure_metadata', '20261204110000_scan_attempt_legacy_metadata_compatibility',
   '20261204120000_reader_preliminary_publications', '20261204121000_reader_preliminary_publication_commands'];
 const keys = ['inputs', 'source', 'test-directory', 'docker-host'] as const;
@@ -200,8 +200,8 @@ export async function run(o: Options): Promise<Row> {
   }
   const old = 'provenance' in data.old
     ? await inspectLocalArchive(testSource, data.old, o.source)
-    : await inspectArchive(o.source, data.old.archive, data.old);
-  need(same(await inspectArchive(o.source, path.join(candidateDirectory, 'candidate.tar'), binding), target), 'target-archive-graph');
+    : await inspectArchive(testSource, data.old.archive, data.old);
+  need(same(await inspectArchive(testSource, path.join(candidateDirectory, 'candidate.tar'), binding), target), 'target-archive-graph');
   transition(old, target);
   const host = o['docker-host'];
   const socket = localSocket(host); need(await realpath(socket) === socket && (await lstat(socket)).isSocket(), 'canonical-daemon');

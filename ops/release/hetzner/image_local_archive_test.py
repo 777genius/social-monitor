@@ -3,18 +3,84 @@ import json
 import os
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from image_local_archive import inspect_hetzner_archive
+from archive import guard_layer_aliases, inspect_archive
 from contract import Denied
 from test_support import archive, SHA, RUN
 
 TREE = 'c' * 40
 LABELS = {'org.opencontainers.image.revision': SHA, 'org.social-monitor.tree': TREE,
           'org.social-monitor.build-origin': 'hetzner-local'}
+
+
+class MigrationAliasGuardTest(unittest.TestCase):
+    """Metadata-only refusal cases: no layer payloads, extraction or Docker."""
+
+    def member(self, name, kind=tarfile.REGTYPE):
+        item = tarfile.TarInfo(name)
+        item.type = kind
+        return item
+
+    def test_unrelated_links_and_direct_writes_remain_supported(self):
+        previous = {'existing-link'}
+        links = [self.member('bin/tool', tarfile.SYMTYPE),
+                 self.member('share/manual', tarfile.LNKTYPE)]
+        entries = links + [self.member('app/prisma/migrations/20261001000000_initial/migration.sql'),
+                           self.member('bin/tools/regular'), self.member('existing-linkage/file')]
+        self.assertEqual(guard_layer_aliases(entries, previous),
+                         {'existing-link', 'bin/tool', 'share/manual'})
+        self.assertEqual(previous, {'existing-link'})
+
+    def test_same_layer_parent_links_are_refused_in_either_header_order(self):
+        for kind in (tarfile.SYMTYPE, tarfile.LNKTYPE):
+            link = self.member('directory/link', kind)
+            child = self.member('directory/link/child')
+            for entries in ([link, child], [child, link]):
+                with self.subTest(kind=kind, first=entries[0].name), \
+                        self.assertRaisesRegex(Denied, 'migration-link-forbidden'):
+                    guard_layer_aliases(entries, set())
+
+    def test_prior_layer_parent_links_are_refused(self):
+        aliases = guard_layer_aliases([self.member('directory/link', tarfile.SYMTYPE)], set())
+        with self.assertRaisesRegex(Denied, 'migration-link-forbidden'):
+            guard_layer_aliases([self.member('directory/link/nested/child')], aliases)
+
+    def test_whiteouts_beneath_parent_links_are_refused(self):
+        link = self.member('directory/link', tarfile.SYMTYPE)
+        aliases = guard_layer_aliases([link], set())
+        for leaf in ('.wh.child', '.wh..wh..opq'):
+            entry = self.member('directory/link/' + leaf)
+            for entries, previous in (([link, entry], set()), ([entry], aliases)):
+                with self.subTest(leaf=leaf, prior=bool(previous)), \
+                        self.assertRaisesRegex(Denied, 'migration-link-forbidden'):
+                    guard_layer_aliases(entries, previous)
+
+    def test_alias_history_survives_whiteout_and_directory_replacement(self):
+        aliases = guard_layer_aliases([self.member('directory/link', tarfile.SYMTYPE)], set())
+        later = guard_layer_aliases([self.member('directory/.wh.link'),
+                                    self.member('directory/link', tarfile.DIRTYPE)], aliases)
+        self.assertEqual(later, aliases)
+        with self.assertRaisesRegex(Denied, 'migration-link-forbidden'):
+            guard_layer_aliases([self.member('directory/link/child')], later)
+
+    def test_equivalent_header_names_share_the_same_parent_guard(self):
+        aliases = guard_layer_aliases([self.member('./directory//link/', tarfile.SYMTYPE)], set())
+        self.assertEqual(aliases, {'directory/link'})
+        with self.assertRaisesRegex(Denied, 'migration-link-forbidden'):
+            guard_layer_aliases([self.member('directory/./link/child')], aliases)
+
+    def test_existing_benign_ci_archive_still_has_its_inventory(self):
+        with tempfile.TemporaryDirectory(prefix='TEST-ci-archive-') as tmp:
+            path, image, checksum = archive(Path(tmp))
+            observed = inspect_archive(path, checksum, image, SHA, RUN, '/app/prisma/migrations')
+            self.assertEqual(len(observed['migrations']), 1)
+            self.assertEqual(observed['migrations'][0]['name'], '20261001000000_initial')
 
 
 class LocalImageArchiveTest(unittest.TestCase):
