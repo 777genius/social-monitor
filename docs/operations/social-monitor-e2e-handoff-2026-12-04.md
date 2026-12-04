@@ -6,6 +6,35 @@ repository is public: do not add draft text, source URLs, account or tenant
 identifiers, credentials, provider payloads, production connection details, or
 raw exception logs here or in linked evidence.
 
+## Current reliability delivery
+
+PR #834 now carries the implementation, not only this handoff. The current
+working plan is [bounded reliability repair](social-monitor-reliability-plan-2026-12-04.md).
+It prioritizes the user's requested stable collection and recovery: RSS
+continuation, X partial admission, Telegram current identity, transactional
+summary requests, and scan-metadata compatibility. Existing implementations
+from #819, #820, #821, #830, #833, #817 and #816 are integrated with follow-up
+repairs; they must be assessed as one tested change before release.
+
+This document's publication observations below remain historical evidence.
+The seven private drafts and original uncommitted #826 worktree are unavailable
+in the current workspace; no publication is inferred from implementation or
+synthetic tests. Do not make the collection fixes depend on rebuilding a general
+publication platform. Complete the narrow addressed import only with its native
+contracts, real source-revision invariant, generated clients and isolated tests.
+
+Release mode was changed from `auto` to the existing `manual` mode on
+4 December 2026 and read back successfully; no environment override was present.
+Automatic main events now select read-only preflight, while explicit owner
+activation and recovery retain their existing gates. The legacy deployment
+workflow remains disabled. Main protection requires CI and resolved
+conversations and disallows bypass. The supported
+manual `preflight` workflow was requested for existing main CI run 46986426531;
+[run 47285772874](https://github.com/777genius/social-monitor/actions/runs/47285772874)
+is read-only with respect to production activation. Its request alone is not a
+successful preflight. The forward compatibility migration does not by itself
+close #831 or qualify a production cohort.
+
 ## Outcome and current state
 
 The requested outcome is seven **published and interface-verified daily
@@ -30,7 +59,7 @@ release decision. Do not drain unrelated jobs, lift the pause globally, insert
 directly into production tables, change grants, or repurpose generated-summary
 proofs to make this task appear complete.
 
-## Critical path
+## Original publication critical path
 
 1. Finish the supported addressed publication path in #826, including a real
    source-freshness invariant, authorization, durable review, idempotency,

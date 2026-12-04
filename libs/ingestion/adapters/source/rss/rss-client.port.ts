@@ -28,7 +28,7 @@ export type RssFeedItem = RssFeedItemFields & (
   | { readonly titleType?: NonXhtmlTextType; readonly contentType?: NonXhtmlTextType; readonly xhtmlReadability?: never }
 );
 
-/** Bounded, hashed identities of entries consumed from an unfinished feed. */
+/** Bounded hashes of publication revisions consumed from an unfinished feed. */
 export type RssFeedContinuation = {
   readonly scope: string;
   readonly snapshot: string;

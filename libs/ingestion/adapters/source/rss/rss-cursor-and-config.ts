@@ -64,10 +64,16 @@ export const decodeMultiFeedCursor = (cursor: string | undefined): ReadonlyMap<s
 export const encodeMultiFeedCursor = (
   feeds: readonly { readonly feedUrl: string; readonly feed: CursorState }[],
   previousCursor: string | undefined,
+  configuredFeedUrls: readonly string[],
 ): string | undefined => {
-  const next = new Map(decodeMultiFeedCursor(previousCursor));
-  for (const { feedUrl, feed } of feeds) next.set(feedUrl, cursorRecord(feed));
-  return next.size === 0 ? previousCursor : stringifyCursor({ feeds: Object.fromEntries(next) });
+  const configured = new Set(configuredFeedUrls);
+  // Retain a failed configured feed's checkpoint, but never accumulate retired feeds.
+  const next = new Map([...decodeMultiFeedCursor(previousCursor)]
+    .filter(([feedUrl]) => configured.has(feedUrl)));
+  for (const { feedUrl, feed } of feeds) {
+    if (configured.has(feedUrl)) next.set(feedUrl, cursorRecord(feed));
+  }
+  return stringifyCursor({ feeds: Object.fromEntries(next) });
 };
 
 export const readFeedUrls = (

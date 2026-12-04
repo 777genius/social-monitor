@@ -164,7 +164,7 @@ export class RssSourceProvider implements SourceProviderPort {
         nextCursor: encodeCursor(next, plan.cursor),
         warnings: [
           ...(feed.truncated ? [rssLimitWarning(targetWindow !== undefined)] : []),
-          ...(feed.coverageUnknown === true ? [rssChangedWarning] : []),
+          ...(feed.coverageUnknown === true ? [rssCoverageWarning] : []),
           ...historicalWarnings,
           ...normalizationWarnings,
           ...recencyWarnings,
@@ -256,10 +256,10 @@ export class RssSourceProvider implements SourceProviderPort {
         recencyWarnings: recencyWarnings.length,
       })),
       items: selectedItems,
-      nextCursor: encodeMultiFeedCursor(nextFeeds, plan.cursor),
+      nextCursor: encodeMultiFeedCursor(nextFeeds, plan.cursor, feedUrls),
       warnings: [
         ...(limitWarnings ? [rssLimitWarning(targetWindow !== undefined)] : []),
-        ...(feeds.some(({ feed }) => feed.coverageUnknown === true) ? [rssChangedWarning] : []),
+        ...(feeds.some(({ feed }) => feed.coverageUnknown === true) ? [rssCoverageWarning] : []),
         ...historicalWarnings,
         ...feedReadWarnings,
         ...normalizationWarnings,
@@ -326,7 +326,7 @@ const formatFeedReadWarning = (feedUrl: string, error: unknown): string => {
 };
 
 
-const rssChangedWarning = 'RSS feed changed during continuation; coverage is unknown.';
+const rssCoverageWarning = 'RSS coverage is unknown after changed or skipped entries.';
 
 const rssCollectionState = (
   feeds: readonly RssFeedRead[], cursors: readonly RssReadFeedOptions[], failedFeeds = 0,

@@ -1,7 +1,7 @@
 # Social Monitor: bounded reliability repair
 
-Status: implementation plan, 4 December 2026. Delivery PR: #834.
-This is not evidence of completed tests, deployment or publication.
+Status: implementation and independent review, 4 December 2026. Delivery PR: #834.
+The code is not a claim of completed CI, deployment or publication.
 
 ## Goal
 
@@ -11,13 +11,17 @@ outbox and release boundaries. Integrate useful parts of #819, #820, #821,
 #830, #833, #817 and #816 into one reviewed PR.
 
 Seven-day publication #826 is a separate outcome within the handoff. Previous
-WIP and private drafts are absent here. Complete implementation with synthetic
-fixtures, request the original artifacts, and never mark real days published
-from tests or invented content.
+WIP and private drafts are absent here and have been requested. Recover that
+work before adding an independently qualified addressed-import path. Existing
+generation requests cannot import the reviewed text. Do not turn this collection
+repair into a speculative publisher, and never mark real days published from
+tests or invented content.
 
 ## Baseline assessment
 
-Engineering judgments about main `3d80474c` and current PR heads:
+Engineering judgments about main `3d80474c` and the original PR heads.
+Overall collection/recovery baseline: **5/10**; these are engineering assessments,
+not measured availability or performance:
 
 | Area | /10 | Reason |
 | --- | ---: | --- |
@@ -61,17 +65,59 @@ Target complexity 4/10 (lower is better); changed-code reliability at least
 1. Independent plan review, then minimality/acceptance review. Fix plan first.
 2. Integrate source branches into #834; implement parallel slices in worktrees.
 3. Focused regressions and isolated PostgreSQL/broker checks, then required
-   architecture/contracts and CI on integrated head.
+   architecture/contracts and CI on the integrated head. The unavailable local
+   executor does not waive these checks.
 4. Independent final diff review, fixes and affected reruns. Queued/skipped is not PASS.
-5. Reconcile current failed release and exact target through supported release
-   mechanisms. Preserve branch protection and release authority. Local tests
-   alone do not qualify production activation.
-6. Merge after actual required gates; verify main/deploy. Close superseded
-   PRs/issues only for proven outcomes. Name unavailable inputs/access precisely.
+5. Separate code merge from production activation. The release workflow accepts
+   a successful exact **main push** CI run, so target-bound release proof cannot
+   be obtained before that target reaches main. Use the existing `manual`
+   release mode for this transition: automatic main events perform preflight;
+   explicit owner activation and recovery keep their existing gates. Read the
+   setting back, exclude an environment override, inspect already queued/running
+   release actions, and keep the legacy deployment workflow disabled. Preserve
+   all branch protections, release pins and host authority.
+6. Merge only after actual required checks and independent diff review; verify
+   main CI and the supported read-only preflight. Activate or restore automatic
+   activation only after #831 qualifies the current cohort and target. Code
+   merge is not deployment. Close PRs/issues only for proven outcomes and
+   identify missing inputs precisely.
 
 ## Evidence log
 
 Audits confirmed RSS suffix loss, X partial mismatch, Telegram identity gap
-and old-writer metadata incompatibility. #834 WIP/private index paths were
-checked for existence only and are absent. Tests/reviews will be recorded after
-execution; the original seven publications remain unverified.
+and old-writer metadata incompatibility. The plan passed independent scope and
+acceptance reviews before implementation. #834 WIP/private index paths were
+checked for existence only and are absent.
+
+Implementation branches were independently cross-reviewed. Review found and
+repaired loss of RSS incomplete evidence after 304, edited-GUID continuation,
+obsolete feed checkpoints after configuration changes, period changes during
+summary transaction retry, and same-key replay being blocked after strategy
+rollback. Telegram admission has an explicit snapshot linearization; already
+admitted HTTP cannot be revoked, and stale completion is rejected. Native Nest
+worker regressions restart provider and worker instances while retaining test
+repositories and exercise normal RSS content updates as well as tail recovery.
+Article enrichment is replaced by its existing no-op adapter in these offline
+fixtures. They do not claim PostgreSQL durability or production restart.
+
+The repository release mode was changed from `auto` to `manual` and read back;
+no environment override was present. The legacy deploy workflow remained
+`disabled_manually`; the only queued release was our explicit read-only preflight
+run 47285772874. No activation/recovery operation was requested.
+
+Execution evidence belongs to the checks on the exact current #834 head.
+At this record, TypeScript, Jest, PostgreSQL, RabbitMQ and the required CI have
+not been confirmed. No queued, cancelled, skipped or scope-exempt check is a
+runtime PASS. The seven real publications remain unverified.
+
+## Publication boundary after critical review
+
+The current generated publisher requires model/job/publication evidence; it is
+not a safe shortcut for editorial imports. A future minimal import needs a
+separate preliminary edition, exact scope/day/timezone, citation revisions,
+atomic receipt, current ACL on write/read/replay, and bounded withdrawal/erasure.
+A short lock-and-fresh-read SQL operation needs its own reviewed capability and
+real PostgreSQL race tests; existing historical pins cannot supply that authority.
+Use existing period/auth/URL/error infrastructure. Avoid a second scheduler,
+generation job, model call or generic review/retention platform. API client
+generation and a real isolated UI path remain required before calling it ready.

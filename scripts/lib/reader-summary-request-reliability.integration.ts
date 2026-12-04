@@ -42,6 +42,12 @@ test('concurrent same-key requests create one durable job, quota and command; hi
     if (!first.ok || !second.ok) throw Error('TEST concurrent request rejected');
     expect(first.value.readerSummaryJobId).toBe(second.value.readerSummaryJobId);
     expect([first.value.created, second.value.created].sort()).toEqual([false, true]);
+    const rolledBack = new TransactionalReaderSummaryRequest(uow, { generate: randomUUID },
+      clock, { resolve: () => 'legacy_v2' });
+    await expect(runWithTenantDatabaseAccess(scope, () =>
+      rolledBack.execute(input(scope, 'TEST-same-key')))).resolves.toMatchObject({
+      ok: true, value: { readerSummaryJobId: first.value.readerSummaryJobId, created: false },
+    });
     const hidden = await submit({ ...scope, workspaceId: 'efefefef-7777-4777-8777-777777777777' });
     expect(hidden).toMatchObject({ ok: false, error: { code: 'operation.conflict' } });
     expect(JSON.stringify(hidden)).not.toContain(first.value.readerSummaryJobId);
