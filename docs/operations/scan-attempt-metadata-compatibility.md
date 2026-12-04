@@ -13,6 +13,24 @@ The additive `20261204110000_scan_attempt_legacy_metadata_compatibility` migrati
 
 This repair does not itself close #831, authorize activation, prove backup restoration or qualify other application changes. Disaster recovery remains a separate obligation with current backup/cutoff evidence.
 
+### Writer and cohort coverage
+
+The existing release cohort replaces `api`, `jev-intelligence-worker` and
+`frontend`. Scan writers can also run in ingestion-worker and finite
+daily/rolling/Telegram collection containers. Inventory the actually enabled
+processes and timers; their presence in source is not evidence they are running.
+The summary execution pause does not stop the intelligence worker's cleanup
+loop. Before removing the last cleanup-capable worker after publications exist,
+apply the withdrawal/physical-erasure condition in the
+[publication runbook](preliminary-summary-publication.md).
+
+Reuse the native outbox SIGKILL/redelivery and controller/journal tests. The
+remaining image qualification adds real old/new worker drain and restart plus
+one combined interrupted-cohort rollback on the expanded schema. Keep generation
+paused when the release keeps it paused; do not make live model calls or a new
+general restart framework prerequisites. The API image TEST below does not
+establish these worker/cohort results.
+
 ## Regression boundary
 
 The mandatory isolated PostgreSQL gate applies both committed migrations and reproduces the old writer failure before applying the correction. It checks old/new RUNNING and SUCCEEDED transitions, competing writers, CHECK preservation and cross-workspace isolation.

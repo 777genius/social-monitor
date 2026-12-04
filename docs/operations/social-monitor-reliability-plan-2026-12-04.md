@@ -325,3 +325,51 @@ Flutter CI job now owns a bounded synthetic Marionette run using normal Chrome
 sandboxing, semantic observations, source interaction and viewport/state
 screenshots. Its exact-head runtime result is still required. No sandbox
 disablement or visual-test skip is introduced.
+
+### Integrated publication CI findings
+
+On `970c0c40`, the five native outbox/recovery/scan-compatibility suites passed
+all ten tests. Security/public contracts and all three auxiliary workflows
+(TypeScript 7, subscription reproducibility and the PR-only Nomad image build)
+passed. The complete backend lint and TypeScript commands passed, but their
+static-quality job failed two independent contracts: the backup inventory lacked
+the two preliminary tables, and the bootstrap ownership helper's three pinned
+hashes still described its previous bytes. The immutable candidate reached
+archive qualification and then failed runtime preparation; its original log
+does not establish the exact failed command.
+
+The repair adds both tables to the existing complete backup/restore inventory,
+refreshes only the explicitly marked fixture evidence, and synchronizes the
+three exact bootstrap pins after reviewing the six ownership exclusions. It
+does not weaken hash checks, table ownership or runtime privileges. Existing
+backup checks passed 17 tests, affected evidence/negative-smoke checks passed
+53 tests, and the database-plan suite passed ten tests with two unchanged
+root-only ownership skips. The candidate runner now reports finite stage and
+exit/signal/timeout metadata without command arguments or process content;
+real subprocess regressions and independent review passed. These local repairs
+still need a fresh complete CI run and native candidate qualification.
+
+The same head's [tenant-isolation job](https://github.com/777genius/social-monitor/actions/runs/47319726074/job/145009096327)
+then passed all eight preliminary native-check groups after all 117 migrations
+and bootstrap. Runtime and system logins exercised authority,
+publication/replay/withdrawal, stale inputs, erasure, fanout bounds, Kyiv DST,
+bounded cleanup and races. The successful marker is emitted only after every
+group and fixture shutdown. Lost ACK is modeled after a real committed Prisma
+transaction, not by interrupting the network. This establishes native database
+behavior for PR merge `cce2ae148f41765993aca4ff428051d92262beba`; it does not
+establish actual old/new image compatibility or the seven real publications.
+
+Flutter analysis, tests and contracts passed on that head. Marionette stopped
+at its Chrome preflight before starting the fixture because the runner's
+root-owned executable has write mode bits that the new check had forbidden.
+The repair checks the exact binary against its installed-package integrity
+record and retains the normal browser sandbox; its seven local contract tests
+passed. There is no visual PASS or screenshot evidence from that run.
+
+Unit shard 6 exposed two stale expectations: the rejected RSS feed now correctly
+retains `coverageUnknown`, and preview reads use the scoped SQL capability.
+The latter test now also rejects a helper query after membership revocation,
+instead of searching for an obsolete SQL shape. No product behavior changed
+for these expectation repairs. The RSS suites passed 73 tests; preview/guard
+suites passed eight. Local typed lint of the changed preview test was killed
+with exit 137 and no diagnostics, so the unchanged full CI lint remains required.

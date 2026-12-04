@@ -45,7 +45,10 @@ it("runs the preview read-only prologue before configuring the tenant guard", as
   expect(calls[1]?.[0]).toContain("set_config('social_monitor.tenant_id'");
   expect(calls[1]?.slice(1)).toEqual([tenantId, workspaceId, "false"]);
   expect(calls.some(call => call[0] === "membership")).toBe(true);
-  expect(calls.at(-1)?.[0]).toContain("FROM feed_items f");
+  expect(calls.at(-1)?.[0]).toContain("FROM public.reader_preliminary_sources(");
+  expect(calls.at(-1)?.[0]).toContain("current_setting('social_monitor.tenant_id', true)=$1::text");
+  expect(calls.at(-1)?.[0]).toContain("current_setting('social_monitor.workspace_id', true)=$2::text");
+  expect(calls.at(-1)?.[0]).toContain("current_setting('social_monitor.system_access', true)='false'");
   expect(calls.at(-1)?.slice(1)).toEqual([tenantId, workspaceId, interestId, [feedItemId]]);
   membershipPresent = false;
   calls.length = 0;
@@ -53,5 +56,5 @@ it("runs the preview read-only prologue before configuring the tenant guard", as
     actorId: feedItemId, scope: { tenantId, workspaceId, interestId }, feedItemIds: [feedItemId],
   }));
   expect(revoked).toEqual({ status: "unavailable" });
-  expect(calls.some(call => typeof call[0] === "string" && call[0].includes("FROM feed_items f"))).toBe(false);
+  expect(calls.some(call => typeof call[0] === "string" && call[0].includes("FROM public.reader_preliminary_sources("))).toBe(false);
 });

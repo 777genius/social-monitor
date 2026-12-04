@@ -1,12 +1,26 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { assertDistinctStates, assertFixtureLogs, assertPng, assertTexts, redact } from './qualify-preliminary-marionette.mjs';
+import { assertChromePackage, assertDistinctStates, assertFixtureLogs, assertPng, assertTexts, redact } from './qualify-preliminary-marionette.mjs';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const script = read('./qualify-preliminary-marionette.mjs');
 const workflow = read('../.github/workflows/pull-request.yml');
 const fixture = read('../apps/frontend/features/summaries/test_driver/preliminary_qualification.dart');
+
+test('runner Chrome mode 777 uses installed package integrity while rejecting a substituted binary', () => {
+  const chrome = { uid: 0, mode: 0o100777, isFile: () => true };
+  const owner = 'google-chrome-stable: /opt/google/chrome/chrome\n';
+  const manifest = `${'a'.repeat(32)}  opt/google/chrome/chrome\n`;
+  const actual = `${'a'.repeat(32)}  /opt/google/chrome/chrome\n`;
+  assertChromePackage(chrome, owner, manifest, actual);
+  assert.throws(() => assertChromePackage({ ...chrome, uid: 1001 }, owner, manifest, actual), /root-owned/);
+  assert.throws(() => assertChromePackage({ ...chrome, isFile: () => false }, owner, manifest, actual), /regular/);
+  assert.throws(() => assertChromePackage(chrome, owner.replace('google-chrome-stable', 'unreviewed'), manifest, actual));
+  assert.throws(() => assertChromePackage(chrome, owner, '', actual), /exactly one/);
+  assert.throws(() => assertChromePackage(chrome, owner, manifest + manifest, actual), /exactly one/);
+  assert.throws(() => assertChromePackage(chrome, owner, manifest, actual.replace('a'.repeat(32), 'b'.repeat(32))), /differs/);
+});
 
 test('capability URLs are redacted, including DevTools links and interrupted log fragments', () => {
   const input = [
@@ -90,6 +104,10 @@ test('existing frontend job requires the pinned qualifier and retains only synth
 test('runtime uses one owned canonical fixture, bounded cleanup and no sandbox bypass', () => {
   assert.match(script, /CHROME_EXECUTABLE: '\/opt\/google\/chrome\/chrome'/);
   assert.match(script, /assert\.notEqual\(process\.getuid\(\), 0/);
+  assert.match(script, /accessSync\(chromePath, constants\.X_OK\)/);
+  assert.match(script, /run\('dpkg-query', \['--admindir=\/var\/lib\/dpkg', '-S', chromePath\]\)/);
+  assert.match(script, /run\('dpkg-query', \['--admindir=\/var\/lib\/dpkg', '--control-show', 'google-chrome-stable', 'md5sums'\]\)/);
+  assert.match(script, /run\('md5sum', \[chromePath\]\)/);
   assert.match(script, /--web-hostname=127\.0\.0\.1.*--web-port=53217/);
   assert.match(script, /await availablePort\(53217\)/);
   assert.match(script, /--headless=new/);

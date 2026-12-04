@@ -42,9 +42,10 @@ typecheck, 271 focused unit tests, both Nest RSS restart scenarios, 447 Node
 CI/release contract tests, typed lint of 97 changed code files and the PR
 workflow contract check passed. The Telegram test fixtures and the in-memory
 feed repository's same-source update behavior were corrected after actual test
-failures. Required GitHub CI and native PostgreSQL/RabbitMQ checks remain
-pending; these local results do not qualify production rollback or publication.
-See the working plan for limits.
+failures. These results belong to the earlier collection revision. Later native
+outbox/recovery checks passed, but complete CI on the final combined revision
+is still required. See the working plan for exact revisions and limits; these
+results do not qualify production rollback or publication.
 
 ## Outcome and current state
 
@@ -88,9 +89,10 @@ proofs to make this task appear complete.
    seven days, reconcile any uncertain outcome without blind retry, and verify
    the persisted artifact and its displayed content. Record redacted evidence
    and the coverage limits. Only then claim publication.
-5. Complete the provider and historical follow-ups below. Keep observed
-   coverage separate from upstream completeness and keep unknown effects
-   unknown until reconciled.
+5. Verify the scoped collection repairs in #834. Historical coverage
+   investigations below remain separate follow-ups, not prerequisites for
+   honestly labeled preliminary editions. Do not expand this delivery into a
+   general backfill or scheduler rewrite.
 
 These steps have dependencies, but source/release/UI design and synthetic tests
 can proceed independently. Do not deploy or execute historical recovery merely
@@ -223,7 +225,12 @@ to running or succeeded. This is a warning about that transition, not proof
 about every writer or the complete target image. An old pinned coordinator or
 old restore receipt is not authority for a different transition.
 
-Before activation or merging a PR that can auto-deploy:
+The current #831 sequence separates protected code merge from activation.
+Immediately before merge, recheck `manual` mode, absence of an environment
+override, the disabled legacy deploy workflow and in-flight release actions.
+Merge only the independently reviewed final PR head with every required check;
+then obtain its successful exact-main-push CI and immutable candidate. Before
+activation:
 
 1. Reconcile the exact failed activation and current cohort using supported,
    read-only evidence, preserving uncertainty where effects are not proven.
@@ -233,9 +240,12 @@ Before activation or merging a PR that can auto-deploy:
 3. Inventory and coordinate database and external writers, queued/in-flight
    jobs, existing sessions, reconnects, timers and recovery paths. A momentary
    process list or idle session census is not a durable fence.
-4. Obtain a target-bound backup and WAL/cutoff provenance; independently
-   exercise an isolated restore with migration history, roles and RLS. Account
-   for database and external effects after the cutoff and verify cleanup.
+4. Retain the existing backup and release gates. Qualify ordinary application
+   rollback with the compatible expanded schema. If the chosen recovery
+   procedure restores the database, additionally obtain target-bound backup
+   and WAL/cutoff provenance, exercise an isolated restore with roles/RLS, and
+   reconcile later database and external effects. A full database restore is
+   not an additional requirement for application-only rollback.
 5. Prove forward repair or a separately qualified rollback path, including
    actual old/new clients, metadata-bearing rows, concurrency and interruption.
    Preserve uncertain outcomes; do not reuse stale pins or weaken checks.
@@ -262,10 +272,12 @@ following 17:47 extra cycle's observed attempt continued that cursor and reporte
 facts do not establish historical upstream completeness or resolve earlier
 unknown fence refusals. See #827 and #829 before any retry.
 
-## PR review queue
+## Original PR review snapshot
 
-At the latest checked snapshot, these PRs were open; recheck heads, required
-checks, reviews and release state before action:
+The following source heads were open in the original handoff. Their changes
+and follow-up repairs are now integrated into #834. This is provenance, not
+an instruction to merge the older branches separately. Recheck their current
+heads and ancestry before the combined protected merge:
 
 - [#821](https://github.com/777genius/social-monitor/pull/821): HN bounded
   historical search, head `d615cbba7dcf6e706594eb40bbb1c4009edc3b65`;
@@ -292,21 +304,19 @@ not record its exact stated reason. Do not retry or bypass that rejected action,
 and do not reinterpret the rejection as evidence that the entire application
 or OpenAI API is unavailable.
 
-## Suggested independent work packages
+## Remaining delivery checks
 
-1. **Publication core:** deliver an end-to-end implementation of #826 with
-   independently reviewed authority, race protection, durable state and privacy
-   lifecycle; provide tests and concrete failure/reconciliation evidence.
-2. **Release:** complete the target-specific #831 writer, backup, restore and
-   rollback evidence; identify any unresolved activation effect or refusal.
-3. **Application:** integrate the distinct preliminary read model with explicit
-   interest/timezone and both applicable routes, preserving generated/certified
-   precedence and stale-result guards; run required Flutter and Marionette gates.
-4. **Collection:** separately address #823–#829 and #832 with bounded synthetic
-   regressions, documented unknowns and no blind historical replay.
-5. **Integration review:** verify exact revisions, fresh checks and the combined
-   rollout contract; independently review authorization, privacy, idempotency,
-   pause handling, recovery and user-visible labels before any production step.
+1. Finish exact-head native CI, Flutter/Marionette and independent review of the
+   combined #834 implementation; fix concrete failures before protected merge.
+2. Complete the target-specific #831 writer, release and application-rollback
+   qualification. Database restore qualification is conditional as described
+   above; old receipts do not qualify the new target.
+3. Use the existing authorized owner/admin API path to match the edited drafts
+   to current scope, sources and revisions. Preview and publish each exact
+   edition, reconcile uncertain acknowledgements and verify persisted and
+   displayed content. Do not add a new authentication or publishing platform.
+4. Record exact evidence and remaining historical coverage uncertainty. Keep
+   #810, #815 and unrelated live backfills outside this delivery.
 
 A package is complete only when its issue's full acceptance criteria are
 supported by current evidence. Do not close issues or mark the seven-day task

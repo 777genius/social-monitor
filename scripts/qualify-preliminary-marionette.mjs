@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, appendFileSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -15,6 +15,16 @@ const root = resolve(import.meta.dirname, '..');
 const execute = promisify(execFile);
 const readyText = ['Published preliminary summary', 'Synthetic review', 'Synthetic reviewed claim.',
   'Incomplete coverage', 'Not assessed by Jev', 'example.test · Source 1'];
+
+export function assertChromePackage(stat, owner, manifest, checksum) {
+  assert.ok(stat.isFile(), 'Runner Chrome must be a regular executable');
+  assert.equal(stat.uid, 0, 'Use the root-owned Chrome from the runner image');
+  assert.equal(owner.trim(), 'google-chrome-stable: /opt/google/chrome/chrome');
+  const entries = manifest.split('\n').filter((line) => /\sopt\/google\/chrome\/chrome$/.test(line));
+  assert.equal(entries.length, 1, 'Require exactly one installed Chrome executable checksum');
+  assert.match(entries[0], /^[a-f0-9]{32} {2}opt\/google\/chrome\/chrome$/);
+  assert.equal(checksum.trim(), entries[0].replace('  opt/', '  /opt/'), 'Installed Chrome executable checksum differs');
+}
 
 export function redact(text) {
   return String(text).replace(/(?:https?|wss?):\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?[^\s"'<>]*/g,
@@ -162,9 +172,16 @@ export async function qualify() {
     if (process.env.GITHUB_SHA) assert.equal(report.head, process.env.GITHUB_SHA);
     assert.equal(process.platform, 'linux');
     assert.notEqual(process.getuid(), 0, 'Chrome must run with its normal user sandbox');
-    const chrome = statSync(realpathSync(env.CHROME_EXECUTABLE));
-    assert.equal(chrome.uid, 0, 'Use the trusted Chrome from the runner image');
-    assert.equal(chrome.mode & 0o022, 0, 'Runner Chrome must not be writable by the job');
+    const chromePath = realpathSync(env.CHROME_EXECUTABLE), chrome = statSync(chromePath);
+    report.chromeFile = { path: chromePath, uid: chrome.uid, mode: (chrome.mode & 0o7777).toString(8) };
+    assert.equal(chromePath, env.CHROME_EXECUTABLE);
+    accessSync(chromePath, constants.X_OK);
+    // Runner configure-system.sh sets /opt mode 777; verify installed binary content instead.
+    // https://github.com/actions/runner-images/blob/ubuntu24/20261129.29/images/ubuntu/scripts/build/configure-system.sh
+    // Scope dpkg's MD5 integrity record to the binary: the image intentionally removes Chrome's cron file.
+    assertChromePackage(chrome, await run('dpkg-query', ['--admindir=/var/lib/dpkg', '-S', chromePath]),
+      await run('dpkg-query', ['--admindir=/var/lib/dpkg', '--control-show', 'google-chrome-stable', 'md5sums']),
+      await run('md5sum', [chromePath]));
     report.chrome = (await run(env.CHROME_EXECUTABLE, ['--version'])).trim();
     report.flutter = JSON.parse(await run('flutter', ['--version', '--machine'])).frameworkVersion;
     assert.equal(report.flutter, JSON.parse(readFileSync(join(root, 'apps/frontend/.fvmrc'), 'utf8')).flutter);
