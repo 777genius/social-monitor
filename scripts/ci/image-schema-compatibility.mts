@@ -387,6 +387,16 @@ export async function run(o: Options): Promise<Row> {
       system_id: systemId, old: imageBinding(old), target: imageBinding(target), workers, environment: workerEnvironment,
       test_code: { source_sha: code.source_sha, files: code.files } }), true, 300_000);
     const workerFailure = observed.stderr.match(/^image-worker-TEST: ([a-z-]{1,64})\n$/)?.[1];
+    if (observed.code !== 0) for (const [index, w] of workers.entries()) {
+      const ownedWorker = resources.find(r => r.id === w.id);
+      need(ownedWorker, 'worker-container-binding'); inspect(ownedWorker);
+      const logs = docker(['logs', '--tail', '100', String(w.id)], '', true);
+      // Preserve only these owned synthetic workers' bounded streams before
+      // cleanup, without changing the production observer's strict failure.
+      writeFileSync(path.join(root, `worker-${index}-failure.json`), JSON.stringify({
+        status: logs.code, stdout: logs.stdout.slice(-3000), stderr: logs.stderr.slice(-3000),
+      }) + '\n', { flag: 'wx', mode: 0o600 });
+    }
     need(observed.code === 0, workerFailure ?? 'worker-native-observation');
     worker = JSON.parse(observed.stdout);
     need(same(workerProof(worker, old, target, code), workers.map(w => w.id)), 'worker-container-binding');
