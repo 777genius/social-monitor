@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from contract import Denied, canonical
-import image_worker_qualification as q
+import test_image_worker_qualification as q
 from image_test_profile import worker_environment
 
 

@@ -21,7 +21,7 @@ from operator_probe import worker_capability, worker_probe, worker_drain
 from worker_host import SERVICE, WorkerHost
 from image_test_profile import worker_environment, validate_worker_environment
 
-HELPERS = ('image_worker_qualification.py', 'image_test_profile.py', 'operator_probe.py',
+HELPERS = ('test_image_worker_qualification.py', 'image_test_profile.py', 'operator_probe.py',
            'worker_host.py', 'operator_adapter.py', 'operator_config.py', 'contract.py')
 STAGES = ('old', 'new', 'rollback')
 NO_RESTART = {'Name': 'no', 'MaximumRetryCount': 0}

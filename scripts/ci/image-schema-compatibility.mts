@@ -11,7 +11,7 @@ import type { Binding, Manifest, Resource, Row, Role } from './candidate-runtime
 
 const cases = ['old-api', 'retained-old-writer', 'metadata-transitions', 'writer-contention',
   'scoped-roles', 'new-api-and-old-image-rollback', 'paused-worker-bootstrap-and-drain'] as const;
-export const workerHelpers = ['image_worker_qualification.py', 'image_test_profile.py', 'operator_probe.py',
+export const workerHelpers = ['test_image_worker_qualification.py', 'image_test_profile.py', 'operator_probe.py',
   'worker_host.py', 'operator_adapter.py', 'operator_config.py', 'contract.py'] as const;
 const suffix = ['20261130130000_scan_attempt_failure_metadata', '20261204110000_scan_attempt_legacy_metadata_compatibility',
   '20261204120000_reader_preliminary_publications', '20261204121000_reader_preliminary_publication_commands'];
@@ -325,7 +325,7 @@ export async function run(o: Options): Promise<Row> {
     passed.push(cases[4]); stop(oldApi); const newApi = await api('new-api', target.image_id); stop(newApi);
     await api('rollback-api', old.image_id); finished(await launch(old.image_id, 'succeeded', 'rollback-writer'), 'succeeded');
     need(historyNow(target) === after && same(row(), { status: 'SUCCEEDED', metadata: null }), 'rollback-schema-or-data'); passed.push(cases[5]);
-    const helper = path.join(testSource, 'ops/release/hetzner/image_worker_qualification.py');
+    const helper = path.join(testSource, 'ops/release/hetzner/test_image_worker_qualification.py');
     const workerEnvironment = object(JSON.parse(execute('python3', ['-I', '-B', helper, '--environment']).stdout));
     need(Object.entries(workerEnvironment).length <= 64 && Object.entries(workerEnvironment)
       .every(([key, value]) => /^[A-Z0-9_]+$/.test(key) && typeof value === 'string' && value.length <= 4096), 'worker-environment');
