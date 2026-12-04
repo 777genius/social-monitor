@@ -24,7 +24,7 @@ and drained cursors. The code cannot retrieve entries an upstream publisher has 
 completeness.
 
 Resources are bounded by the existing 5 MiB HTTP response limit and 100-item
-page cap, plus 32 feeds, 4096 consumed revisions per feed and 512 KiB serialized
+page cap, plus 36 feeds, 4096 consumed revisions per feed and 512 KiB serialized
 cursor. Reaching a cursor limit refuses advancement with an actionable failure;
 it does not silently discard remaining revisions or commit the validator.
 
