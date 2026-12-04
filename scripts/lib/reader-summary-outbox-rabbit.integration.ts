@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { Client } from 'pg';
 import { runWithTenantDatabaseAccess, defaultPostgresRuntimePoolConfig } from '@social-monitor/platform-persistence';
 import { PrismaEventStoreConnection } from '@social-monitor/platform-events/adapters/prisma';
 import { PrismaCommandOutboxStoreAdapter } from '@social-monitor/platform-queue/adapters/prisma';
@@ -19,27 +20,37 @@ test('API provider creates command in outbox and actual relay reaches reader que
  const env=process.env;env.DATABASE_URL=connectionString;env.POSTGRES_RUNTIME_PROCESS='daily-runner';env.POSTGRES_RUNTIME_POOL_MIN='0';env.POSTGRES_RUNTIME_POOL_MAX='2';env.RABBITMQ_READER_SUMMARY_QUEUE='TEST.reader-summary.execute';env.RABBITMQ_COMMAND_EXCHANGE='TEST.summary.commands';
  const provider=summaryReaderSummaryProviders.find(p=>typeof p==='object' && p!==null && 'provide' in p && p.provide===RequestReaderSummaryUseCase);
  if(provider===undefined || !('useFactory' in provider))throw Error('TEST missing provider');
- const factory=provider.useFactory;const request=await factory({}, {}, {}, {resolve:()=> 'legacy_v2'}, {postgres:defaultPostgresRuntimePoolConfig(connectionString,'daily-runner'),quotaPerHour:5});
+ const factory=provider.useFactory;const request=await factory({}, {}, {}, {resolve:()=> 'jev_primary_v3'}, {postgres:defaultPostgresRuntimePoolConfig(connectionString,'daily-runner'),quotaPerHour:5});
  const channel=new AmqplibRabbitMqChannel({url:process.env.TEST_READER_SUMMARY_AMQP_URL ?? ''});
  const prisma=await PrismaEventStoreConnection.create(defaultPostgresRuntimePoolConfig(connectionString,'daily-runner'));const clock=new SystemClock();
  const summaryPublisher=new RabbitMqQueuePublisher(channel,resolveSummaryRabbitMqJobQueueOptions(env),clock);
  const monitoringPublisher=new RabbitMqQueuePublisher(channel,{exchange:'TEST.monitoring.commands',exchangeType:'direct',durable:true,persistent:true},clock);
  const dispatcher=new CommandOutboxDispatcher(new PrismaCommandOutboxStoreAdapter(prisma),commandRelayPublisher({monitoring:monitoringPublisher,delivery:monitoringPublisher,readerSummary:summaryPublisher}),new CryptoIdGenerator(),clock);
  const reader=new RabbitMqQueueCommandReader(channel,{queue:'TEST.reader-summary.execute'});
+ const admin=new Client({host:socket,user:'postgres',password:'password',database});await admin.connect();
  try{
  const input={tenantId:tenantId(scope.tenantId),workspaceId:workspaceId(scope.workspaceId),scope:{type:'workspace' as const},cadence:'daily' as const,period:{startedAt:new Date('2026-11-30T22:00:00Z'),endedAt:new Date('2026-12-01T22:00:00Z'),timezone:'Europe/Kyiv'},idempotencyKey:'TEST-e2e-'+randomUUID(),correlationId:'TEST-correlation'};
  const created=await runWithTenantDatabaseAccess(scope,()=>request.execute(input));expect(created.ok).toBe(true);if(!created.ok)throw created.error;
+ const waitForDispatch=async()=>{
+  const deadline=Date.now()+5000;
+  while(Date.now()<deadline){
+   const result=await admin.query("SELECT status='PENDING' AND available_at<=clock_timestamp() AND (leased_until IS NULL OR leased_until<=clock_timestamp()) AS ready FROM outbox_events WHERE id=$1::uuid",[created.value.readerSummaryJobId]);
+   if(result.rows[0]?.ready===true)return;
+   await new Promise(resolve=>setTimeout(resolve,20));
+  }
+  throw Error('TEST command did not become dispatchable');
+ };
  const failingDispatcher=new CommandOutboxDispatcher(new PrismaCommandOutboxStoreAdapter(prisma),{publish:async()=>{throw Error('TEST broker unavailable')}},new CryptoIdGenerator(),clock,{retryBaseMs:1,retryMaxMs:1});
  const failed=await failingDispatcher.dispatchBatch(20);expect(failed).toMatchObject({published:0,retrying:1,failed:0});
- await new Promise(resolve=>setTimeout(resolve,30));
+ await waitForDispatch();
  const realStore=new PrismaCommandOutboxStoreAdapter(prisma);
  const crashStore={claimPending:realStore.claimPending.bind(realStore),renewClaims:realStore.renewClaims.bind(realStore),markFailed:realStore.markFailed.bind(realStore),markPublished:async()=>{throw Error('TEST lost DB mark after confirm')}};
- const crashDispatcher=new CommandOutboxDispatcher(crashStore,commandRelayPublisher({monitoring:monitoringPublisher,delivery:monitoringPublisher,readerSummary:summaryPublisher}),new CryptoIdGenerator(),clock,{leaseMs:100});
+ const crashDispatcher=new CommandOutboxDispatcher(crashStore,commandRelayPublisher({monitoring:monitoringPublisher,delivery:monitoringPublisher,readerSummary:summaryPublisher}),new CryptoIdGenerator(),clock,{leaseMs:1000});
  await expect(crashDispatcher.dispatchBatch(20)).rejects.toThrow('TEST lost DB mark after confirm');
- await new Promise(resolve=>setTimeout(resolve,180));
+ await waitForDispatch();
  const sent=await dispatcher.dispatchBatch(20);expect(sent.published).toBe(1);
  const deliveries=await reader.drain({commandType:'reader_summary.job.execute',limit:5});expect(deliveries).toHaveLength(2);
  for(const delivery of deliveries){expect(delivery.command).toMatchObject({commandType:'reader_summary.job.execute',payload:{...scope,readerSummaryJobId:created.value.readerSummaryJobId}});await delivery.ack();}
  expect(await reader.drain({commandType:'reader_summary.job.execute',limit:5})).toHaveLength(0);
- }finally{await channel.close();await prisma.close();await request.onApplicationShutdown()}
+ }finally{await channel.close();await prisma.close();await request.onApplicationShutdown();await admin.end()}
 },30000);

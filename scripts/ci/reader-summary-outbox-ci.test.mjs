@@ -24,3 +24,10 @@ test('mandatory CI gate uses provisioned, pinned isolated fixtures',()=>{inspect
 test('CI gate contract fails if skipped, unpinned, or generation omitted',()=>{
  for(const mutate of [w=>{w.jobs.static_quality.steps=w.jobs.static_quality.steps.filter(s=>s.name!=='Verify isolated reader-summary outbox delivery')},w=>{w.jobs.static_quality.steps.find(s=>s.name==='Verify isolated reader-summary outbox delivery').if=false},w=>{w.jobs.static_quality.steps.find(s=>s.name==='Verify isolated reader-summary outbox delivery').run='npm run check:reader-summary-outbox-integration'},w=>{w.jobs.static_quality.steps=w.jobs.static_quality.steps.filter(s=>s.run!=='npm run prisma:generate')},w=>{const p=w.jobs.static_quality.steps.find(s=>typeof s.run==='string'&&s.run.includes('node --test scripts/ci/check-release-gate-ci.test.mjs'));p.run=p.run.replace('node --test scripts/ci/reader-summary-outbox-ci.test.mjs','')}]){const changed=JSON.parse(JSON.stringify(workflow));mutate(changed);assert.throws(()=>inspect(changed));}
 });
+
+test('reliability and legacy-writer regressions stay in the mandatory isolated gate', () => {
+  for (const suite of ['reader-summary-request-reliability', 'scan-attempt-compatibility']) {
+    assert.ok(runner.includes("'" + suite + "'"));
+    assert.ok(readFileSync('scripts/lib/' + suite + '.integration.ts', 'utf8').includes('test('));
+  }
+});

@@ -20,7 +20,7 @@ test('typed UoW atomically persists ordinary request quota job and command outbo
  const req=(abort:boolean)=>runWithTenantDatabaseAccess({tenantId:t,workspaceId:w},()=>uow.execute(async s=>{const r=await new RequestReaderSummaryUseCase(s.jobs,s.queue,s.quota,{generate:randomUUID},clock).execute(input);return abort&&r.ok?err(new DomainError('operation.conflict','TEST rollback')):r}));
  try{
  expect(await req(true)).toMatchObject({ok:false});let rows=await admin.query('SELECT (SELECT count(*) FROM reader_summary_jobs WHERE tenant_id=$1::uuid) jobs,(SELECT count(*) FROM usage_quota_buckets WHERE tenant_id=$1::uuid) quota,(SELECT count(*) FROM outbox_events WHERE tenant_id=$1::uuid) outbox',[t]);expect(rows.rows[0]).toEqual({jobs:'0',quota:'0',outbox:'0'});
- const wrapper=new TransactionalReaderSummaryRequest(uow,{generate:randomUUID},clock,{resolve:()=> 'legacy_v2'});const submit=()=>runWithTenantDatabaseAccess({tenantId:t,workspaceId:w},()=>wrapper.execute(input));
+ const wrapper=new TransactionalReaderSummaryRequest(uow,{generate:randomUUID},clock,{resolve:()=> 'jev_primary_v3'});const submit=()=>runWithTenantDatabaseAccess({tenantId:t,workspaceId:w},()=>wrapper.execute(input));
  expect(await submit()).toMatchObject({ok:true,value:{created:true}});expect(await submit()).toMatchObject({ok:true,value:{created:false}});
  rows=await admin.query("SELECT (SELECT count(*) FROM reader_summary_jobs WHERE tenant_id=$1::uuid) jobs,(SELECT consumed FROM usage_quota_buckets WHERE tenant_id=$1::uuid) quota,(SELECT count(*) FROM outbox_events WHERE tenant_id=$1::uuid AND message_kind='COMMAND' AND event_type='reader_summary.job.execute') outbox",[t]);expect(rows.rows[0]).toEqual({jobs:'1',quota:1,outbox:'1'});
  }finally{await uow.close();await admin.end()}
@@ -32,7 +32,7 @@ test('workspace outbox cap is atomic under contention and recovers after publica
  const {tenantId,workspaceId}=await import('@social-monitor/shared-kernel');
  const t='dededede-1111-4111-8111-111111111111',w='efefefef-1111-4111-8111-111111111111';const admin=await connect();
  const clock=new FixedClock(new Date('2026-12-02T12:00:00Z'));const uow=await PrismaReaderSummaryRequestUnitOfWork.create(defaultPostgresRuntimePoolConfig(connectionString,'daily-runner'),clock,10,1);
- const wrapper=new TransactionalReaderSummaryRequest(uow,{generate:randomUUID},clock,{resolve:()=> 'legacy_v2'});
+ const wrapper=new TransactionalReaderSummaryRequest(uow,{generate:randomUUID},clock,{resolve:()=> 'jev_primary_v3'});
  const input={tenantId:tenantId(t),workspaceId:workspaceId(w),scope:{type:'workspace' as const},cadence:'daily' as const,period:{startedAt:new Date(grant.start),endedAt:new Date(grant.end),timezone:'Europe/Kyiv'},correlationId:'TEST'};
  const submit=(key:string)=>runWithTenantDatabaseAccess({tenantId:t,workspaceId:w},()=>wrapper.execute({...input,idempotencyKey:key}));
  try{
