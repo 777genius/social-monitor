@@ -58,6 +58,9 @@ outcomes retain `start-intent` and require the existing explicit recovery path.
 Initial admission requires publication tables to be absent before the suffix
 migrations, then present and empty before activating T. Publishing the seven
 editions is a separate authenticated product operation after verified activation.
+Keep the ordinary publication write admission closed through migration and
+partial activation. Verify the actual gateway/client boundary; a source comment
+or an earlier read-only observation is not proof that writes are still closed.
 
 After publication, first use normal authenticated withdraw for every active
 edition and resolve unknown results. Withdraw erases its payload and source
@@ -90,10 +93,29 @@ unchanged identity, complete zero census and no API sessions/transactions.
 Compose restores the normal policy when it creates the old API.
 
 If an exact old API is still present because initial activation never replaced
-it, it needs no stop; publication emptiness still applies. Any ambiguous stop,
-restart, session, payload or cleanup result refuses cutover. A race that becomes
-visible only after API stop leaves that exact API stopped for explicit recovery;
-do not restart or rewrite journal state manually to bypass the refusal.
+it, it needs no stop; publication emptiness still applies. An interrupted API
+replacement retains its original container ID, forward up-intent and known
+created ID in the rollback journal. These facts allow recovery of an absent API
+or the exact target API that was created but never started. Current absence or
+the recorded never-started lifecycle must be observed, together with zero API
+sessions, prepared transactions and publication payloads. Recovery replaces it
+with the old image; it does not start the unfinished target API.
+
+After a complete, receipted T activation, a publication may commit between the
+first zero census and API stop. If the fresh post-stop census proves this case
+and no worker drain or service replacement has begun, the fence records a separate
+restart intent and starts that same exact T API once. It verifies the original
+cohort, target sources/runtime, new API process and readiness, while retaining
+the rejected census and compensation audit. That call still refuses cutover.
+Complete ordinary withdraw/reconciliation after API availability is restored,
+then request rollback again; a new bounded fence attempt must recheck emptiness.
+
+An uncertain start result is re-observed through the same recovery path without
+another start. Unknown stop/census results, exit 137, changed identity or runtime,
+and already-started rollback effects never authorize this compensation. The
+complete-activation receipt is required; this is not a way to resume an unknown
+partial rollout. Do not restart containers or rewrite journals manually to
+bypass a refusal.
 
 The native worker case uses empty work. It does not establish erasure of seven
 nonempty real editions. The post-publication withdraw, complete census and API

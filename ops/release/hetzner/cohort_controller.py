@@ -661,6 +661,8 @@ class CohortRelease:
             if recovered:
                 tx['drain_proof'] = previous_tx['drain_proof']
                 tx['up_intents'] = {s: time.time_ns() for s in TARGETS if s not in targets}
+            from exact_d5_target_rollback import retain_api_replacement
+            retain_api_replacement(tx, previous_tx, admission)
             atomic(path, tx)
         self.core.retained_database(admission, tx['database'])
         targets, values = self.publication_rollback_fence(tx, admission, targets, values, prepare=True)

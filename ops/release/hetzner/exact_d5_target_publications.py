@@ -81,6 +81,8 @@ def empty(core, *, absent=False, stopped_api=False):
     def refuse(code, kind):
         error = Denied(code)
         error.publication_diagnostic = {'kind': kind, 'observation': value}
+        if quiescence is not None:
+            error.publication_diagnostic['quiescence_sha256'] = digest(quiescence)
         raise error
     if value['tables'] != 0 and any(value[k] != 0 for k in
             ('active', 'payloads', 'source_references', 'prepared_transactions')):

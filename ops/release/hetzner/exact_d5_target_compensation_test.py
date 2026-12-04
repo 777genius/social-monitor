@@ -1,0 +1,298 @@
+"""Journaled availability compensation; Docker/SQL transport is synthetic only."""
+import copy
+from datetime import datetime, timezone
+import itertools
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from cohort_controller import CohortRelease
+from cohort_host import TARGETS
+from contract import Denied, atomic, read_json
+from frontend_host import MOUNTS
+import exact_d5_target_policy as policy
+import exact_d5_target_publications as publications
+import exact_d5_target_rollback as rollback
+
+
+def timestamp(ns):
+    return datetime.fromtimestamp(ns / 1_000_000_000, timezone.utc).isoformat()
+
+
+class CompensationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.serial = 0
+        self.clock = itertools.count(1_797_000_000_000_000_000, 1_000_000_000)
+        clock = patch.object(rollback.time, 'time_ns', side_effect=lambda: next(self.clock))
+        clock.start(); self.addCleanup(clock.stop)
+        sql = patch.object(publications.IdentityLease, 'command', side_effect=self.observation)
+        sql.start(); self.addCleanup(sql.stop)
+        self.reset()
+
+    def reset(self):
+        self.serial += 1
+        core = Mock(); core.state = Path(self.tmp.name) / str(self.serial)
+        core.c = {'backup_identity': {'system_identifier': '1111111111111111111'}}
+        core.binding.side_effect = lambda admission: dict(policy.TARGET_BINDING)
+        self.cohort = CohortRelease(core, Mock())
+        for family in ('transactions', 'receipts'):
+            (self.cohort.root / family).mkdir(parents=True, mode=0o700)
+        self.key = policy.TARGET_BINDING['sha'] + '-' + policy.TARGET_BINDING['ci_run_id']
+        self.path = self.cohort.path('transactions', self.key)
+        self.receipt_path = self.cohort.path('receipts', self.key)
+        sources = {target: '/synthetic/frontend/' + str(index) for index, target in enumerate(MOUNTS)}
+        self.values = {}
+        for index, service in enumerate(TARGETS, 1):
+            image = 'sha256:' + 'f' * 64 if service == 'frontend' else policy.TARGET_BINDING['image_id']
+            self.values[service] = {
+                'Id': str(index) * 64, 'Image': image, 'RestartCount': 4 if service == 'api' else 0,
+                'Config': {'Image': image, 'Labels': {}, 'Env': ['MODE=fixture']},
+                'HostConfig': {'RestartPolicy': {'Name': 'unless-stopped', 'MaximumRetryCount': 0},
+                               'OomKillDisable': None},
+                'Mounts': [{'Type': 'bind', 'RW': False, 'Destination': target, 'Source': source}
+                           for target, source in sources.items()] if service == 'frontend' else [],
+                'State': {'Pid': index + 100, 'StartedAt': '2026-01-01T00:00:00Z',
+                    'FinishedAt': '0001-01-01T00:00:00Z', 'Running': True, 'Restarting': False,
+                    'Status': 'running', 'ExitCode': 0, 'OOMKilled': False},
+            }
+        self.targets = {service: {'id': value['Id'], 'image': value['Image'], 'running': True}
+                        for service, value in self.values.items()}
+        self.admission = {**policy.TARGET_BINDING,
+            'previous_container_ids': {service: 'a' * 64 for service in TARGETS},
+            'runtime_sha256': {service: self.cohort.policy(value, service)
+                               for service, value in self.values.items()},
+            'restart_policy': copy.deepcopy(self.values['jev-intelligence-worker']['HostConfig']['RestartPolicy']),
+            'snapshot_sha256': 'sha256:' + 'b' * 64, 'compose_hash': 'sha256:' + 'c' * 64,
+            'desired_sources': sources}
+        self.tx = {'direction': 'rollback', 'phase': 'restart-policy', 'outcome': None,
+                   'origin_ids': {service: value['id'] for service, value in self.targets.items()}}
+        receipt = {'schema': 'social-monitor-cohort-release-receipt-v1', **policy.TARGET_BINDING,
+            'outcome': 'activated', 'scope': list(TARGETS), 'target_container_ids': self.tx['origin_ids'],
+            'active_image_ids': {service: value['image'] for service, value in self.targets.items()},
+            'active_sources': sources, **{name: self.admission[name] for name in
+                ('runtime_sha256', 'snapshot_sha256', 'compose_hash')}}
+        atomic(self.receipt_path, receipt, immutable=True); atomic(self.path, self.tx)
+        self.cohort.observe = Mock(side_effect=lambda *a, **kw: ({}, copy.deepcopy(self.targets), copy.deepcopy(self.values)))
+        self.cohort.seal = Mock()
+        core.host.probe.return_value = True
+        core.host.docker.side_effect = self.docker
+        self.payload = 0; self.race = True; self.start_fault = None
+        self.after_stop = lambda: None; self.after_start = lambda: None
+        self.census_fault = None; self.census_changes = {}; self.snapshots = 0
+
+    def observation(self, *args, **kwargs):
+        self.snapshots += 1
+        stopped = not self.values['api']['State']['Running']
+        if stopped and self.census_fault:
+            raise self.census_fault
+        value = {'version': 1, 'system_identifier': '1111111111111111111', 'database': 'social_monitor',
+            'port': '5432', 'observer_role': 'postgres', 'complete_visibility': True, 'read_only': True,
+            'snapshot': f'{self.snapshots}:{self.snapshots + 1}:', 'observed_at': '2026-12-04T19:00:00Z',
+            'tables': 2, 'active': self.payload, 'payloads': self.payload, 'source_references': self.payload,
+            'api_sessions': 0 if stopped else 1, 'prepared_transactions': 0}
+        if stopped: value.update(self.census_changes)
+        return json.dumps(value)
+
+    def prepare(self):
+        return self.cohort.publication_rollback_fence(self.tx, self.admission,
+            copy.deepcopy(self.targets), copy.deepcopy(self.values), prepare=True)
+
+    def commands(self):
+        return [call.args[0] for call in self.cohort.core.host.docker.call_args_list]
+
+    def denied(self):
+        with self.assertRaises(Denied) as error: self.prepare()
+        return error.exception
+
+    def docker(self, *args):
+        saved = read_json(self.path)['publication_fence']
+        value = self.values['api']
+        if args[0] == 'stop':
+            self.assertEqual(args, ('stop', '--time', '60', value['Id']))
+            self.assertEqual(saved['mode'], 'stop-intent')
+            value['State'].update(Running=False, Status='exited', ExitCode=143, Pid=0,
+                FinishedAt=timestamp(saved['intent_ns'] + 100_000_000))
+            self.targets['api']['running'] = False
+            if self.race: self.payload = 1
+            self.after_stop()
+        else:
+            self.assertEqual(args, ('start', value['Id']))
+            self.assertEqual(saved['mode'], 'restart-intent')
+            self.assertEqual(saved['rejected_census']['payloads'], 1)
+            if self.start_fault == 'before-start': raise Denied('host-command-failed')
+            # Explicit Docker start resets RestartCount; FinishedAt may remain.
+            value['RestartCount'] = 0
+            value['State'].update(Running=True, Status='running', Pid=501, ExitCode=0,
+                StartedAt=timestamp(saved['restart_intent_ns'] + 100_000_000))
+            self.targets['api']['running'] = True
+            self.after_start()
+            if self.start_fault == 'lost-ack': raise Denied('host-command-failed')
+
+    def test_known_race_restores_exact_api_once_and_rejects_this_cutover(self):
+        other = copy.deepcopy({key: value for key, value in self.values.items() if key != 'api'})
+        error = self.denied()
+        saved = read_json(self.path)
+        self.assertEqual(self.commands(), ['stop', 'start'])
+        self.assertEqual(saved['publication_fence']['mode'], 'compensated')
+        self.assertEqual(saved['publication_fence_aborts'], [saved['publication_fence']])
+        self.assertEqual(saved['publication_fence']['rejected_census']['payloads'], 1)
+        self.assertTrue(saved['publication_fence']['quiescence_sha256'].startswith('sha256:'))
+        self.assertEqual(error.publication_diagnostic['kind'], 'publication-rollback-compensated')
+        self.assertEqual(saved['phase'], 'restart-policy'); self.assertIsNone(saved['outcome'])
+        self.assertNotIn('drain', saved); self.assertNotIn('up_intents', saved)
+        self.assertEqual(other, {key: value for key, value in self.values.items() if key != 'api'})
+        self.cohort.core.host.probe.assert_called_once_with(policy.TARGET_BINDING['image_id'], policy.TARGET_BINDING['sha'])
+        self.cohort.seal.assert_any_call(self.admission, rollback=True)
+        self.cohort.seal.assert_any_call(self.admission)
+
+    def test_next_attempt_waits_for_withdrawal_and_preserves_abort_audit(self):
+        self.denied(); first = copy.deepcopy(read_json(self.path)['publication_fence'])
+        self.tx = read_json(self.path)
+        self.denied()
+        self.assertEqual(self.commands(), ['stop', 'start'])
+        self.payload = 0; self.race = False
+        self.tx = read_json(self.path)
+        self.prepare()
+        saved = read_json(self.path)
+        self.assertEqual(self.commands(), ['stop', 'start', 'stop'])
+        self.assertEqual(saved['publication_fence']['mode'], 'stopped')
+        self.assertGreater(saved['publication_fence']['intent_ns'], first['restart_intent_ns'])
+        self.assertEqual(saved['publication_fence_aborts'], [first])
+
+    def test_start_lost_ack_replay_observes_and_never_starts_twice(self):
+        self.start_fault = 'lost-ack'; self.denied()
+        self.tx = read_json(self.path)
+        self.assertEqual(self.tx['publication_fence']['mode'], 'restart-intent')
+        error = self.denied()
+        self.assertEqual(self.commands(), ['stop', 'start'])
+        self.assertEqual(error.publication_diagnostic['kind'], 'publication-rollback-compensated')
+        self.assertEqual(read_json(self.path)['publication_fence']['mode'], 'compensated')
+
+    def test_unobserved_start_is_not_retried(self):
+        self.start_fault = 'before-start'; self.denied()
+        self.tx = read_json(self.path); self.start_fault = None
+        self.denied()
+        self.assertEqual(self.commands(), ['stop', 'start'])
+        self.assertEqual(read_json(self.path)['publication_fence']['mode'], 'restart-intent')
+        self.cohort.core.host.probe.assert_not_called()
+
+    def test_readiness_wait_is_observation_only(self):
+        self.cohort.core.host.probe.return_value = False
+        self.denied(); self.assertEqual(self.commands(), ['stop', 'start'])
+        self.tx = read_json(self.path)
+        self.cohort.core.host.probe.return_value = True
+        self.denied()
+        self.assertEqual(self.commands(), ['stop', 'start'])
+        self.assertEqual(read_json(self.path)['publication_fence']['mode'], 'compensated')
+
+    def test_worker_effects_or_changed_other_container_never_authorize_start(self):
+        for fault in ('phase', 'drain', 'up_intents', 'other-id', 'other-process', 'other-config'):
+            with self.subTest(fault=fault):
+                self.reset()
+                def change():
+                    if fault == 'phase': self.tx['phase'] = 'starting'
+                    elif fault in ('drain', 'up_intents'): self.tx[fault] = {}
+                    elif fault == 'other-id': self.values['frontend']['Id'] = 'e' * 64
+                    elif fault == 'other-process': self.values['frontend']['State']['Pid'] += 1
+                    else: self.values['frontend']['Config']['Env'] = ['MODE=changed']
+                self.after_stop = change
+                self.denied(); self.assertEqual(self.commands(), ['stop'])
+
+    def test_config_source_or_seal_drift_denies_start(self):
+        for fault in ('api-config', 'frontend-source', 'target-seal', 'rollback-seal'):
+            with self.subTest(fault=fault):
+                self.reset()
+                if fault == 'api-config':
+                    self.after_stop = lambda: self.values['api']['Config'].update(Env=['MODE=changed'])
+                elif fault == 'frontend-source':
+                    self.values['frontend']['Mounts'][0]['Source'] = '/synthetic/wrong-release'
+                else:
+                    def seal(admission, rollback=False):
+                        if rollback == (fault == 'rollback-seal'): raise Denied('cohort-frontend-tree-changed')
+                    self.cohort.seal.side_effect = seal
+                self.denied()
+                self.assertEqual(self.commands(), [] if fault == 'rollback-seal' else ['stop'])
+
+    def test_preexisting_other_runtime_drift_is_not_an_accepted_compensation_baseline(self):
+        for service, field in (('jev-intelligence-worker', 'Env'), ('frontend', 'Env'),
+                               ('jev-intelligence-worker', 'RestartPolicy')):
+            with self.subTest(service=service, field=field):
+                self.reset()
+                if field == 'Env':
+                    self.values[service]['Config']['Env'] = ['MODE=changed-before-rollback']
+                else:
+                    self.values[service]['HostConfig']['RestartPolicy'] = {'Name': 'no', 'MaximumRetryCount': 0}
+                self.denied()
+                self.assertEqual(self.commands(), ['stop'])
+                self.assertNotIn('publication_fence_aborts', read_json(self.path))
+
+    def test_new_process_must_be_stable_across_actual_probe_seam(self):
+        for fault in ('pid', 'restart-count', 'api-config', 'other-process', 'target-seal-after-probe'):
+            with self.subTest(fault=fault):
+                self.reset()
+                def probe(*args):
+                    if fault == 'pid': self.values['api']['State']['Pid'] += 1
+                    elif fault == 'restart-count': self.values['api']['RestartCount'] += 1
+                    elif fault == 'api-config': self.values['api']['Config']['Env'] = ['MODE=changed']
+                    elif fault == 'other-process': self.values['frontend']['State']['Pid'] += 1
+                    else: self.cohort.seal.side_effect = Denied('cohort-frontend-tree-changed')
+                    return True
+                self.cohort.core.host.probe.side_effect = probe
+                self.denied()
+                self.assertEqual(self.commands(), ['stop', 'start'])
+                self.assertEqual(read_json(self.path)['publication_fence']['mode'], 'restart-intent')
+                self.assertNotIn('publication_fence_aborts', read_json(self.path))
+
+    def test_compensation_attempt_limit_refuses_before_another_stop(self):
+        self.tx['publication_fence_aborts'] = [{} for _ in range(100)]
+        self.denied(); self.assertEqual(self.commands(), [])
+
+    def test_changed_or_unproved_started_process_never_completes_compensation(self):
+        for fault in ('id', 'image', 'old-start', 'zero-pid', 'oom', 'policy-restart'):
+            with self.subTest(fault=fault):
+                self.reset()
+                def change():
+                    value = self.values['api']
+                    if fault == 'id': value['Id'] = 'd' * 64
+                    elif fault == 'image': value['Image'] = policy.OLD_IMAGE
+                    elif fault == 'old-start': value['State']['StartedAt'] = '2026-01-01T00:00:00Z'
+                    elif fault == 'zero-pid': value['State']['Pid'] = 0
+                    elif fault == 'oom': value['State']['OOMKilled'] = True
+                    else: value['RestartCount'] = 1
+                self.after_start = change
+                self.denied(); self.tx = read_json(self.path); self.denied()
+                self.assertEqual(self.commands(), ['stop', 'start'])
+                self.assertEqual(read_json(self.path)['publication_fence']['mode'], 'restart-intent')
+
+    def test_missing_or_mismatched_forward_receipt_denies_compensation(self):
+        for fault in ('missing', 'outcome', 'binding', 'container', 'runtime', 'source', 'snapshot'):
+            with self.subTest(fault=fault):
+                self.reset(); receipt = read_json(self.receipt_path)
+                if fault == 'missing': self.receipt_path.unlink()
+                else:
+                    if fault == 'outcome': receipt['outcome'] = 'rolled-back'
+                    elif fault == 'binding': receipt['sha'] = 'a' * 40
+                    elif fault == 'container': receipt['target_container_ids']['api'] = 'a' * 64
+                    elif fault == 'runtime': receipt['runtime_sha256']['api'] = 'sha256:' + 'e' * 64
+                    elif fault == 'source': receipt['active_sources'] = {}
+                    else: receipt['snapshot_sha256'] = 'sha256:' + 'e' * 64
+                    atomic(self.receipt_path, receipt)
+                self.denied(); self.assertEqual(self.commands(), ['stop'])
+
+    def test_uncertain_stop_or_census_never_authorizes_start(self):
+        for fault in ('137', 'oom', 'restart', 'unknown-census', 'sessions', 'prepared', 'hidden-counts'):
+            with self.subTest(fault=fault):
+                self.reset()
+                def change():
+                    if fault == '137': self.values['api']['State']['ExitCode'] = 137
+                    elif fault == 'oom': self.values['api']['State']['OOMKilled'] = True
+                    elif fault == 'restart': self.values['api']['RestartCount'] += 1
+                    elif fault == 'unknown-census': self.census_fault = Denied('database-evidence')
+                    elif fault == 'sessions': self.census_changes['api_sessions'] = 1
+                    elif fault == 'prepared': self.census_changes['prepared_transactions'] = 1
+                    else: self.census_changes['complete_visibility'] = False
+                self.after_stop = change
+                self.denied(); self.assertEqual(self.commands(), ['stop'])
