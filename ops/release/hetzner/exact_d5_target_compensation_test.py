@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 from cohort_controller import CohortRelease
 from cohort_host import TARGETS
-from contract import Denied, atomic, read_json
+from contract import Denied, atomic, digest, read_json
 from frontend_host import MOUNTS
 import exact_d5_target_policy as policy
 import exact_d5_target_publications as publications
@@ -118,6 +118,11 @@ class CompensationTests(unittest.TestCase):
             self.targets['api']['running'] = False
             if self.race: self.payload = 1
             self.after_stop()
+        elif args[0] == 'update':
+            self.assertEqual(args, ('update', '--restart=no', value['Id']))
+            self.assertEqual(saved['mode'], 'terminal-intent')
+            self.assertFalse(value['State']['Running'])
+            value['HostConfig']['RestartPolicy'] = {'Name': 'no', 'MaximumRetryCount': 0}
         else:
             self.assertEqual(args, ('start', value['Id']))
             self.assertEqual(saved['mode'], 'restart-intent')
@@ -161,6 +166,120 @@ class CompensationTests(unittest.TestCase):
         self.assertEqual(saved['publication_fence']['mode'], 'stopped')
         self.assertGreater(saved['publication_fence']['intent_ns'], first['restart_intent_ns'])
         self.assertEqual(saved['publication_fence_aborts'], [first])
+
+    def test_completed_compensation_allows_fresh_fence_after_normal_restart(self):
+        for restart_count in (0, 1):
+            with self.subTest(restart_count=restart_count):
+                self.reset(); self.denied()
+                first = copy.deepcopy(read_json(self.path)['publication_fence'])
+                started = timestamp(first['compensated_at_ns'] + 100_000_000)
+                self.values['api']['State'].update(Pid=601, StartedAt=started)
+                self.values['api']['RestartCount'] = restart_count
+                if restart_count:
+                    self.values['frontend']['State'].update(Pid=602, StartedAt=started)
+                    self.values['frontend']['RestartCount'] = 1
+                self.tx = read_json(self.path); self.denied()
+                self.assertEqual(self.commands(), ['stop', 'start'])
+                self.assertEqual(read_json(self.path)['publication_fence'], first)
+                self.payload = 0; self.race = False
+                self.tx = read_json(self.path); self.prepare()
+                saved = read_json(self.path)
+                self.assertEqual(self.commands(), ['stop', 'start', 'stop'])
+                self.assertEqual(saved['publication_fence']['mode'], 'stopped')
+                self.assertEqual(saved['publication_fence']['started_at_sha256'], digest(started))
+                self.assertEqual(saved['publication_fence']['restart_count'], restart_count)
+                self.assertEqual(saved['publication_fence_aborts'], [first])
+
+    def test_completed_compensation_allows_existing_terminal_recovery(self):
+        self.denied(); first = copy.deepcopy(read_json(self.path)['publication_fence'])
+        self.values['api']['State'].update(Running=False, Status='exited', ExitCode=0, Pid=0,
+            FinishedAt=timestamp(first['compensated_at_ns'] + 100_000_000))
+        self.targets['api']['running'] = False
+        self.payload = 0; self.race = False
+        self.cohort.core.host.probe.reset_mock()
+        self.tx = read_json(self.path); self.prepare()
+        saved = read_json(self.path)
+        self.assertEqual(self.commands(), ['stop', 'start', 'update'])
+        self.assertEqual(saved['publication_fence']['mode'], 'terminal-recovery')
+        self.assertEqual(saved['publication_fence_aborts'], [first])
+        self.cohort.core.host.probe.assert_not_called()
+        self.tx = saved; self.prepare()
+        self.assertEqual(self.commands(), ['stop', 'start', 'update'])
+
+    def test_fresh_fence_rechecks_current_cohort_receipt_and_abort_history(self):
+        for fault in ('api-config', 'worker-policy', 'source', 'other-id', 'effects', 'receipt', 'history'):
+            with self.subTest(fault=fault):
+                self.reset(); self.denied()
+                self.tx = read_json(self.path)
+                first = copy.deepcopy(self.tx['publication_fence'])
+                self.payload = 0; self.race = False
+                if fault == 'api-config': self.values['api']['Config']['Env'] = ['MODE=changed']
+                elif fault == 'worker-policy':
+                    self.values['jev-intelligence-worker']['HostConfig']['RestartPolicy'] = {'Name': 'no', 'MaximumRetryCount': 0}
+                elif fault == 'source': self.values['frontend']['Mounts'][0]['Source'] = '/synthetic/wrong-release'
+                elif fault == 'other-id':
+                    self.values['frontend']['Id'] = self.targets['frontend']['id'] = 'e' * 64
+                elif fault == 'effects': self.tx['drain'] = {}
+                elif fault == 'receipt': self.receipt_path.unlink()
+                else: self.tx['publication_fence_aborts'][-1]['resumed_process']['pid'] += 1
+                self.denied()
+                self.assertEqual(self.commands(), ['stop', 'start'])
+                self.assertEqual(read_json(self.path)['publication_fence'], first)
+
+    def test_fresh_running_fence_requires_current_process_stability_and_readiness(self):
+        for fault in ('pid', 'other-process', 'readiness'):
+            with self.subTest(fault=fault):
+                self.reset(); self.denied()
+                self.tx = read_json(self.path)
+                first = copy.deepcopy(self.tx['publication_fence'])
+                self.payload = 0; self.race = False
+                def probe(*args):
+                    if fault != 'readiness':
+                        self.values['api' if fault == 'pid' else 'frontend']['State']['Pid'] += 1
+                    return fault != 'readiness'
+                self.cohort.core.host.probe.side_effect = probe
+                self.denied()
+                self.assertEqual(self.commands(), ['stop', 'start'])
+                self.assertEqual(read_json(self.path)['publication_fence_aborts'], [first])
+
+    def test_fresh_terminal_fence_requires_stable_terminal_state_and_empty_census(self):
+        for fault in ('shape', 'process-drift', 'payload'):
+            with self.subTest(fault=fault):
+                self.reset(); self.denied()
+                self.tx = read_json(self.path)
+                first = copy.deepcopy(self.tx['publication_fence'])
+                self.values['api']['State'].update(Running=False, Status='exited', ExitCode=0, Pid=0,
+                    FinishedAt=timestamp(first['compensated_at_ns'] + 100_000_000))
+                self.targets['api']['running'] = False
+                self.payload = 1 if fault == 'payload' else 0
+                if fault == 'shape': self.values['api']['State']['Status'] = 'dead'
+                elif fault == 'process-drift':
+                    observations = 0
+                    def observe(*args, **kwargs):
+                        nonlocal observations
+                        observations += 1
+                        if observations == 2:
+                            self.values['api']['State']['FinishedAt'] = timestamp(first['compensated_at_ns'] + 200_000_000)
+                        return {}, copy.deepcopy(self.targets), copy.deepcopy(self.values)
+                    self.cohort.observe.side_effect = observe
+                self.cohort.core.host.probe.reset_mock()
+                self.denied()
+                self.assertEqual(self.commands(), ['stop', 'start'])
+                self.assertEqual(read_json(self.path)['publication_fence_aborts'], [first])
+                self.cohort.core.host.probe.assert_not_called()
+
+    def test_unresolved_restart_intent_keeps_its_original_process_guards(self):
+        for fault in ('policy-restart', 'other-process'):
+            with self.subTest(fault=fault):
+                self.reset(); self.start_fault = 'lost-ack'; self.denied()
+                self.tx = read_json(self.path)
+                self.payload = 0; self.race = False
+                if fault == 'policy-restart': self.values['api']['RestartCount'] = 1
+                else: self.values['frontend']['State']['Pid'] += 1
+                self.denied()
+                self.assertEqual(self.commands(), ['stop', 'start'])
+                self.assertEqual(read_json(self.path)['publication_fence']['mode'], 'restart-intent')
+                self.assertNotIn('publication_fence_aborts', read_json(self.path))
 
     def test_start_lost_ack_replay_observes_and_never_starts_twice(self):
         self.start_fault = 'lost-ack'; self.denied()

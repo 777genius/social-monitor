@@ -48,23 +48,25 @@ def _never_started(value, fence):
             'exact-transition-outcome-uncertain')
 
 
-def _other_processes(values):
-    """No payload/config bytes enter the journal; bind the untouched cohort."""
-    return digest({service: {'id': value['Id'], 'image': value['Image'],
+def _process(value):
+    return {'id': value['Id'], 'image': value['Image'],
         'runtime': {name: value.get(name) for name in ('Config', 'HostConfig', 'Mounts')},
         'restart_count': value['RestartCount'],
         'lifecycle': {name: value['State'].get(name) for name in
             ('Pid', 'StartedAt', 'FinishedAt', 'Running', 'Restarting', 'Status', 'ExitCode', 'OOMKilled')}}
-        for service, value in values.items() if service != 'api'})
 
 
-def _before_compensation(cohort, tx, admission, targets, values, fence):
+def _other_processes(values):
+    """No payload/config bytes enter the journal; bind the untouched cohort."""
+    return digest({service: _process(value) for service, value in values.items() if service != 'api'})
+
+
+def _current_cohort(cohort, tx, admission, targets, values):
     require(tx.get('phase') == 'restart-policy' and tx.get('outcome') is None
             and not any(name in tx for name in
                 ('drain', 'drain_proof', 'signal_attempts', 'up_intents', 'created_ids', 'finished_at_ns'))
             and set(targets) == set(values) == set(TARGETS)
             and tx.get('origin_ids') == {service: value['id'] for service, value in targets.items()}
-            and _other_processes(values) == fence.get('other_processes_sha256')
             and all(cohort.policy(values[service], service) == admission['runtime_sha256'][service]
                     for service in TARGETS)
             and values[SERVICE]['HostConfig']['RestartPolicy'] == admission['restart_policy'],
@@ -82,6 +84,12 @@ def _before_compensation(cohort, tx, admission, targets, values, fence):
                 ('runtime_sha256', 'snapshot_sha256', 'compose_hash'))
             and receipt.get('active_sources') == admission['desired_sources']
             and cohort.desired_frontend(values['frontend'], admission['desired_sources']),
+            'exact-transition-outcome-uncertain')
+
+
+def _before_compensation(cohort, tx, admission, targets, values, fence):
+    _current_cohort(cohort, tx, admission, targets, values)
+    require(_other_processes(values) == fence.get('other_processes_sha256'),
             'exact-transition-outcome-uncertain')
 
 
@@ -106,8 +114,6 @@ def _compensation_ready(cohort, tx, admission, fence):
     _, targets, values = cohort.observe(admission, check_runtime=False)
     _before_compensation(cohort, tx, admission, targets, values, fence)
     process = _restarted(values['api'], fence)
-    if fence['mode'] == 'compensated':
-        require(process == fence['resumed_process'], 'exact-transition-outcome-uncertain')
     cohort.seal(admission)
     require(cohort.core.host.probe(policy.TARGET_BINDING['image_id'], policy.TARGET_BINDING['sha']) is True,
             'exact-transition-outcome-uncertain')
@@ -116,6 +122,30 @@ def _compensation_ready(cohort, tx, admission, fence):
     require(_restarted(observed['api'], fence) == process, 'exact-transition-outcome-uncertain')
     cohort.seal(admission)
     return process, checked, observed
+
+
+def _next_fence_ready(cohort, tx, admission):
+    """A completed abort is audit history, not a lifetime process identity pin."""
+    _, targets, values = cohort.observe(admission, check_runtime=False)
+    _current_cohort(cohort, tx, admission, targets, values)
+    state = values['api']['State']
+    require(type(state['Running']) is bool and state.get('Restarting') is False,
+            'exact-transition-outcome-uncertain')
+    if not state['Running']:
+        require(state.get('Status') == 'exited' and type(state.get('ExitCode')) is int
+                and type(state.get('OOMKilled')) is bool
+                and not state['FinishedAt'].startswith('0001-'), 'exact-transition-outcome-uncertain')
+    processes = digest({service: _process(value) for service, value in values.items()})
+    cohort.seal(admission)
+    if state['Running']:
+        require(cohort.core.host.probe(policy.TARGET_BINDING['image_id'], policy.TARGET_BINDING['sha']) is True,
+                'exact-transition-outcome-uncertain')
+    _, checked, observed = cohort.observe(admission, check_runtime=False)
+    _current_cohort(cohort, tx, admission, checked, observed)
+    require(digest({service: _process(value) for service, value in observed.items()}) == processes,
+            'exact-transition-outcome-uncertain')
+    cohort.seal(admission)
+    return checked, observed
 
 
 def _finish_compensation(cohort, key, tx, admission, fence):
@@ -191,10 +221,10 @@ def prepare(cohort, key, tx, admission, targets, values):
     if fence is not None and fence['mode'] in ('restart-intent', 'compensated'):
         if fence['mode'] == 'restart-intent':
             _finish_compensation(cohort, key, tx, admission, fence)
-        _, targets, values = _compensation_ready(cohort, tx, admission, fence)
         history = tx.get('publication_fence_aborts')
         require(isinstance(history, list) and history and history[-1] == fence
                 and len(history) < 100, 'cohort-transaction-state')
+        targets, values = _next_fence_ready(cohort, tx, admission)
         publications.empty(cohort.core)
         api = targets['api']
         fence = None

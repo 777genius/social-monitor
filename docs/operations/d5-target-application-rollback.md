@@ -5,7 +5,18 @@ profile. Its recovery retains the expanded schema and committed database writes;
 it does not restore a database backup. The historical restore observer and
 journals retain their original meaning and behavior.
 
-## Immutable application inputs
+## Dependency repair requires a new target qualification
+
+The latest security gate found the vulnerable `test-exclude` / `glob` chain in
+T3. Its compatible dependency repair changes the application image. The inputs
+below record the previously prepared T3 profile; they do not authorize a new
+activation. After the protected preparatory merge, bind this finite profile to
+the resulting target, its own main CI/candidate, reviewed source delta and a new
+genuine-old-image TEST receipt. Historical T3 proof cannot qualify the new image.
+Reconcile any actually started T3-specific transition before retargeting, keeping
+its existing journals. See #831 for the current release order.
+
+## Previously prepared application inputs (pending replacement)
 
 - Base: `d5e94b4264112583235b42fe2fd9fa1450b2af50`, actual local image
   `sha256:f4a44bf2d51cd6a241b4df9d2b6062a453c0e3b1c4fb89431a232bb6d7a5da59`.
@@ -44,14 +55,22 @@ Do not manufacture review fields from CI success.
 
 Use the separately reviewed exact-file operator upgrade procedure with before
 and after hashes. `install.py` remains bootstrap-only. Preserve all admissions,
-journals, backups, receipts and previous review/proof files. Keep main at T through initial activation;
-merge the reviewed R normally only afterwards. No new transport is introduced.
+journals, backups, receipts and previous review/proof files. Keep main at T until
+its terminal activation receipt is recorded and its initial observation is
+accepted. Keep main at T while the observation is pending or rejected. Merge
+the reviewed R normally only after both conditions hold. No new transport is
+introduced.
 
 Existing current-main, full CI, archive, latch, backup, runtime-root, worker pause,
 writer/unit, snapshot, role and replay checks still apply. The new migration
 journal has its own schema and `rollback_qualification` field; it never labels
 native image qualification as a database restore proof. Unknown migration
 outcomes retain `start-intent` and require the existing explicit recovery path.
+
+After the migration journal reaches `migrated`, resume interrupted activation
+with `cohort-migration-activate T CI_RUN`. This reuses the saved admission and its
+original per-service base revisions. Initial admission remains restricted to the
+original D5 images; repeating it is not the partial-activation recovery path.
 
 ## Publication-safe rollback
 
