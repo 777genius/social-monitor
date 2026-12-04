@@ -1,5 +1,21 @@
 # Hetzner release controller
 
+The protected `Hetzner release` workflow exposes explicit migration phases.
+After separately qualifying/installing the operator for the exact application
+target, dispatch `migration-prepare`, `migration-run`, then `migration-activate`
+with that target's successful main-push `ci_run_id`. Preparation stages the
+immutable candidates; each dispatch invokes one journal-bound phase. Forward
+actions retain current-main, complete CI, candidate and host checks.
+
+A lost or malformed response is unknown. Inspect the same retained journal;
+never repeat `migration-run` blindly. The recovery-only actions
+`migration-recover`, `migration-cancel` and `migration-rollback` use the original
+`ci_run_id` and original target SHA in `rollback_sha`. They use the existing
+protected recovery job and exact host journal, without downloading expired
+candidates or authorizing a new migration. Cancel applies only before start;
+recover quiesces an interrupted runner; rollback retains the expanded schema.
+Host phase, publication-erasure and application rollback checks still apply.
+
 The original API-only controller below remains available. The coordinated cohort
 lane adds API, Jev worker and public/admin frontend activation with a shared
 journal and rollback. It does not update the X collector or posts-only collector.

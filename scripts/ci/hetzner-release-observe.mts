@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { ClientError, command, runnerConfig, sshTransport, validateManifest } from './hetzner-release-client.mjs';
+import type { MigrationRecoveryAction } from './hetzner-release-migration.mts';
 import type { Manifest, Transport, TransportResult } from './hetzner-release-client.mjs';
 import type { Authority, FrontendAuthority, Get, Trigger } from './hetzner-release-authority.mjs';
 
@@ -19,6 +20,8 @@ const D: typeof import('./hetzner-release-host-denials.mts') =
   createRequire(resolve('scripts/ci/hetzner-release-observe.mts'))('./hetzner-release-host-denials.mts');
 const P: typeof import('./hetzner-release-preflight.mts') =
   createRequire(resolve('scripts/ci/hetzner-release-observe.mts'))('./hetzner-release-preflight.mts');
+const M: typeof import('./hetzner-release-migration.mts') =
+  createRequire(resolve('scripts/ci/hetzner-release-observe.mts'))('./hetzner-release-migration.mts');
 const MACHINE = 'b28fc7b17042414386eb9b114046e50c';
 const FILES = ['candidate.tar', 'candidate.tar.sha256', 'manifest.json', 'phases.json', 'image-id.txt', 'source-sha.txt'];
 const LIMIT = 10_000_000_000;
@@ -370,8 +373,8 @@ class CohortUnstartedError extends A.AuthorityError {
 const SSH_DIAGNOSTICS = new Set(['host-key', 'publickey', 'private-key', 'timeout', 'network', 'unknown']);
 const RELEASE_STEPS = new Set(['authority', 'frontend-authority', 'backend-candidate', 'frontend-candidate',
   'authority-recheck', 'ssh-setup', 'preflight', 'github-auth', 'backend-receive', 'frontend-receive',
-  'cohort-admit', 'cohort-activate', 'cohort-verify', 'cohort-receipt', 'cohort-rollback', 'receipt-save']);
-const RELEASE_DIAGNOSTICS = new Set(['json-size', 'github-observation-timeout', 'github-observation-failed',
+  'cohort-admit', 'cohort-activate', 'cohort-verify', 'cohort-receipt', 'cohort-rollback', 'receipt-save', ...M.MIGRATION_ACTIONS]);
+const RELEASE_DIAGNOSTICS = new Set(['migration-reconciliation-required', 'migration-binding', 'migration-stale-main', 'json-size', 'github-observation-timeout', 'github-observation-failed',
   'github-auth-token', 'github-auth-binding', 'github-auth-denied', 'backend-host-denied', 'frontend-host-denied',
   'cohort-host-denied', 'transport-uncertain', 'stale-main-skip', 'frontend-stale-main', 'main-race',
   'run-race', 'workflow-race', 'legacy-race', 'page-race', 'authority-changed', 'frontend-authority-changed',
@@ -425,6 +428,13 @@ export function guardedTransport(get: Get, authority: Authority, transport: Tran
       A.requireValue(cohortActivationAttempted && args[0] === authority.sha && args[1] === authority.run,
         'rollback-unsupported');
     }
+    if (verb.startsWith('cohort-migration-')) {
+      A.requireValue(frontend && args[0] === authority.sha && args[1] === authority.run && !source, 'migration-binding');
+      A.sameFrontendAuthority(frontend, await A.observeFrontendAuthority(get, authority));
+      const decision = await A.observeAuthority(get, authority.run);
+      A.requireValue(decision.phase === 'ready', 'migration-stale-main');
+      if (decision.phase === 'ready') A.sameAuthority(authority, decision.authority);
+    }
     if (['cohort-receive-frontend', 'cohort-receive-frontend-auth', 'cohort-admit', 'cohort-activate'].includes(verb)) {
       A.requireValue(frontend && args[0] === authority.sha && args[1] === authority.run
         && (verb.startsWith('cohort-receive-frontend') ? !!source : !source), 'frontend-authority-required');
@@ -474,7 +484,7 @@ async function runAuthClear(env: NodeJS.ProcessEnv): Promise<void> {
 }
 /** Recovery is operator-triggered and cannot authorize a new deployment. */
 export function recoveryTrigger(mode: string | undefined, event: unknown, name: string,
-  actor: string, repository: string, ref: string, action: 'recover-backend' | 'recover-cohort' = 'recover-backend'):
+  actor: string, repository: string, ref: string, action: 'recover-backend' | 'recover-cohort' | MigrationRecoveryAction = 'recover-backend'):
   { sha: string; run: string } {
   A.requireValue((mode === 'manual' || mode === 'auto') && name === 'workflow_dispatch'
     && actor === '777genius' && repository === A.REPOSITORY && ref === 'refs/heads/main', 'recovery-trigger');
@@ -781,9 +791,11 @@ async function runRecovery(env: NodeJS.ProcessEnv): Promise<void> {
   const eventPath = A.text(env.GITHUB_EVENT_PATH, /^\/[a-zA-Z0-9_./-]+$/u, 'event-path');
   const event = A.parseJson(await boundedBytes(eventPath, 1024 * 1024), 1024 * 1024);
   const inputAction = A.object(A.object(event).inputs).action;
-  A.requireValue(inputAction === 'recover-backend' || inputAction === 'recover-cohort', 'recovery-trigger');
+  const migration = typeof inputAction === 'string' && ['migration-recover', 'migration-cancel', 'migration-rollback'].includes(inputAction);
+  A.requireValue(inputAction === 'recover-backend' || inputAction === 'recover-cohort' || migration, 'recovery-trigger');
   const request = recoveryTrigger(env.HETZNER_RELEASE_MODE, event, env.GITHUB_EVENT_NAME ?? '',
-    env.GITHUB_ACTOR ?? '', env.GITHUB_REPOSITORY ?? '', env.GITHUB_REF ?? '', inputAction);
+    env.GITHUB_ACTOR ?? '', env.GITHUB_REPOSITORY ?? '', env.GITHUB_REF ?? '',
+    inputAction as 'recover-backend' | 'recover-cohort' | MigrationRecoveryAction);
   A.text(env.TRUSTED_MAIN, A.SHA, 'trusted-main');
   const root = A.text(env.RUNNER_TEMP, /^\/[a-zA-Z0-9_./-]+$/u, 'runner-temp');
   await canonical(root); A.requireValue((await lstat(root)).isDirectory(), 'runner-temp');
@@ -791,6 +803,15 @@ async function runRecovery(env: NodeJS.ProcessEnv): Promise<void> {
   try {
     const receipts = join(root, 'hetzner-receipts-recover');
     await mkdir(receipts, { mode: 0o700 }); await canonical(receipts);
+    if (migration) {
+      const transport = M.migrationRecoveryTransport(request.sha, request.run, sshTransport(await provisionRunner(scratch, env)));
+      const receipt = await M.executeMigration(transport, M.migrationRecoveryAction(inputAction), request.sha, request.run,
+        value => append(join(receipts, 'receipt.jsonl'), value),
+        (value, outcome) => cohortReceipt(value, request.sha, request.run, outcome));
+      await append(join(receipts, 'receipt.jsonl'), { phase: 'migration-observed', action: inputAction, receipt });
+      await outputs({ phase: 'migration-observed', lane: 'recover' });
+      await summary('migration-observed', 'recover'); return;
+    }
     const config = await provisionRunner(scratch, env);
     const transport = sshTransport(config);
     const receipt = inputAction === 'recover-cohort'
@@ -802,7 +823,7 @@ async function runRecovery(env: NodeJS.ProcessEnv): Promise<void> {
   } finally { await rm(scratch, { recursive: true, force: true }); }
 }
 export async function main(args: readonly string[], env: NodeJS.ProcessEnv): Promise<void> {
-  A.requireValue(args.length === 1 && ['candidate', 'gate', 'preflight', 'activate', 'recover', 'auth-clear'].includes(args[0] ?? ''), 'arguments');
+  A.requireValue(args.length === 1 && ['candidate', 'gate', 'preflight', 'activate', 'migration', 'recover', 'auth-clear'].includes(args[0] ?? ''), 'arguments');
   if (args[0] === 'auth-clear') { await runAuthClear(env); return; }
   if (args[0] === 'recover') { await runRecovery(env); return; }
   const action = args[0];
@@ -811,7 +832,7 @@ export async function main(args: readonly string[], env: NodeJS.ProcessEnv): Pro
   }
   const root = A.text(env.RUNNER_TEMP, /^\/[a-zA-Z0-9_./-]+$/u, 'runner-temp');
   await canonical(root); A.requireValue((await lstat(root)).isDirectory(), 'runner-temp');
-  const job = A.text(env.GITHUB_JOB, /^(?:candidate|preflight|activate)$/u, 'runner-job');
+  const job = A.text(env.GITHUB_JOB, /^(?:candidate|preflight|activate|migration)$/u, 'runner-job');
   A.requireValue(env.GH_CONFIG_DIR === join(root, `hetzner-gh-${job}`), 'github-private-config');
   const eventPath = A.text(env.GITHUB_EVENT_PATH, /^\/[a-zA-Z0-9_./-]+$/u, 'event-path');
   const trigger = A.releaseTrigger(env.HETZNER_RELEASE_MODE,
@@ -828,7 +849,7 @@ export async function main(args: readonly string[], env: NodeJS.ProcessEnv): Pro
       await outputs({ phase: 'ineligible-skipped', lane: 'skip' });
       await summary('ineligible-skipped', 'skip'); return;
     }
-    if (action === 'preflight' || action === 'activate') {
+    if (action === 'preflight' || action === 'activate' || action === 'migration') {
       A.requireValue(trigger.lane === action && job === action, 'host-lane');
       const destination = join(root, `hetzner-receipts-${job}`);
       await mkdir(destination, { mode: 0o700 }); await canonical(destination);
@@ -892,6 +913,20 @@ export async function main(args: readonly string[], env: NodeJS.ProcessEnv): Pro
     auth = { transport: sshTransport(config, undefined, 15_000), sha: authority.sha, run: authority.run, lease };
     await githubAuth(guardedTransport(get, authority, transport), authority.sha, authority.run, lease,
       A.text(env.GH_TOKEN, GITHUB_TOKEN, 'github-auth-token'));
+    if (action === 'migration') {
+      const verb = M.migrationAction(trigger.migrationAction);
+      if (verb === 'migration-prepare') {
+        step = 'backend-receive'; await sendBackendCandidate(authority, data, get, transport);
+        step = 'frontend-receive'; await sendFrontendCandidate(frontend, frontendData, get, transport, true);
+      }
+      step = verb;
+      const receipt = await M.executeMigration(guardedTransport(get, authority, transport, frontend),
+        verb, authority.sha, authority.run, value => append(join(publicDirectory!, 'receipt.jsonl'), value),
+        (value, outcome) => cohortReceipt(value, authority.sha, authority.run, outcome));
+      await append(join(publicDirectory, 'receipt.jsonl'), { phase: 'migration-observed', action: verb, receipt });
+      await summary('migration-observed', 'migration');
+      await outputs({ phase: 'migration-observed', lane: 'migration' }); return;
+    }
     step = 'backend-receive';
     await sendBackendCandidate(authority, data, get, transport);
     step = 'frontend-receive';

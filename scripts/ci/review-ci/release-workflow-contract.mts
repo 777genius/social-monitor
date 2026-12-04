@@ -2,7 +2,7 @@ type Mapping = Record<string, unknown>;
 const CHECKOUT = 'actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10';
 const NODE = 'actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e';
 const UPLOAD = 'actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f';
-const CANDIDATE_ADMISSION = "(vars.HETZNER_RELEASE_MODE == 'preflight' || vars.HETZNER_RELEASE_MODE == 'manual' || vars.HETZNER_RELEASE_MODE == 'auto') && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)) && !(github.event_name == 'workflow_dispatch' && (inputs.action == 'recover-backend' || inputs.action == 'recover-cohort'))";
+const CANDIDATE_ADMISSION = "(vars.HETZNER_RELEASE_MODE == 'preflight' || vars.HETZNER_RELEASE_MODE == 'manual' || vars.HETZNER_RELEASE_MODE == 'auto') && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)) && !(github.event_name == 'workflow_dispatch' && (inputs.action == 'recover-backend' || inputs.action == 'recover-cohort' || inputs.action == 'migration-recover' || inputs.action == 'migration-cancel' || inputs.action == 'migration-rollback'))";
 const ENABLED = "steps.mode.outputs.enabled == 'true'";
 const MODE = [
   'set -euo pipefail', 'case "${HETZNER_RELEASE_MODE:-}" in',
@@ -42,10 +42,10 @@ function common(): Mapping[] {
     { name: 'Set up Node 24.22.3', if: ENABLED, uses: NODE, with: { 'node-version': '24.22.3' } },
   ];
 }
-function host(lane: 'preflight' | 'activate'): Mapping {
+function host(lane: 'preflight' | 'activate' | 'migration'): Mapping {
   const run = ['set -euo pipefail', 'umask 077',
     'private="$(mktemp -d "$RUNNER_TEMP/hetzner-private-XXXXXXXX")"',
-    lane === 'activate'
+    lane !== 'preflight'
       ? "trap 'timeout -k 2s 20s node --experimental-strip-types scripts/ci/hetzner-release-observe.mts auth-clear >/dev/null 2>&1 || true; rm -rf -- \"$private\"' EXIT"
       : "trap 'rm -rf -- \"$private\"' EXIT", 'export HETZNER_PRIVATE_DIRECTORY="$private"', SCRIPT + lane].join('\n');
   return { needs: 'candidate',
@@ -55,11 +55,11 @@ function host(lane: 'preflight' | 'activate'): Mapping {
     environment: 'production-hetzner', permissions: { actions: 'read', contents: 'read' },
     steps: [...common(),
       { name: 'Independently authorize the host phase', id: 'gate', if: ENABLED, env: EXPECTED_ENV, run: SCRIPT + 'gate' },
-      { name: lane === 'preflight' ? 'Observe bounded host preflight' : 'Deliver and verify the coordinated cohort',
+      { name: lane === 'preflight' ? 'Observe bounded host preflight' : lane === 'migration' ? 'Run one explicit migration phase' : 'Deliver and verify the coordinated cohort',
         if: `steps.gate.outputs.phase == 'ready' && steps.gate.outputs.lane == '${lane}'`, shell: 'bash',
         env: { ...EXPECTED_ENV, HETZNER_HOST: '${{ vars.HETZNER_HOST }}', HETZNER_PORT: '${{ vars.HETZNER_PORT }}',
           HETZNER_PRIVATE_KEY: '${{ secrets.HETZNER_PRIVATE_KEY }}', HETZNER_KNOWN_HOSTS: '${{ secrets.HETZNER_KNOWN_HOSTS }}' }, run },
-      { name: lane === 'preflight' ? 'Preserve finite preflight receipt' : 'Preserve finite activation receipt',
+      { name: lane === 'preflight' ? 'Preserve finite preflight receipt' : lane === 'migration' ? 'Preserve finite migration receipt' : 'Preserve finite activation receipt',
         if: 'always()', uses: UPLOAD,
         with: { name: `hetzner-${lane}-\${{ github.run_id }}`, path: [
           '${{ runner.temp }}/hetzner-receipts-${{ github.job }}/receipt.jsonl',
@@ -71,7 +71,7 @@ function recover(): Mapping {
   const run = ['set -euo pipefail', 'umask 077',
     'private="$(mktemp -d "$RUNNER_TEMP/hetzner-private-XXXXXXXX")"',
     "trap 'rm -rf -- \"$private\"' EXIT", 'export HETZNER_PRIVATE_DIRECTORY="$private"', SCRIPT + 'recover'].join('\n');
-  return { if: "github.event_name == 'workflow_dispatch' && (inputs.action == 'recover-backend' || inputs.action == 'recover-cohort') && (vars.HETZNER_RELEASE_MODE == 'manual' || vars.HETZNER_RELEASE_MODE == 'auto')",
+  return { if: "github.event_name == 'workflow_dispatch' && (inputs.action == 'recover-backend' || inputs.action == 'recover-cohort' || inputs.action == 'migration-recover' || inputs.action == 'migration-cancel' || inputs.action == 'migration-rollback') && (vars.HETZNER_RELEASE_MODE == 'manual' || vars.HETZNER_RELEASE_MODE == 'auto')",
     concurrency: { group: 'social-monitor-hetzner-production', 'cancel-in-progress': false },
     'runs-on': 'ubuntu-latest', 'timeout-minutes': 30, environment: 'production-hetzner', permissions: { contents: 'read' },
     steps: [...common(), { name: 'Recover the exact existing release transaction', shell: 'bash', env: {
@@ -88,7 +88,7 @@ function expected(): Mapping {
     workflow_dispatch: { inputs: {
       ci_run_id: { description: 'Exact successful main push CI run ID', required: true, type: 'string' },
       action: { description: 'Explicit bounded release action', required: true, default: 'preflight',
-        type: 'choice', options: ['preflight', 'activate', 'rollback-previous', 'recover-backend', 'recover-cohort'] },
+        type: 'choice', options: ['preflight', 'activate', 'rollback-previous', 'recover-backend', 'recover-cohort', 'migration-prepare', 'migration-run', 'migration-activate', 'migration-recover', 'migration-cancel', 'migration-rollback'] },
       rollback_sha: { description: 'Full transaction SHA for backend recovery', required: false, default: '', type: 'string' },
       preflight_transaction_id: { description: 'Known cohort SHA-run to read in preflight; empty means unknown',
         required: false, default: '', type: 'string' },
@@ -100,7 +100,7 @@ function expected(): Mapping {
         frontend_artifact: '${{ steps.candidate.outputs.frontend_artifact }}',
         frontend_manifest_hash: '${{ steps.candidate.outputs.frontend_manifest_hash }}' },
       steps: [...common(), { name: 'Verify and download candidate data', id: 'candidate', if: ENABLED, env: BASE_ENV, run: SCRIPT + 'candidate' }] },
-    preflight: host('preflight'), activate: host('activate'), recover: recover() } };
+    preflight: host('preflight'), activate: host('activate'), migration: host('migration'), recover: recover() } };
 }
 function mapping(value: unknown): value is Mapping {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
