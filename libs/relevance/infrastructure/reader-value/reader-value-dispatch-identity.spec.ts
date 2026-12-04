@@ -1,7 +1,15 @@
-import { assessmentClaim, scoringSuccess } from '../../application/use-cases/assess-reader-value-batch.spec-support';
+import { assessmentClaim as baseAssessmentClaim, scoringSuccess } from '../../application/use-cases/assess-reader-value-batch.spec-support';
 import type { AssessmentSqlClient, AssessmentSqlTransaction } from './assessment-sql';
 import { PrismaReaderValueAssessmentStore } from './prisma-reader-value-assessment-store';
 import { readReaderValueDispatchIdentity } from './reader-value-dispatch-identity';
+
+const assessmentClaim = () => {
+  const claim = baseAssessmentClaim();
+  return { ...claim, input: { ...claim.input,
+    tenantId: '00000000-0000-4000-8000-000000000001',
+    workspaceId: '00000000-0000-4000-8000-000000000002',
+  } };
+};
 
 const metadata = { channel: 'example_channel', messageId: '42',
   nativeContentComplete: true, nativeContentIncomplete: false };

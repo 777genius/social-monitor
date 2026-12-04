@@ -35,6 +35,15 @@ is read-only with respect to production activation. Its request alone is not a
 successful preflight. The forward compatibility migration does not by itself
 close #831 or qualify a production cohort.
 
+Focused local execution resumed after the initial executor outage: full
+typecheck, 271 focused unit tests, both Nest RSS restart scenarios, 447 Node
+CI/release contract tests, typed lint of 97 changed code files and the PR
+workflow contract check passed. The Telegram test fixtures and the in-memory
+feed repository's same-source update behavior were corrected after actual test
+failures. Required GitHub CI and native PostgreSQL/RabbitMQ checks remain
+pending; these local results do not qualify production rollback or publication.
+See the working plan for limits.
+
 ## Outcome and current state
 
 The requested outcome is seven **published and interface-verified daily

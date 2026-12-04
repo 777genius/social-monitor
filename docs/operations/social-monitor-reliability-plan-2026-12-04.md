@@ -65,8 +65,8 @@ Target complexity 4/10 (lower is better); changed-code reliability at least
 1. Independent plan review, then minimality/acceptance review. Fix plan first.
 2. Integrate source branches into #834; implement parallel slices in worktrees.
 3. Focused regressions and isolated PostgreSQL/broker checks, then required
-   architecture/contracts and CI on the integrated head. The unavailable local
-   executor does not waive these checks.
+   architecture/contracts and CI on the integrated head. Local execution
+   supplements, and does not waive, the required native CI checks.
 4. Independent final diff review, fixes and affected reruns. Queued/skipped is not PASS.
 5. Separate code merge from production activation. The release workflow accepts
    a successful exact **main push** CI run, so target-bound release proof cannot
@@ -105,10 +105,29 @@ no environment override was present. The legacy deploy workflow remained
 `disabled_manually`; the only queued release was our explicit read-only preflight
 run 47285772874. No activation/recovery operation was requested.
 
-Execution evidence belongs to the checks on the exact current #834 head.
-At this record, TypeScript, Jest, PostgreSQL, RabbitMQ and the required CI have
-not been confirmed. No queued, cancelled, skipped or scope-exempt check is a
-runtime PASS. The seven real publications remain unverified.
+Local execution resumed on 4 December after the executor outage. Locked
+dependencies and Prisma Client were generated with Node 24.22.3. Full project
+typecheck passed in a temporary source copy with its own physical dependencies;
+the initial symlink-based run encountered disk/path errors and is not a PASS.
+Focused Jest results: RSS/X/HN 176 tests, summary/outbox 55, Telegram 21, and
+in-memory feed repository 19. Both native Nest RSS restart scenarios passed.
+Node CI/release contract tests passed 447 cases, and the PR workflow contract
+check passed. Typed ESLint passed for all 97 changed code paths with no errors
+or warnings. The architecture, code-quality, source-line-cap, dependency and
+agent-quality checker scripts passed. These are local results, not substitutes
+for full native CI; compound lifecycle gates were not claimed from pure checks.
+
+Execution found and repaired two test-support defects: Telegram assessment
+fixtures now use valid scoped UUIDs, and the in-memory feed repository accepts
+updated content for the same source/canonical row while preserving its identity
+and original timestamps. Different-source canonical dedupe is retained. The
+RSS E2E content-update assertion was kept; production Prisma projection already
+supports that update and was not changed.
+
+Execution evidence for merge still belongs to the exact current #834 head's
+required CI. Native PostgreSQL/RabbitMQ gates and full old/new deployment-image
+qualification remain pending. No queued, cancelled, skipped or scope-exempt
+check is a runtime PASS. The seven real publications remain unverified.
 
 ## Publication boundary after critical review
 

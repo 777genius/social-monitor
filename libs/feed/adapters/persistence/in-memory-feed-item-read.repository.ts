@@ -55,18 +55,30 @@ export class InMemoryFeedItemReadRepository
       }),
     ].join(":");
     const existingCanonicalItem = this.itemsByCanonicalUrl.get(canonicalKey);
+    let projectedItem = item;
 
     if (existingCanonicalItem !== undefined) {
-      this.itemsByKey.set(key, existingCanonicalItem);
-      return;
+      const existing = existingCanonicalItem.toSnapshot();
+      if (existing.sourceItemId !== snapshot.sourceItemId) {
+        this.itemsByKey.set(key, existingCanonicalItem);
+        return;
+      }
+      // Match the durable projector: source revisions update content without
+      // replacing the feed row or moving its original publication/observation.
+      projectedItem = FeedItem.rehydrate({
+        ...snapshot,
+        id: existing.id,
+        publishedAt: existing.publishedAt,
+        observedAt: existing.observedAt,
+      });
     }
 
-    this.itemsByKey.set(key, item);
+    this.itemsByKey.set(key, projectedItem);
     this.itemsById.set(
-      [snapshot.tenantId, snapshot.workspaceId, snapshot.id].join(":"),
-      item,
+      [snapshot.tenantId, snapshot.workspaceId, projectedItem.toSnapshot().id].join(":"),
+      projectedItem,
     );
-    this.itemsByCanonicalUrl.set(canonicalKey, item);
+    this.itemsByCanonicalUrl.set(canonicalKey, projectedItem);
   }
 
   async list(query: ListFeedItemsQuery): Promise<ListFeedItemsResult> {
