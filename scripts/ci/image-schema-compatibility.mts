@@ -10,13 +10,15 @@ import { DIGEST, SHA, RUN, ID, PG, REDIS, need, exact, object, array, same, hash
 import type { Binding, Manifest, Resource, Row, Role } from './candidate-runtime-contract.mts';
 
 const cases = ['old-api', 'retained-old-writer', 'metadata-transitions', 'writer-contention',
-  'scoped-roles', 'new-api-and-old-image-rollback'] as const;
+  'scoped-roles', 'new-api-and-old-image-rollback', 'paused-worker-bootstrap-and-drain'] as const;
+export const workerHelpers = ['test_image_worker_qualification.py', 'image_test_profile.py', 'operator_probe.py',
+  'worker_host.py', 'operator_adapter.py', 'operator_config.py', 'contract.py'] as const;
 const suffix = ['20261130130000_scan_attempt_failure_metadata', '20261204110000_scan_attempt_legacy_metadata_compatibility',
   '20261204120000_reader_preliminary_publications', '20261204121000_reader_preliminary_publication_commands'];
 const keys = ['inputs', 'source', 'test-directory', 'docker-host'] as const;
 type Options = Record<typeof keys[number], string>;
 type Old = Omit<Binding, 'manifest_sha256'> & { archive: string };
-interface Inputs { old: Old; target: Binding & { directory: string } }
+interface Inputs { old: Old; target: Binding & { directory: string }; test_source_sha: string }
 interface Result { code: number | null; stdout: string; stderr: string }
 type Owned = Resource & { cleaned: boolean };
 const matches = (pattern: RegExp, value: unknown): value is string =>
@@ -35,7 +37,8 @@ export function localSocket(host: string): string {
   const socket = host.slice(7); need(path.normalize(socket) === socket, 'canonical-daemon'); return socket;
 }
 export function inputs(value: unknown): Inputs {
-  const v = exact(value, ['old', 'target']);
+  const v = exact(value, ['old', 'target', 'test_source_sha']);
+  need(matches(SHA, v.test_source_sha), 'test-source-binding');
   for (const [side, extra] of [['old', 'archive'], ['target', 'directory']] as const) {
     const b = exact(v[side], ['sha', 'ci_run_id', 'image_id', 'archive_sha256', extra,
       ...(side === 'target' ? ['manifest_sha256'] : [])]);
@@ -70,11 +73,33 @@ export function image(value: unknown, m: Manifest): Row {
     && object(v.RootFS).Type === 'layers' && same(object(v.RootFS).Layers, m.image_graph.diff_ids) && same(v.Descriptor, m.image_graph.descriptor)
     && Object.keys(object(c.Volumes ?? {})).length === 0, 'image-binding'); return v;
 }
-export function complete(value: unknown, old: Manifest, target: Manifest, binding: Binding): Row {
+export function workerProof(value: unknown, old: Manifest, target: Manifest, testCode: Row): string[] {
+  const v = exact(value, ['schema', 'test_code', 'workers', 'scope', 'outcome']);
+  need(v.schema === 'social-monitor-image-worker-TEST-v1' && v.scope === 'paused-bootstrap-and-drain'
+    && v.outcome === 'observed' && same(v.test_code, { source_sha: testCode.source_sha, files: testCode.files }), 'worker-proof');
+  const workers = array(v.workers); need(workers.length === 3, 'worker-proof');
+  const ids = workers.map((row, index) => {
+    const w = exact(row, ['stage', 'container_id', 'image_id', 'started_at_sha256', 'observed_pool_max',
+      'sessions_absent_after_exit', 'empty_work', 'bootstrap', 'drain_marker', 'preliminary_empty_cleanup']);
+    const marker = exact(w.drain_marker, ['marker', 'signal', 'pid', 'completed_at_ms']);
+    need(w.stage === ['old', 'new', 'rollback'][index] && matches(ID, w.container_id)
+      && w.image_id === (index === 1 ? target.image_id : old.image_id) && matches(DIGEST, w.started_at_sha256)
+      && (w.observed_pool_max === 1 || w.observed_pool_max === 2) && w.sessions_absent_after_exit === true
+      && w.empty_work === true && w.bootstrap === true && w.preliminary_empty_cleanup === (index === 1)
+      && marker.marker === 'social-monitor-worker-modules-drained-v1' && marker.signal === 'SIGTERM'
+      && marker.pid === 1 && Number.isSafeInteger(marker.completed_at_ms) && Number(marker.completed_at_ms) > 0, 'worker-proof');
+    return w.container_id;
+  });
+  need(new Set(ids).size === 3, 'worker-proof'); return ids;
+}
+export function complete(value: unknown, old: Manifest, target: Manifest, binding: Binding, testSourceSha: string): Row {
   const v = exact(value, ['schema', 'old', 'target', 'daemon_id', 'history_before', 'history_after', 'postgres_system_identifier',
-    'postgres_major', 'cases', 'api_containers', 'retained_backend_pid', 'contention_observed', 'cleanup_verified', 'outcome']);
+    'postgres_major', 'cases', 'api_containers', 'retained_backend_pid', 'contention_observed', 'cleanup_verified', 'outcome', 'test_code', 'worker']);
+  const code = exact(v.test_code, ['source_sha', 'runner_sha256', 'files']);
+  need(matches(SHA, testSourceSha) && code.source_sha === testSourceSha && matches(DIGEST, code.runner_sha256)
+    && Object.values(exact(code.files, workerHelpers)).every(v => matches(DIGEST, v)), 'test-source-binding');
   transition(old, target);
-  need(v.schema === 'social-monitor-image-schema-TEST-v1' && v.outcome === 'passed'
+  need(v.schema === 'social-monitor-image-schema-TEST-v2' && v.outcome === 'passed'
     && same(v.old, { sha: old.sha, ci_run_id: old.ci_run_id, image_id: old.image_id, archive_sha256: old.archive_sha256 })
     && same(v.target, binding) && v.history_before === hash(canonical(old.migrations))
     && matches(/^[A-Za-z0-9:_-]{8,128}$/, v.daemon_id)
@@ -85,7 +110,8 @@ export function complete(value: unknown, old: Manifest, target: Manifest, bindin
     && Number.isSafeInteger(v.retained_backend_pid) && Number(v.retained_backend_pid) > 0
     && v.contention_observed === true && v.cleanup_verified === true, 'incomplete-evidence');
   const ids = array(v.api_containers);
-  need(ids.length === 3 && new Set(ids).size === 3 && ids.every(v => matches(ID, v)), 'api-evidence'); return v;
+  const workerIds = workerProof(v.worker, old, target, code);
+  need(ids.length === 3 && new Set([...ids, ...workerIds]).size === 6 && ids.every(v => matches(ID, v)), 'api-evidence'); return v;
 }
 export function resource(value: unknown, r: Resource, nonce: string, binding: Binding,
   network: Resource, volume: Resource | undefined, root: string): Row {
@@ -116,7 +142,10 @@ export async function run(o: Options): Promise<Row> {
     && !root.startsWith(o.source + '/') && root !== o.source, 'fresh-test-directory');
   const initialInputs = await fileHash(o.inputs), data = inputs(await jsonFile(o.inputs));
   const { directory: candidateDirectory, ...binding } = data.target;
-  need(fileURLToPath(import.meta.url) === path.join(o.source, 'scripts/ci/image-schema-compatibility.mts'), 'fixed-test-source');
+  // R is reviewed TEST code; T remains the separate exact candidate source.
+  const testSource = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  await directory(testSource);
+  need(root !== testSource && !root.startsWith(testSource + '/'), 'fresh-test-directory');
   const target = await artifacts(candidateDirectory, binding);
   const phases = object(await jsonFile(path.join(candidateDirectory, 'phases.json')));
   need(phases.version === 2 && phases.phase === 'qualified' && phases.archive_bytes === target.archive_bytes, 'unqualified-candidate');
@@ -134,6 +163,15 @@ export async function run(o: Options): Promise<Row> {
   };
   need(execute('git', ['rev-parse', 'HEAD']).stdout.trim() === binding.sha
     && !execute('git', ['status', '--porcelain', '--untracked-files=normal']).stdout.trim(), 'clean-target-source');
+  const testCode = async (): Promise<Row> => {
+    need(execute('git', ['-C', testSource, 'rev-parse', 'HEAD']).stdout.trim() === data.test_source_sha
+      && !execute('git', ['-C', testSource, 'status', '--porcelain', '--untracked-files=normal']).stdout.trim(), 'clean-test-source');
+    const files: Row = {};
+    for (const name of workerHelpers) files[name] = (await fileHash(path.join(testSource, 'ops/release/hetzner', name))).sha256;
+    return { source_sha: data.test_source_sha, files,
+      runner_sha256: (await fileHash(fileURLToPath(import.meta.url))).sha256 };
+  };
+  const code = await testCode();
   const old = await inspectArchive(o.source, data.old.archive, data.old);
   need(same(await inspectArchive(o.source, path.join(candidateDirectory, 'candidate.tar'), binding), target), 'target-archive-graph');
   transition(old, target);
@@ -163,6 +201,7 @@ export async function run(o: Options): Promise<Row> {
   const nonce = randomBytes(12).toString('hex'), resources: Owned[] = [], passed: string[] = [], apiIds: string[] = [];
   let network: Owned | undefined, volume: Owned | undefined, pg: Owned | undefined;
   let systemId = '', before = '', after = '', retainedPid = 0, contended = false, cleanupOk = false, failure: unknown;
+  let worker: unknown;
   const save = async (): Promise<void> => writeFile(path.join(root, 'progress.json'), JSON.stringify({
     scope: 'isolated-image-schema-TEST', old: data.old.image_id, target: binding, daemon_id: daemonId,
     resources, cases: passed, cleanup_verified: cleanupOk, outcome: failure ? 'failed' : 'incomplete',
@@ -286,10 +325,34 @@ export async function run(o: Options): Promise<Row> {
     passed.push(cases[4]); stop(oldApi); const newApi = await api('new-api', target.image_id); stop(newApi);
     await api('rollback-api', old.image_id); finished(await launch(old.image_id, 'succeeded', 'rollback-writer'), 'succeeded');
     need(historyNow(target) === after && same(row(), { status: 'SUCCEEDED', metadata: null }), 'rollback-schema-or-data'); passed.push(cases[5]);
+    const helper = path.join(testSource, 'ops/release/hetzner/test_image_worker_qualification.py');
+    const workerEnvironment = object(JSON.parse(execute('python3', ['-I', '-B', helper, '--environment']).stdout));
+    need(Object.entries(workerEnvironment).length <= 64 && Object.entries(workerEnvironment)
+      .every(([key, value]) => /^[A-Z0-9_]+$/.test(key) && typeof value === 'string' && value.length <= 4096), 'worker-environment');
+    const workers = [];
+    for (const stage of ['old', 'new', 'rollback']) {
+      const r = await create('full', 'worker-' + stage, stage === 'new' ? target.image_id : old.image_id,
+        ['--label', 'com.docker.compose.project=sm-image-TEST-' + nonce,
+          '--label', 'com.docker.compose.service=jev-intelligence-worker', '--memory', '768m', '--cpus', '1',
+          '--pids-limit', '128', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+          ...Object.entries(workerEnvironment).flatMap(([key, value]) => ['-e', key + '=' + String(value)])]);
+      workers.push({ stage, id: r.id, name: r.name });
+    }
+    const imageBinding = (m: Manifest): Row => ({ sha: m.sha, ci_run_id: m.ci_run_id, image_id: m.image_id });
+    const observed = execute('python3', ['-I', '-B', helper], JSON.stringify({ docker_host: host, daemon_id: daemonId,
+      nonce, network: { id: network.id, name: network.name }, postgres: { id: pg.id, name: pg.name, image_id: pg.image },
+      system_id: systemId, old: imageBinding(old), target: imageBinding(target), workers, environment: workerEnvironment,
+      test_code: { source_sha: code.source_sha, files: code.files } }), true, 300_000);
+    const workerFailure = observed.stderr.match(/^image-worker-TEST: ([a-z-]{1,64})\n$/)?.[1];
+    need(observed.code === 0, workerFailure ?? 'worker-native-observation');
+    worker = JSON.parse(observed.stdout);
+    need(same(workerProof(worker, old, target, code), workers.map(w => w.id)), 'worker-container-binding');
+    need(historyNow(target) === after, 'worker-schema-changed'); passed.push(cases[6]);
     await artifacts(candidateDirectory, binding); need((await fileHash(data.old.archive, 10_000_000_000)).sha256 === old.archive_sha256
       && (await fileHash(o.inputs)).sha256 === initialInputs.sha256, 'inputs-changed');
     need(execute('git', ['rev-parse', 'HEAD']).stdout.trim() === binding.sha
       && !execute('git', ['status', '--porcelain', '--untracked-files=normal']).stdout.trim(), 'target-source-changed');
+    need(same(await testCode(), code), 'test-source-changed');
   } catch (e) { failure = e; }
   finally {
     deadline = end;
@@ -302,10 +365,11 @@ export async function run(o: Options): Promise<Row> {
   }
   need(!failure, failureReason(failure));
   need(Date.now() < end, 'test-deadline');
-  const result = complete({ schema: 'social-monitor-image-schema-TEST-v1', old: { sha: old.sha, ci_run_id: old.ci_run_id,
+  const result = complete({ schema: 'social-monitor-image-schema-TEST-v2', old: { sha: old.sha, ci_run_id: old.ci_run_id,
     image_id: old.image_id, archive_sha256: old.archive_sha256 }, target: binding, daemon_id: daemonId, history_before: before, history_after: after,
     postgres_system_identifier: systemId, postgres_major: 18, cases: passed, api_containers: apiIds,
-    retained_backend_pid: retainedPid, contention_observed: contended, cleanup_verified: cleanupOk, outcome: 'passed' }, old, target, binding);
+    retained_backend_pid: retainedPid, contention_observed: contended, cleanup_verified: cleanupOk,
+    test_code: code, worker, outcome: 'passed' }, old, target, binding, data.test_source_sha);
   await writeFile(path.join(root, 'proof.json'), JSON.stringify(result) + '\n', { flag: 'wx', mode: 0o600 }); return result;
 }
 const HTTP = `const h=require('node:http');const r=h.get('http://127.0.0.1:3000/ready',{timeout:4000},res=>{
