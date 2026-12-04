@@ -10,6 +10,7 @@
     { "method": "GET", "path": "/ready", "reason": "readiness" },
     { "method": "GET", "path": "/health/ready", "reason": "readiness alias" },
     { "method": "GET", "path": "/auth/session", "reason": "session restore from bearer token" },
+    { "method": "GET", "path": "/app/bootstrap", "reason": "existing session bootstrap with selected-workspace reader data" },
     { "method": "GET", "path": "/sources/profiles", "reason": "public source capability catalog" },
     { "method": "GET", "path": "/beta/launch-support", "reason": "scoped beta support document" },
     { "method": "GET", "path": "/beta/launch-support/known-limitations", "reason": "scoped beta support document" },
@@ -107,7 +108,9 @@
     {
       "surfaceId": "summaries",
       "evidenceFiles": [
+        "apps/api-gateway/src/preliminary-publication-http-auth.spec.ts",
         "test/e2e/summaries.read.e2e-spec.ts",
+        "test/e2e/reader-summary-weekly-projection.e2e-spec.ts",
         "test/e2e/summary.tenant-scope.e2e-spec.ts",
         "test/e2e/summary-requests.authorization.e2e-spec.ts",
         "test/e2e/summary-regenerations.authorization.e2e-spec.ts",
@@ -117,6 +120,14 @@
         "scripts/check-reader-summary-workflow-smoke.ts"
       ],
       "operations": [
+        {"method": "POST", "path": "/preliminary-source-references", "action": "reader-summaries.read", "authModes": ["bearer-oidc-jwt"], "durableMembershipRequired": true, "roles": ["owner", "admin", "member", "viewer"]},
+        {"method": "POST", "path": "/preliminary-summary-previews", "action": "reader-summaries.read", "authModes": ["bearer-oidc-jwt"], "durableMembershipRequired": true, "roles": ["owner", "admin", "member", "viewer"]},
+        {"method": "GET", "path": "/preliminary-publications/{publicationId}", "action": "reader-summaries.read", "authModes": ["bearer-oidc-jwt"], "durableMembershipRequired": true, "roles": ["owner", "admin", "member", "viewer"]},
+        {"method": "GET", "path": "/preliminary-publication-days", "action": "reader-summaries.read", "authModes": ["bearer-oidc-jwt"], "durableMembershipRequired": true, "roles": ["owner", "admin", "member", "viewer"]},
+        {"method": "POST", "path": "/preliminary-publication-requests", "action": "preliminary_publications.publish", "authModes": ["bearer-oidc-jwt"], "durableMembershipRequired": true, "roles": ["owner", "admin"]},
+        {"method": "POST", "path": "/preliminary-publication-requests/reconcile", "action": "preliminary_publications.publish", "authModes": ["bearer-oidc-jwt"], "durableMembershipRequired": true, "roles": ["owner", "admin"]},
+        {"method": "POST", "path": "/preliminary-publications/{publicationId}/withdraw", "action": "preliminary_publications.withdraw", "authModes": ["bearer-oidc-jwt"], "durableMembershipRequired": true, "roles": ["owner", "admin"]},
+        { "method": "GET", "path": "/reader-summaries/weekly", "action": "reader-summaries.read", "apiKeyScope": "read:summaries", "roles": ["owner", "admin", "member", "viewer"] },
         { "method": "GET", "path": "/reader-summaries/periods", "action": "reader-summaries.read", "apiKeyScope": "read:summaries", "roles": ["owner", "admin", "member", "viewer"] },
         { "method": "GET", "path": "/reader-summary-jobs/{readerSummaryJobId}/status", "action": "reader_summary_jobs.read", "apiKeyScope": "read:summaries", "roles": ["owner", "admin", "member", "viewer"] },
         { "method": "GET", "path": "/reader-summary-jobs/{readerSummaryJobId}/quality-rejection", "action": "reader_summary_rejections.read", "authModes": ["bearer-oidc-jwt", "workspace-role-dev-test"], "roles": ["owner", "admin"] },

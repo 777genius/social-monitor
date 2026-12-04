@@ -90,6 +90,8 @@ function expected(): Mapping {
       action: { description: 'Explicit bounded release action', required: true, default: 'preflight',
         type: 'choice', options: ['preflight', 'activate', 'rollback-previous', 'recover-backend', 'recover-cohort'] },
       rollback_sha: { description: 'Full transaction SHA for backend recovery', required: false, default: '', type: 'string' },
+      preflight_transaction_id: { description: 'Known cohort SHA-run to read in preflight; empty means unknown',
+        required: false, default: '', type: 'string' },
     } } }, permissions: {},
     jobs: { candidate: { if: CANDIDATE_ADMISSION, 'runs-on': 'ubuntu-latest', 'timeout-minutes': 30, permissions: { actions: 'read', contents: 'read' },
       outputs: { phase: "${{ steps.candidate.outputs.phase || 'disabled-skipped' }}", lane: "${{ steps.candidate.outputs.lane || 'skip' }}",

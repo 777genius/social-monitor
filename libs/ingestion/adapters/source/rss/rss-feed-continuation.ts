@@ -5,7 +5,8 @@ import { filterItemsForWindow } from './rss-source-window';
 
 export const maximumRssCursorBytes = 512 * 1024;
 export const maximumRssSeenItems = 4096;
-export const maximumRssFeeds = 32;
+// Preserve the existing 12 Google News queries plus 24 explicit feeds.
+export const maximumRssFeeds = 36;
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
 
 const skippedItemIdentity = (item: RssFeedItem): string =>

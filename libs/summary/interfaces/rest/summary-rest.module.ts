@@ -1,5 +1,6 @@
 import { ReaderPostsController } from "./reader-posts.controller";
 import { PreliminarySummaryPreviewController } from "./preliminary-summary-preview.controller";
+import { PreliminarySourceReferencesController } from "./preliminary-source-references.controller";
 import { preliminarySummaryPreviewProviders } from "./preliminary-summary-preview.providers";
 import { preliminaryPublicationProviders } from "./preliminary-publication.providers";
 import { PreliminaryPublicationController } from "./preliminary-publication.controller";
@@ -133,6 +134,7 @@ import { SummaryController } from "./summary.controller";
     RelevanceRestModule,
   ],
   controllers: [
+    PreliminarySourceReferencesController,
     PreliminarySummaryPreviewController,
     PreliminaryPublicationController,
     PreliminaryPublicationDayController,

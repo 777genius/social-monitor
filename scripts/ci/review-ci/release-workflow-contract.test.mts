@@ -77,6 +77,12 @@ test('event checkout, command, environment, cancellation and branch-gate mutatio
     ['candidate admission forced skip', value => { job(value, 'candidate').if = false; }],
     ['untrusted event', value => { map(value.on).pull_request_target = {}; }],
     ['workflow selector', value => { map(map(value.on).workflow_run).workflows = ['Other checks']; }],
+    ['transaction input is required', value => {
+      map(map(map(map(value.on).workflow_dispatch).inputs).preflight_transaction_id).required = true;
+    }],
+    ['transaction input guesses a default', value => {
+      map(map(map(map(value.on).workflow_dispatch).inputs).preflight_transaction_id).default = 'current';
+    }],
     ['event SHA checkout', value => { map(steps(value, 'candidate')[2]!.with).ref = '${{ github.event.workflow_run.head_sha }}'; }],
     ['fork repository checkout', value => { map(steps(value, 'candidate')[2]!.with).repository = '${{ github.event.workflow_run.head_repository.full_name }}'; }],
     ['persisted credentials', value => { map(steps(value, 'candidate')[2]!.with)['persist-credentials'] = true; }],
@@ -221,4 +227,7 @@ test('static CI rejects skipped, reordered, duplicated or changed release verifi
   const withoutTransport = { ...map(pkg.scripts), 'check:hetzner-release-tests':
     String(map(pkg.scripts)['check:hetzner-release-tests']).replace('scripts/ci/hetzner-release-client.test.mjs ', '') };
   assert.ok(R.hetznerReleaseCiViolations(stringify(ci), withoutTransport).length > 0);
+  const withoutPreflight = { ...map(pkg.scripts), 'check:hetzner-release-tests':
+    String(map(pkg.scripts)['check:hetzner-release-tests']).replace('scripts/ci/hetzner-release-preflight.test.mts ', '') };
+  assert.ok(R.hetznerReleaseCiViolations(stringify(ci), withoutPreflight).length > 0);
 });

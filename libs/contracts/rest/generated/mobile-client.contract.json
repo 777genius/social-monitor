@@ -76,8 +76,8 @@
     "enumStrings": "preserve_raw_value_and_map_to_unknown_in_ui_layer",
     "additionalJsonProperties": "ignore_for_strong_models_preserve_in_raw_payload_when_available"
   },
-  "operationCount": 98,
-  "mobileReadyOperationCount": 98,
+  "operationCount": 99,
+  "mobileReadyOperationCount": 99,
   "devOnlyWorkspaceRoleOperations": [],
   "mobileReadyOperations": [
     "ApiKeysController_create",
@@ -113,6 +113,7 @@
     "PreliminaryPublicationWithdrawController_withdraw",
     "PreliminaryPublicationWriteController_create",
     "PreliminaryPublicationWriteController_reconcile",
+    "PreliminarySourceReferencesController_read",
     "PreliminarySummaryPreviewController_create",
     "PublicApiAuditEventsController_list",
     "ReaderPostsController_list",
@@ -1522,6 +1523,32 @@
       "requestBodySchemaRef": null,
       "successResponseSchemaRefs": [
         "#/components/schemas/PreliminaryPublicationWithdrawalResponseDto"
+      ]
+    },
+    {
+      "operationId": "PreliminarySourceReferencesController_read",
+      "clientName": "PreliminarySourceReferencesController_read",
+      "method": "POST",
+      "path": "/preliminary-source-references",
+      "tags": [
+        "reader-summaries"
+      ],
+      "summary": "Read current citation identities for review; does not preview or publish content.",
+      "pathParameters": [],
+      "queryParameters": [],
+      "requiredHeaders": [
+        "x-tenant-id",
+        "x-workspace-id"
+      ],
+      "optionalHeaders": [],
+      "requiresTenantWorkspace": true,
+      "supportsBearerApiKey": false,
+      "requiresBearerJwt": true,
+      "usesDevOnlyWorkspaceRoleHeader": false,
+      "devOnlyWorkspaceRoleRequired": false,
+      "requestBodySchemaRef": "#/components/schemas/PreliminarySourceReferencesRequestDto",
+      "successResponseSchemaRefs": [
+        "#/components/schemas/PreliminarySourceReferencesResponseDto"
       ]
     },
     {

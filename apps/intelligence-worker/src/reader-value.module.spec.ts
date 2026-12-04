@@ -12,10 +12,14 @@ import { readerValueScoringConfiguration } from '@social-monitor/relevance/infra
 import { fixtureSource } from '@social-monitor/relevance/infrastructure/reader-value/reader-value-input-builder.spec-support';
 import type { ReaderValuePreparedInput } from '@social-monitor/relevance/application/contracts/reader-value-assessment-store';
 import { assessmentClaim, scoringSuccess } from '@social-monitor/relevance/application/use-cases/assess-reader-value-batch.spec-support';
+import { CleanupPreliminaryPublicationsUseCase } from '@social-monitor/summary/features/cleanup-preliminary-publications/cleanup-preliminary-publications.use-case';
+import { PrismaPreliminaryPublicationCleanup } from '@social-monitor/summary/adapters/persistence/prisma/prisma-preliminary-publication-cleanup';
 
 const keys = ['READER_VALUE_MODE', 'READER_VALUE_SCORING_LOOP', 'RELEVANCE_PERSISTENCE', 'READER_VALUE_DISCOVERY_SCOPES',
   'READER_VALUE_BACKFILL_FROM', 'OPENROUTER_API_KEY', 'INTELLIGENCE_READER_SUMMARY_JOB_LOOP',
-  'SUMMARY_PERSISTENCE', 'NODE_ENV', 'READER_VALUE_SCORING_PROVIDER', 'OPENAI_API_KEY'] as const;
+  'SUMMARY_PERSISTENCE', 'NODE_ENV', 'READER_VALUE_SCORING_PROVIDER', 'OPENAI_API_KEY', 'DATABASE_URL',
+  'SOCIAL_MONITOR_RUNTIME_PROFILE', 'POSTGRES_RUNTIME_PROCESS', 'POSTGRES_RUNTIME_POOL_MIN', 'POSTGRES_RUNTIME_POOL_MAX',
+  'POSTGRES_RUNTIME_POOL_CONNECTION_TIMEOUT_MS', 'POSTGRES_RUNTIME_POOL_IDLE_TIMEOUT_MS'] as const;
 const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
 beforeEach(() => { for (const key of keys) delete process.env[key]; });
 afterEach(() => { jest.restoreAllMocks(); for (const key of keys) {
@@ -32,6 +36,55 @@ function shadow() {
 }
 
 describe('reader-value worker composition', () => {
+  it('runs durable preliminary erasure with in-memory relevance through the real connection provider', async () => {
+    Object.assign(process.env, { NODE_ENV: 'test', READER_VALUE_MODE: 'legacy_v2', RELEVANCE_PERSISTENCE: 'in-memory',
+      SUMMARY_PERSISTENCE: 'prisma', DATABASE_URL: 'postgresql://fixture:fixture@127.0.0.1:5432/fixture',
+      POSTGRES_RUNTIME_PROCESS: 'intelligence-worker', POSTGRES_RUNTIME_POOL_MIN: '0', POSTGRES_RUNTIME_POOL_MAX: '2' });
+    const close = jest.fn().mockResolvedValue(undefined);
+    const connection = { client: {}, onApplicationShutdown: close } as unknown as PrismaReaderValueConnection;
+    const create = jest.spyOn(PrismaReaderValueConnection, 'create').mockResolvedValue(connection);
+    const erase = jest.spyOn(PrismaPreliminaryPublicationCleanup.prototype, 'cleanup')
+      .mockResolvedValue({ scanned: 1, erased: 1 });
+    // Exercise the actual connection provider and Nest wiring.
+    const module = await Test.createTestingModule({ imports: [ReaderValueModule] }).compile();
+    jest.useFakeTimers();
+    try {
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ processId: 'intelligence-worker', min: 0, max: 2 }));
+      expect(module.get(CleanupPreliminaryPublicationsUseCase)).toBeInstanceOf(CleanupPreliminaryPublicationsUseCase);
+      expect(module.get(CleanupReaderValueCacheUseCase)).toBeNull();
+      expect(module.get(RunReaderValueTickUseCase)).toBeNull();
+      await module.init();
+      expect(erase).toHaveBeenCalledTimes(1);
+      expect(jest.getTimerCount()).toBe(1);
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(erase).toHaveBeenCalledTimes(2);
+    } finally {
+      await module.close();
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(jest.getTimerCount()).toBe(0);
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps the fully in-memory composition free of a database connection or cleanup timer', async () => {
+    Object.assign(process.env, { NODE_ENV: 'test', READER_VALUE_MODE: 'legacy_v2',
+      RELEVANCE_PERSISTENCE: 'in-memory', SUMMARY_PERSISTENCE: 'in-memory' });
+    const create = jest.spyOn(PrismaReaderValueConnection, 'create');
+    const module = await Test.createTestingModule({ imports: [ReaderValueModule] }).compile();
+    jest.useFakeTimers();
+    try {
+      await module.init();
+      expect(create).not.toHaveBeenCalled();
+      expect(module.get(CleanupPreliminaryPublicationsUseCase)).toBeNull();
+      expect(module.get(CleanupReaderValueCacheUseCase)).toBeNull();
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      await module.close();
+      jest.useRealTimers();
+    }
+  });
+
   it.each([['openrouter-systemone', false], ['openai-decisions', false],
     ['openrouter-systemone', true], ['openai-decisions', true]] as const)(
     'uses matching %s discovery, scorer and claim identity during a composed tick (telegram=%s)', async (provider, telegram) => {

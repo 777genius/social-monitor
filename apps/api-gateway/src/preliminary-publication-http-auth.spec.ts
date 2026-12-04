@@ -11,6 +11,8 @@ import { WithdrawPreliminaryPublicationUseCase } from '@social-monitor/summary/f
 import { PreliminaryPublicationWriteController } from '@social-monitor/summary/interfaces/rest/preliminary-publication-write.controller';
 import { PreliminaryPublicationWithdrawController } from '@social-monitor/summary/interfaces/rest/preliminary-publication-withdraw.controller';
 import { PreliminaryPublicationController } from '@social-monitor/summary/interfaces/rest/preliminary-publication.controller';
+import { PreliminarySourceReferencesController } from '@social-monitor/summary/interfaces/rest/preliminary-source-references.controller';
+import { ReadPreliminarySourceReferencesUseCase } from '@social-monitor/summary/features/read-preliminary-source-references/read-preliminary-source-references.use-case';
 import request from 'supertest';
 
 import { DomainErrorFilter } from './domain-error.filter';
@@ -37,6 +39,7 @@ describe('preliminary publication HTTP authorization', () => {
   let publish: jest.Mock;
   let withdraw: jest.Mock;
   let read: jest.Mock;
+  let references: jest.Mock;
 
   beforeEach(async () => {
     roles = ['owner']; source = 'durable'; revoked = false;
@@ -48,14 +51,17 @@ describe('preliminary publication HTTP authorization', () => {
     publish = jest.fn().mockResolvedValue(ok({ status: 'unknown' }));
     withdraw = jest.fn().mockResolvedValue(ok({ status: 'absent' }));
     read = jest.fn().mockResolvedValue(ok(null));
+    references = jest.fn().mockResolvedValue(ok({ kind: 'preliminary_source_references', references: edition.claims[0]!.citations }));
     const module = await Test.createTestingModule({
-      controllers: [PreliminaryPublicationWriteController, PreliminaryPublicationWithdrawController, PreliminaryPublicationController],
+      controllers: [PreliminaryPublicationWriteController, PreliminaryPublicationWithdrawController, PreliminaryPublicationController,
+        PreliminarySourceReferencesController],
       providers: [
         { provide: UserWorkspaceRequestAuthorizer, useValue: authorizer },
         { provide: PublishPreliminarySummaryUseCase, useValue: { execute: publish } },
         { provide: ReconcilePreliminaryPublicationUseCase, useValue: { execute: jest.fn().mockResolvedValue(ok({ status: 'unknown' })) } },
         { provide: WithdrawPreliminaryPublicationUseCase, useValue: { execute: withdraw } },
         { provide: ReadPreliminaryPublicationUseCase, useValue: { execute: read } },
+        { provide: ReadPreliminarySourceReferencesUseCase, useValue: { execute: references } },
       ],
     }).compile();
     app = module.createNestApplication();
@@ -71,6 +77,9 @@ describe('preliminary publication HTTP authorization', () => {
   const withdrawRequest = () => request(app.getHttpServer()).post(`/preliminary-publications/${id(9)}/withdraw`)
     .query({ interestId: id(3) }).set('x-tenant-id', scope.tenantId).set('x-workspace-id', scope.workspaceId)
     .set('authorization', 'Bearer synthetic-user');
+  const referencesRequest = (feedItemIds = [id(5)]) => request(app.getHttpServer()).post('/preliminary-source-references')
+    .set('x-tenant-id', scope.tenantId).set('x-workspace-id', scope.workspaceId)
+    .set('authorization', 'Bearer synthetic-user').send({ interestId: id(3), feedItemIds });
 
   it.each(['owner', 'admin'] as const)('admits %s writes with the verified actor and request scope', async (role) => {
     roles = [role];
@@ -92,6 +101,10 @@ describe('preliminary publication HTTP authorization', () => {
       .set('x-tenant-id', scope.tenantId).set('x-workspace-id', scope.workspaceId)
       .set('authorization', 'Bearer synthetic-user').expect(404);
     expect(read).toHaveBeenCalledTimes(1);
+    const current = await referencesRequest().expect(200);
+    expect(current.headers['cache-control']).toBe('no-store');
+    expect(current.body.kind).toBe('preliminary_source_references');
+    expect(references).toHaveBeenCalledWith({ actorId: actor, scope: { ...scope, interestId: id(3) }, feedItemIds: [id(5)] });
   });
 
   it('rejects an API key, removed membership, token-only membership and mismatched workspace before any write', async () => {
@@ -101,5 +114,21 @@ describe('preliminary publication HTTP authorization', () => {
     revoked = false; source = 'token_claim'; await publishRequest().expect(403);
     source = 'durable'; await publishRequest().set('x-workspace-id', id(10)).expect(403);
     expect(publish).not.toHaveBeenCalled();
+  });
+
+  it('keeps source capture behind current durable JWT membership with no role-header fallback', async () => {
+    await referencesRequest().set('authorization', 'Bearer smk_synthetic').expect(403);
+    await referencesRequest().unset('authorization').set('x-workspace-role', 'owner').expect(403);
+    revoked = true; await referencesRequest().expect(403);
+    revoked = false; source = 'token_claim'; await referencesRequest().expect(403);
+    source = 'durable'; await referencesRequest().set('x-workspace-id', id(10)).expect(403);
+    expect(references).not.toHaveBeenCalled();
+  });
+
+  it('rejects empty, duplicate and oversized reference requests before source capture', async () => {
+    for (const ids of [[], [id(5), id(5)], Array.from({ length: 101 }, (_, index) => id(index + 20))]) {
+      await referencesRequest(ids).expect(400);
+    }
+    expect(references).not.toHaveBeenCalled();
   });
 });

@@ -172,8 +172,11 @@ evidence or replace certified slots. The concrete scope is:
   rechecked. Runtime roles receive only the fixed capabilities. PostgreSQL role,
   RLS, old-writer ordering and concurrent source-change tests remain release gates.
 - JWT owner/admin actions publish or withdraw; reading remains available to
-  authorized workspace readers. Preview, publish, reconciliation and by-id/day
-  reads use explicit contracts. No receipt after a lost acknowledgement means
+  authorized workspace readers. A bounded read-only source-reference operation supplies the exact current
+  citation identities and composite revisions through the same SQL helper; no
+  privileged SQL or guessed provider hash is needed. It requires a full set of
+  1–100 unique feed rows and never supplies editorial approval. Preview, publish,
+  reconciliation and by-id/day reads use explicit contracts. No receipt after a lost acknowledgement means
   unknown, never permission to retry blindly. A withdrawn key cannot resurrect
   content. Different input under an existing key conflicts.
 - Withdrawal physically clears the payload and retains a minimal receipt.
@@ -207,17 +210,30 @@ changes were excluded from the recovered delivery.
   request. Inspection of the exact SDK source established its supported `CI=true`
   short circuit and `FLUTTER_SUPPRESS_ANALYTICS=true` no-op analytics path. The
   version/dependency commands and pinned client generation then passed with both
-  settings, without accessing metadata. OpenAPI and the 98-operation mobile
+  settings, without accessing metadata. OpenAPI and the 99-operation mobile
   contract match the generated clients. Full frontend analysis passed with no
   issues; 18 feature tests, one loopback HTTP test and 27 app/routing/architecture
   tests passed. The HTTP fixture uses synthetic responses, not production data.
-  Final session-change regressions and debug visual qualification remain pending.
-- The integrated TypeScript 7 typecheck passed with bounded compiler memory and
-  parallelism (`GOMEMLIMIT=512MiB`, `GOMAXPROCS=2`); neither checked paths nor
-  strictness changed. Typed ESLint passed all 75 changed code paths. Earlier
-  memory-exhausted compiler attempts are not PASS. Backend preliminary suites
-  passed 42 tests; the exact pool/factory inventory passed 78 tests without
-  raising connection budgets. Native PostgreSQL execution remains a CI gate.
+  Both app regressions for a changed actor in the same workspace and replaced
+  API runtime passed; the final architecture/routing/session set passed 29 tests.
+  Shared-kernel and generated-client package suites passed 18 and 25 tests.
+  Marionette debug visual qualification remains pending.
+- An earlier integrated TypeScript 7 run passed with bounded compiler memory
+  and parallelism (`GOMEMLIMIT=512MiB`, `GOMAXPROCS=2`). The later complete
+  attempts after final additions were terminated without TypeScript diagnostics;
+  the measured run received SIGKILL after 35.32 seconds at 1,707,832 KiB peak
+  child RSS despite a smaller Go heap target. Moving the task's Flutter SDK out
+  of tmpfs freed space but did not resolve this. There is no final local
+  typecheck PASS; the unchanged full CI compiler remains mandatory. Earlier
+  typed ESLint passed 75 changed code paths. The final delta lint attempt was
+  also terminated (exit 137) without diagnostics and is not counted as PASS;
+  the unchanged complete CI lint remains mandatory.
+  Backend preliminary suites passed 42 tests and the exact pool/factory
+  inventory passed 78 without raising connection budgets. The mixed
+  durable-summary/in-memory-relevance cleanup defect uses one existing process
+  lease; its 17 worker tests passed. Quality, migration, runtime-profile,
+  tenant-guard and architecture checker scripts passed. Native PostgreSQL
+  execution remains a CI gate.
 - On collection head `1373b868`, auxiliary image, TypeScript 7 and subscription
   reproducibility workflows passed. The native outbox gate exposed a PostgreSQL
   P2002 shape with a hidden key under RLS. The repair recognizes only the exact
@@ -229,3 +245,72 @@ changes were excluded from the recovered delivery.
   one existing root-only ownership test was skipped. The initial shared-workspace
   path failed its existing trust check because `/workspace` is writable by other
   users. Neither trust validation nor permissions were changed to make it pass.
+
+### Bounded PostgreSQL supplement for publication
+
+PostgreSQL 18.7 standalone execution applied both exact preliminary migrations
+to a copy of current Prisma DDL with the actual historical canonical and RLS
+functions. Ten stages completed, including a 25-hour DST edition, canonical
+digest agreement, malformed disclosure and duplicate-citation rejection, and
+catalog checks for protected ownership, forced RLS, fixed EXECUTE capabilities
+and absence of raw runtime DML. Tested migration SHA-256 values:
+
+- Storage: `e47d8bc2dabd2edf5f1150efb85a076588314d1b19b17e6b18fe415ca2c316ab`.
+- Commands: `9fc71c0d1704749d418d80e30fc8736d61220f14a07823415924f2aaddfdef77`.
+
+This is syntax/scalar/catalog evidence, not the full ordered migration history,
+authenticated runtime/Prisma execution, concurrency, erasure through the worker
+or application-image qualification. The actual-schema fixture remains in the
+mandatory tenant-isolation CI job. Independent secondary review approved SQL,
+native CI wiring, mixed cleanup, pool inventory and the narrow outbox repair;
+root independently approved the outbox and worker/factory changes.
+
+### Operator path and recovered editions
+
+The [publication runbook](preliminary-summary-publication.md) covers current
+feed selection, bounded citation capture, review, exact-body preview, stable-key
+publication, unknown-result reconciliation, addressed read and withdrawal. The
+seven restored Markdown files contain 59 claims and 67 link occurrences
+(63 distinct HTTPS URLs), within the new payload bounds. They remain editorial
+inputs: current feed/source/binding IDs, revisions, actual review metadata and
+receipts are still absent. Repeated topics across days must not be described as
+59 unique news items. Historical snapshot counts in the draft prose have not
+been independently reproduced from the transfer; preserve supported coverage
+limitations without promoting those numbers into new verification evidence.
+
+Source-reference HTTP and DTO tests plus the affected worker/use-case/provider
+suites passed 48 tests. Generated contracts contain 99 operations; the complete
+auth matrix passed for 89 protected operations. Seven exact preliminary policies
+require durable JWT membership without API-key or dev-role alternatives. Four
+additional matrix regression tests passed, and independent review approved the
+new source-capture and auth-matrix integration. All existing policy checks stay
+in force.
+
+### Final integration findings before the next PR revision
+
+The collection-head CI completed backend E2E, tenant isolation, feed promotion,
+Reader Value V3, weekly manifest, backend build and Flutter jobs successfully.
+Those results belong to `1373b868` and do not qualify the later preliminary
+publication implementation. Unit shards exposed a real RSS compatibility
+regression: the new 32-feed cap rejected the previously supported 12-query plus
+24-feed request. The bound is now 36, with the 37th feed still rejected before
+network activity. Cursor bytes and consumed-revision bounds are unchanged.
+Existing full-fanout pruning, authentic-input/export and diagnostic regressions,
+plus the current pool inventory, passed all 288 tests across five suites.
+
+Read-only release preflight now optionally observes one explicit known cohort
+transaction's terminal receipts and the current backend image identities through
+existing allowed verbs. It does not infer a transaction, mutate host state,
+reconcile the current cohort or authorize activation. Unknown/denied responses
+remain unknown. Independent review approved this addition; strict release
+typecheck passed and the release suite passed 223 tests, with one unchanged
+root-only ownership skip and no failures. Three synthetic host tests prove these
+read paths do not initialize state or trigger repair effects.
+
+The local Marionette fixture compiled, but the local browser target crashed
+before its extension became available; a separate Chrome startup then failed
+with a socket permission error. This is not visual evidence. The existing
+Flutter CI job now owns a bounded synthetic Marionette run using normal Chrome
+sandboxing, semantic observations, source interaction and viewport/state
+screenshots. Its exact-head runtime result is still required. No sandbox
+disablement or visual-test skip is introduced.

@@ -63,9 +63,9 @@ describe('RSS bounded continuation', () => {
   });
 
   it('prunes retired feeds at the fanout limit while retaining a failed active checkpoint', async () => {
-    const extras = Array.from({ length: 31 }, (_, index) => 'https://example.test/extra-' + index);
+    const extras = Array.from({ length: 35 }, (_, index) => 'https://example.test/extra-' + index);
     const flaky = extras[0]!;
-    const retired = extras[30]!;
+    const retired = extras[34]!;
     const replacement = 'https://example.test/replacement';
     const documents = { ...Object.fromEntries(extras.map(url => [url, rss()])),
       [primary]: rss(item('a'), item('b'), item('c')),
@@ -81,10 +81,10 @@ describe('RSS bounded continuation', () => {
       if (failActiveFeed && input.url === flaky) throw new Error('TEST temporary feed failure');
       return read(input);
     });
-    const config = { extraFeedUrls: [...extras.slice(0, 30), replacement] };
+    const config = { extraFeedUrls: [...extras.slice(0, 34), replacement] };
     const second = await f.scan(first.nextCursor, config);
     const afterRetarget = decodeMultiFeedCursor(second.nextCursor);
-    expect(afterRetarget.size).toBe(32);
+    expect(afterRetarget.size).toBe(36);
     expect(afterRetarget.has(retired)).toBe(false);
     expect(afterRetarget.has(replacement)).toBe(true);
     expect(afterRetarget.get(flaky)).toEqual(activeCheckpoint);
@@ -98,7 +98,7 @@ describe('RSS bounded continuation', () => {
       cursor = result.nextCursor;
     }
     expect(ids).toEqual(['a', 'b', 'c', 'other-a', 'other-b']);
-    expect(decodeMultiFeedCursor(cursor).size).toBe(32);
+    expect(decodeMultiFeedCursor(cursor).size).toBe(36);
   });
 
   it('keeps the full-document age cutoff across feeds and passes', async () => {
@@ -230,7 +230,7 @@ describe('RSS bounded continuation', () => {
 
   it('refuses an unbounded feed fanout before network activity', async () => {
     const f = fixture({ [primary]: rss() });
-    await expect(f.scan(undefined, { extraFeedUrls: Array.from({ length: 32 },
+    await expect(f.scan(undefined, { extraFeedUrls: Array.from({ length: 36 },
       (_, index) => 'https://example.test/extra-' + index) })).rejects.toThrow('Feed URL count');
     expect(f.get).not.toHaveBeenCalled();
   });

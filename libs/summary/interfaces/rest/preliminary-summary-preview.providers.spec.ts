@@ -3,6 +3,7 @@ import { USER_WORKSPACE_MEMBERSHIP_VERIFIER, WORKSPACE_AUTHORIZATION_POLICY } fr
 import { ok } from "@social-monitor/shared-kernel";
 
 import { PreviewPreliminarySummaryUseCase } from "../../features/preview-preliminary-summary/preview-preliminary-summary.use-case";
+import { ReadPreliminarySourceReferencesUseCase } from "../../features/read-preliminary-source-references/read-preliminary-source-references.use-case";
 import { preliminarySummaryPreviewProviders } from "./preliminary-summary-preview.providers";
 import { SUMMARY_PRISMA_CLIENT } from "./summary-provider-tokens";
 
@@ -31,6 +32,11 @@ describe("preliminary preview dependency wiring", () => {
     } });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.code).toBe("external.dependency_unavailable");
+    const references = await module.get(ReadPreliminarySourceReferencesUseCase).execute({
+      actorId: actor, scope: { tenantId: tenant, workspaceId: workspace, interestId: interest }, feedItemIds: [feed],
+    });
+    expect(references.ok).toBe(false);
+    if (!references.ok) expect(references.error.code).toBe("external.dependency_unavailable");
     await module.close();
   });
 });

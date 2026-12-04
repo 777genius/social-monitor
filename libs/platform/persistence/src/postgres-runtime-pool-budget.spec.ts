@@ -234,7 +234,7 @@ describe('production PostgreSQL construction and entrypoint inventory', () => {
     // Native EVENT/summary helpers borrow the gate-owned Pool and close lock Clients in finally.
     // Summary contenders use two independent max=1 registries, both closed in finally.
     // Preliminary publication native races own bounded max=2 admin/runtime pools;
-    // request/outbox integration helpers import generated Prisma types only.
+    // request/outbox integration cases own one synthetic admin Client each.
     expect(rawDependencyFiles).toEqual(expectedSourceList(`
       libs/ingestion/adapters/persistence/prisma/article-capture-postgres.spec-support.ts
       libs/platform/persistence/src/commit-ack-wiring.spec.ts

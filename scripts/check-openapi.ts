@@ -1,4 +1,6 @@
 import { PreliminaryPublicationWithdrawController } from "@social-monitor/summary/interfaces/rest/preliminary-publication-withdraw.controller";
+import { PreliminarySourceReferencesController } from "@social-monitor/summary/interfaces/rest/preliminary-source-references.controller";
+import { ReadPreliminarySourceReferencesUseCase } from "@social-monitor/summary/features/read-preliminary-source-references/read-preliminary-source-references.use-case";
 import { WithdrawPreliminaryPublicationUseCase } from "@social-monitor/summary/features/withdraw-preliminary-publication/withdraw-preliminary-publication.use-case";
 import { PreliminaryPublicationController } from "@social-monitor/summary/interfaces/rest/preliminary-publication.controller";
 import { PreliminaryPublicationDayController } from "@social-monitor/summary/interfaces/rest/preliminary-publication-day.controller";
@@ -298,6 +300,7 @@ const useCaseProviders = [
   GetReaderSummaryUseCase,
   ListReaderPostsUseCase,
   PreviewPreliminarySummaryUseCase,
+  ReadPreliminarySourceReferencesUseCase,
   ReadPreliminaryPublicationUseCase,
   ReadPreliminaryPublicationDayUseCase,
   PublishPreliminarySummaryUseCase,
@@ -384,6 +387,7 @@ const useCaseProviders = [
     ReaderSummaryController,
     ReaderPostsController,
     PreliminarySummaryPreviewController,
+    PreliminarySourceReferencesController,
     PreliminaryPublicationController,
     PreliminaryPublicationDayController,
     PreliminaryPublicationWriteController,

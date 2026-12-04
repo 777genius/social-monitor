@@ -21,15 +21,20 @@ import { ReaderValueCleanupLoop } from './reader-value-cleanup-loop';
 import { CleanupPreliminaryPublicationsUseCase } from '@social-monitor/summary/features/cleanup-preliminary-publications/cleanup-preliminary-publications.use-case';
 import { PrismaPreliminaryPublicationCleanup } from '@social-monitor/summary/adapters/persistence/prisma/prisma-preliminary-publication-cleanup';
 import type { PreliminaryPublicationSqlClient } from '@social-monitor/summary/adapters/persistence/prisma/preliminary-publication-sql';
+import { resolveSummaryPersistenceMode } from '@social-monitor/summary/interfaces/rest/summary-provider-tokens';
 import { READER_VALUE_CLEANUP_OPTIONS, resolveReaderValueCleanupOptions, type ReaderValueCleanupOptions } from './reader-value-provider-tokens';
 
 @Module({
   providers: [
     { provide: READER_VALUE_CLEANUP_OPTIONS, useFactory: () => resolveReaderValueCleanupOptions(process.env) },
-    { provide: PrismaReaderValueConnection, useFactory: () => resolveRelevancePersistenceMode(process.env) === 'prisma'
+    // One existing process-registry lease serves both cleanup consumers. Durable
+    // editions still need erasure when relevance storage/scoring is in-memory.
+    { provide: PrismaReaderValueConnection, useFactory: () => (resolveRelevancePersistenceMode(process.env) === 'prisma'
+      || resolveSummaryPersistenceMode(process.env) === 'prisma')
       ? PrismaReaderValueConnection.create(resolvePostgresRuntimePoolConfig(process.env)) : null },
     { provide: CleanupReaderValueCacheUseCase, useFactory: (connection: PrismaReaderValueConnection | null,
-      options: ReaderValueCleanupOptions) => connection ? new CleanupReaderValueCacheUseCase(
+      options: ReaderValueCleanupOptions) => connection && process.env.RELEVANCE_PERSISTENCE === 'prisma'
+        ? new CleanupReaderValueCacheUseCase(
         new PrismaReaderValueMaintenanceScopes(connection.client), new PrismaReaderValueAssessmentStore(connection.client), options.policy,
       ) : null, inject: [PrismaReaderValueConnection, READER_VALUE_CLEANUP_OPTIONS] },
     { provide: CleanupPreliminaryPublicationsUseCase, inject: [PrismaReaderValueConnection],

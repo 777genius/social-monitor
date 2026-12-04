@@ -87,6 +87,8 @@ export 'models/preliminary_publication_request_dto.dart';
 export 'models/preliminary_publication_response_dto.dart';
 export 'models/preliminary_publication_withdrawal_response_dto.dart';
 export 'models/preliminary_publication_write_response_dto.dart';
+export 'models/preliminary_source_references_request_dto.dart';
+export 'models/preliminary_source_references_response_dto.dart';
 export 'models/preliminary_summary_citation_dto.dart';
 export 'models/preliminary_summary_claim_dto.dart';
 export 'models/preliminary_summary_preview_edition_dto.dart';
@@ -310,6 +312,7 @@ export 'models/preliminary_publication_reconcile_response_dto_status_status.dart
 export 'models/preliminary_publication_response_dto_kind_kind.dart';
 export 'models/preliminary_publication_withdrawal_response_dto_status_status.dart';
 export 'models/preliminary_publication_write_response_dto_status_status.dart';
+export 'models/preliminary_source_references_response_dto_kind_kind.dart';
 export 'models/preliminary_summary_preview_edition_dto_assessment_assessment.dart';
 export 'models/preliminary_summary_preview_edition_dto_coverage_coverage.dart';
 export 'models/preliminary_summary_preview_edition_dto_provenance_provenance.dart';

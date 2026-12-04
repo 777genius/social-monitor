@@ -3029,6 +3029,49 @@
         ],
         "type": "object"
       },
+      "PreliminarySourceReferencesRequestDto": {
+        "properties": {
+          "feedItemIds": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "interestId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "interestId",
+          "feedItemIds"
+        ],
+        "type": "object"
+      },
+      "PreliminarySourceReferencesResponseDto": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "preliminary_source_references"
+            ],
+            "type": "string"
+          },
+          "references": {
+            "items": {
+              "$ref": "#/components/schemas/PreliminarySummaryCitationDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "references"
+        ],
+        "type": "object"
+      },
       "PreliminarySummaryCitationDto": {
         "properties": {
           "feedItemId": {
@@ -14017,6 +14060,60 @@
           }
         ],
         "summary": "Withdraw a preliminary edition and erase its content; repeating the request is safe.",
+        "tags": [
+          "reader-summaries"
+        ]
+      }
+    },
+    "/preliminary-source-references": {
+      "post": {
+        "operationId": "PreliminarySourceReferencesController_read",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-workspace-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreliminarySourceReferencesRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreliminarySourceReferencesResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Read current citation identities for review; does not preview or publish content.",
         "tags": [
           "reader-summaries"
         ]

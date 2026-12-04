@@ -19,6 +19,8 @@ import '../models/preliminary_publication_request_dto.dart';
 import '../models/preliminary_publication_response_dto.dart';
 import '../models/preliminary_publication_withdrawal_response_dto.dart';
 import '../models/preliminary_publication_write_response_dto.dart';
+import '../models/preliminary_source_references_request_dto.dart';
+import '../models/preliminary_source_references_response_dto.dart';
 import '../models/preliminary_summary_preview_request_dto.dart';
 import '../models/preliminary_summary_preview_response_dto.dart';
 import '../models/reader_posts_page_dto.dart';
@@ -90,6 +92,17 @@ abstract class ReaderSummariesClient {
     @Query('interestId') required String interestId,
     @Header('x-workspace-id') required String xWorkspaceId,
     @Header('x-tenant-id') required String xTenantId,
+  });
+
+  /// Read current citation identities for review; does not preview or publish content.
+  ///
+  /// [body] - Name not received - field will be skipped.
+  @POST('/preliminary-source-references')
+  Future<PreliminarySourceReferencesResponseDto>
+  preliminarySourceReferencesControllerRead({
+    @Header('x-workspace-id') required String xWorkspaceId,
+    @Header('x-tenant-id') required String xTenantId,
+    @Body() required PreliminarySourceReferencesRequestDto body,
   });
 
   /// Preview a preliminary edition; does not publish it.

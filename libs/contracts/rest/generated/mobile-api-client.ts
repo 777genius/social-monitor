@@ -1411,6 +1411,32 @@ export const mobileApiOperations = [
     ]
   },
   {
+    "operationId": "PreliminarySourceReferencesController_read",
+    "clientName": "PreliminarySourceReferencesController_read",
+    "method": "POST",
+    "path": "/preliminary-source-references",
+    "tags": [
+      "reader-summaries"
+    ],
+    "summary": "Read current citation identities for review; does not preview or publish content.",
+    "pathParameters": [],
+    "queryParameters": [],
+    "requiredHeaders": [
+      "x-tenant-id",
+      "x-workspace-id"
+    ],
+    "optionalHeaders": [],
+    "requiresTenantWorkspace": true,
+    "supportsBearerApiKey": false,
+    "requiresBearerJwt": true,
+    "usesDevOnlyWorkspaceRoleHeader": false,
+    "devOnlyWorkspaceRoleRequired": false,
+    "requestBodySchemaRef": "#/components/schemas/PreliminarySourceReferencesRequestDto",
+    "successResponseSchemaRefs": [
+      "#/components/schemas/PreliminarySourceReferencesResponseDto"
+    ]
+  },
+  {
     "operationId": "PreliminarySummaryPreviewController_create",
     "clientName": "PreliminarySummaryPreviewController_create",
     "method": "POST",
