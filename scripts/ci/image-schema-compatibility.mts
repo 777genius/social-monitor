@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { mkdir, readFile, readdir, realpath, lstat, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
@@ -176,10 +177,19 @@ export async function run(o: Options): Promise<Row> {
   const end = Date.now() + 1_200_000; let deadline = end - 180_000;
   const env = { PATH: '/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin', HOME: '/nonexistent',
     LC_ALL: 'C', DOCKER_CONFIG: '/nonexistent', COMPOSE_DISABLE_ENV_FILE: '1' };
+  let commandFailureRecorded = false;
   const execute = (program: string, args: string[], stdin = '', allowed = false, timeout = 60_000): Result => {
     need(Date.now() < deadline, 'test-deadline');
     const r = spawnSync(program, args, { cwd: o.source, env, input: stdin, encoding: 'utf8',
       timeout: Math.min(timeout, deadline - Date.now()), maxBuffer: 4_000_000 });
+    if ((r.error || (!allowed && r.status !== 0)) && !commandFailureRecorded) {
+      commandFailureRecorded = true;
+      // This isolated TEST has synthetic data only. Retain bounded stderr in
+      // its private directory, without recording arguments, env or SQL input.
+      writeFileSync(path.join(root, 'command-failure.json'), JSON.stringify({ program,
+        status: r.status, signal: r.signal, error: r.error?.name ?? null,
+        stderr: (r.stderr ?? '').slice(0, 2000) }) + '\n', { flag: 'wx', mode: 0o600 });
+    }
     need(!r.error && (allowed || r.status === 0), 'test-command-failed');
     return { code: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
   };
