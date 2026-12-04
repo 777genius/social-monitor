@@ -92,6 +92,10 @@ try {
   run("validate-collection", deduplicatedCollectionPath, date);
 
   for (const [label, mutate] of [
+    ...[null, "false", 0, {}, []].map((value, index) => [
+      `malformed collection completeness ${index}`,
+      (collection) => (collection.scans[4].observability.collectionComplete = value),
+    ]),
     ["schema-less", (collection) => delete collection.schemaVersion],
     ["wrong schema", (collection) => (collection.schemaVersion = 2)],
     ["wrong format", (collection) => (collection.artifactFormat = "wrong")],
@@ -298,6 +302,27 @@ try {
     "0",
   );
   run("validate-receipt", receiptPath, runId, date);
+
+  for (const collectionComplete of [undefined, true, false]) {
+    const collection = collectionFixture();
+    const source = collection.scans.find((scan) => scan.providerKey === "x-twitter");
+    if (collectionComplete !== undefined) source.observability.collectionComplete = collectionComplete;
+    const inputPath = join(directory, "collection.completeness.json");
+    const outputPath = join(directory, "receipt.completeness.json");
+    writeFileSync(inputPath, JSON.stringify(collection));
+    run("write-receipt", outputPath, evidencePath, frontendPath, inputPath,
+      runId, date, "2026-08-15T08:15:00.000Z", "0");
+    run("validate-receipt", outputPath, runId, date);
+    const output = JSON.parse(readFileSync(outputPath, "utf8"));
+    const provider = output.collection.providers.find((entry) => entry.providerKey === "x-twitter");
+    assert.equal(provider.collectionComplete, collectionComplete);
+    assert.equal(Object.hasOwn(provider, "collectionComplete"), collectionComplete !== undefined);
+    for (const malformed of [null, "false", 0, {}, []]) {
+      provider.collectionComplete = malformed;
+      writeFileSync(invalidReceiptPath, JSON.stringify(output));
+      runFailure("validate-receipt", invalidReceiptPath, runId, date);
+    }
+  }
   writeFileSync(`${receiptPath}.next`, "stale\n", { mode: 0o600 });
   chmodSync(`${receiptPath}.next`, 0o444);
   run(

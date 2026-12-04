@@ -45,7 +45,7 @@ describe("provider collection observability", () => {
     });
   });
 
-  it.each([0, 100])("retains explicit incomplete coverage after window proof (accepted=%s)", (accepted) => {
+  it.each([0, 100])("keeps explicit incompleteness separate from v1 SLO coverage (accepted=%s)", (accepted) => {
     const endedAt = new Date("2026-07-10T00:00:00.000Z");
     const observation = successfulProviderCollectionObservation({
       telemetry: { collectionComplete: false, backfillPending: false, targetItemCount: 20,
@@ -55,11 +55,11 @@ describe("provider collection observability", () => {
       fetched: accepted, inserted: accepted, storageDuplicates: 0, targetWindowEndedAt: endedAt,
     });
     expect(observation.collectionComplete).toBe(false);
-    expect(observation.coverageState).not.toBe("complete");
+    expect(observation.coverageState).toBe(accepted === 0 ? "unavailable" : "complete");
     const final = withProviderCollectionWindowProof({ observation: JSON.parse(JSON.stringify(observation)),
       windowItemCount: 100, newestPublishedAt: new Date("2026-07-09T23:59:00Z"), targetWindowEndedAt: endedAt });
     expect(final.slo.met).toBe(true);
-    expect(final.coverageState).toBe("partial");
+    expect(final.coverageState).toBe("complete");
     expect(final.collectionComplete).toBe(false);
   });
 

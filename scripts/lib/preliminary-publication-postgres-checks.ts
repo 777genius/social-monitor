@@ -5,6 +5,7 @@ import { canonicalizeReaderSummaryWeeklyJson } from "../../libs/summary/domain/v
 import { preliminaryNativeFixture, seedPreliminarySource, beginPreliminaryTransaction, preliminaryNativeCommand,
   type PreliminaryNativeFixture, type PreliminaryNativeUrls } from "./preliminary-publication-postgres-fixture";
 import { checkPreliminaryPublicationRaces } from "./preliminary-publication-postgres-races";
+import { checkPreliminaryPublicationHttp } from "./preliminary-publication-http-postgres-checks";
 
 /** Required by the existing full-history PostgreSQL RLS gate; never skipped. */
 export async function checkPreliminaryPublications(urls: PreliminaryNativeUrls): Promise<void> {
@@ -20,6 +21,7 @@ export async function checkPreliminaryPublications(urls: PreliminaryNativeUrls):
     await daylightSavingDay(f);
     await boundedCleanup(f);
     await checkPreliminaryPublicationRaces(f);
+    await checkPreliminaryPublicationHttp(f, urls.runtimeDatabaseUrl);
   } finally { await f.close(); }
   console.log("Preliminary publication native schema, authority, race and erasure checks OK");
 }

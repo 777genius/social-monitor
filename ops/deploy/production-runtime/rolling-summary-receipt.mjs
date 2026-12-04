@@ -208,6 +208,9 @@ function writeReceipt(args) {
         inserted: scan.inserted,
         skippedDuplicates: scan.skippedDuplicates,
         coverageState: scan.observability?.coverageState ?? null,
+        ...(scan.observability.collectionComplete === undefined
+          ? {}
+          : { collectionComplete: scan.observability.collectionComplete }),
       })),
     },
     summary: evidence.result,
@@ -393,6 +396,8 @@ function isCompleteObservation(
   if (!isRecord(observation)) return false;
   const targetItemCount = observation.targetItemCount;
   return (
+    (observation.collectionComplete === undefined ||
+      typeof observation.collectionComplete === "boolean") &&
     (targetItemCount === null || isNonnegativeInteger(targetItemCount)) &&
     observation.acquisitionMode === acquisitionMode &&
     isNonnegativeInteger(observation.collectedItemCount) &&
@@ -598,6 +603,8 @@ function isNumericRecord(value, integersOnly) {
 
 function isCompleteProviderReceipt(provider) {
   return (
+    (provider.collectionComplete === undefined ||
+      typeof provider.collectionComplete === "boolean") &&
     isNonnegativeInteger(provider.fetched) &&
     isNonnegativeInteger(provider.inserted) &&
     isNonnegativeInteger(provider.skippedDuplicates) &&

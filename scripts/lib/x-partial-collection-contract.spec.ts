@@ -54,10 +54,10 @@ it.each(['x_collector.partial_rate_limit', 'x_collector.partial_provider_failure
 
     const observation = successfulProviderCollectionObservation({ telemetry: result.telemetry,
       fetched: 1, inserted: 1, storageDuplicates: 0, targetWindowEndedAt: completedAt });
-    expect(observation.coverageState).not.toBe('complete');
+    expect(observation.collectionComplete).toBe(false);
     const final = withProviderCollectionWindowProof({ observation,
       windowItemCount: 100, newestPublishedAt: new Date('2026-12-04T02:59:00Z'), targetWindowEndedAt: completedAt });
     if (code !== 'x_collector.partial_rate_limit') expect(final.slo.met).toBe(true);
-    expect(final.coverageState).not.toBe('complete');
+    expect(final.coverageState).toBe(code === 'x_collector.partial_rate_limit' ? 'degraded' : 'complete');
     expect(final.collectionComplete).toBe(false);
   });

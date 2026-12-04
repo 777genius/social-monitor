@@ -7,7 +7,10 @@ import {
   githubTrendingDurableSnapshotProofPassesInvariants,
   type GitHubTrendingDurableSnapshotProof,
 } from "./github-trending-durable-snapshot-reuse";
-import type { ProviderCollectionObservation } from "./provider-collection-observability";
+import {
+  assertProviderCollectionCompleteness,
+  type ProviderCollectionObservation,
+} from "./provider-collection-observability";
 
 export const productionCollectionThresholds = {
   githubTrendingFeedItems: 10,
@@ -28,6 +31,7 @@ export type ProviderScanProof = {
 };
 
 export type ProductionProviderCollectionState = {
+  readonly collectionComplete?: boolean;
   readonly state: "complete" | "partial" | "unavailable";
   readonly evidence:
     | "live_collection"
@@ -46,6 +50,8 @@ export const evaluateProductionProviderCollectionState = (params: {
   readonly targetWindowItemCount: number;
 }): ProductionProviderCollectionState => {
   const { scan } = params;
+  const collectionComplete = scan.observability.collectionComplete;
+  assertProviderCollectionCompleteness(collectionComplete);
   const explicitUnavailable =
     scan.status !== "succeeded" &&
     scan.observability.coverageState === "unavailable" &&
@@ -77,7 +83,9 @@ export const evaluateProductionProviderCollectionState = (params: {
     scan.observability.coverageState === "unavailable" ||
     params.targetWindowItemCount <= 0
       ? "unavailable"
-      : acceptedExactDayDurableGitHubSnapshot ||
+      : collectionComplete === false
+        ? "partial"
+        : acceptedExactDayDurableGitHubSnapshot ||
           scan.observability.coverageState === "complete"
         ? "complete"
         : "partial";
@@ -93,6 +101,7 @@ export const evaluateProductionProviderCollectionState = (params: {
   }
 
   return {
+    ...(collectionComplete === undefined ? {} : { collectionComplete }),
     state,
     evidence: explicitUnavailable
       ? "explicit_unavailable"
@@ -184,6 +193,7 @@ export const explicitGitHubUnavailableIsTransparentPartialDailyInput =
 export const providerMeetsProductionBlockingPolicy = (
   scan: ProviderScanProof,
 ): boolean => {
+  assertProviderCollectionCompleteness(scan.observability.collectionComplete);
   if (scan.status !== "succeeded") {
     return false;
   }
