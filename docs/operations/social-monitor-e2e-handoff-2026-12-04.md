@@ -134,9 +134,12 @@ implement the contract independently. Verify the exact worktree and contents
 before reusing it. Do not treat a local fake guard, superuser test or
 unregistered controller as a production path.
 
-On the originating host, the worktree is under
-`$CODEX_HOME/worktrees/preliminary-publication-826/social-monitor`; the private
-task handoff and draft index are under the owner's recovery state directory.
+On the originating host, use `$CODEX_HOME`, or `~/.codex` when it is unset:
+
+- WIP checkout: `$CODEX_HOME/worktrees/preliminary-publication-826/social-monitor`.
+- Private handoff: `$CODEX_HOME/state/social-monitor-recovery-20261122-7f4e8d13/HANDOFF-20261130.md`.
+- Private draft index: `$CODEX_HOME/state/social-monitor-recovery-20261122-7f4e8d13/week-drafts-20261202/publication-review/INDEX.md`.
+
 These locations are not portable and are not supplied by this PR. They can
 contain sensitive material: inspect only what the authorized task requires and
 do not copy the drafts, source payloads or credentials into the public repo.
