@@ -41,13 +41,18 @@ export async function inspectLocalArchive(source: string, binding: LocalArchiveB
 export function localImage(value: unknown, m: LocalImageManifest): Row {
   const rows = array(value); need(rows.length === 1, 'local-image-count');
   const v = object(rows[0]), c = object(v.Config), labels = object(c.Labels);
+  // Docker may retain tag annotations on the descriptor; content identity is
+  // its digest, media type and byte size, as in the installed host observer.
+  const descriptorIdentity = (value: unknown): unknown => value == null ? value : Object.fromEntries(
+    Object.entries(object(value)).filter(([key]) => ['digest', 'mediaType', 'size'].includes(key)));
   need(v.Id === m.image_id && v.Os === 'linux' && v.Architecture === 'amd64'
     && labels['org.opencontainers.image.revision'] === m.sha
     && labels['org.social-monitor.tree'] === m.source_tree
     && labels['org.social-monitor.build-origin'] === 'hetzner-local'
     && !Object.hasOwn(labels, 'social-monitor.ci-run-id')
     && object(v.RootFS).Type === 'layers' && same(object(v.RootFS).Layers, m.image_graph.diff_ids)
-    && same(v.Descriptor, m.image_graph.descriptor) && Object.keys(object(c.Volumes ?? {})).length === 0,
+    && same(descriptorIdentity(v.Descriptor), descriptorIdentity(m.image_graph.descriptor))
+    && Object.keys(object(c.Volumes ?? {})).length === 0,
     'local-image-binding');
   return v;
 }

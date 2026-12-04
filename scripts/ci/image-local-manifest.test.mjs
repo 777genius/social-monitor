@@ -42,3 +42,27 @@ test('local evidence retains explicit provenance and rejects fabricated CI ident
   }
   assert.throws(() => manifest(input()));
 });
+
+test('tag annotations do not change content identity, but descriptor fields still bind', () => {
+  for (const metadata of [false, true]) {
+    const value = input();
+    if (metadata) Object.assign(value.image_graph.descriptor, {
+      platform: { os: 'linux', architecture: 'amd64' },
+      annotations: { 'org.opencontainers.image.created': '2026-01-01T00:00:00Z' } });
+    const m = localImageManifest(value);
+    const row = { Id: m.image_id, Os: 'linux', Architecture: 'amd64',
+      Descriptor: { ...m.image_graph.descriptor, annotations: {
+        'io.containerd.image.name': 'example.invalid/synthetic-image:test',
+        'org.opencontainers.image.ref.name': 'test' } },
+      RootFS: { Type: 'layers', Layers: m.image_graph.diff_ids }, Config: { Labels: {
+        'org.opencontainers.image.revision': m.sha, 'org.social-monitor.tree': m.source_tree,
+        'org.social-monitor.build-origin': 'hetzner-local' } } };
+    assert.equal(localImage([row], m).Id, m.image_id);
+    for (const [key, value] of [['digest', digest('9')], ['mediaType', 'application/invalid'], ['size', 2]]) {
+      const changed = globalThis.structuredClone(row); changed.Descriptor[key] = value;
+      assert.throws(() => localImage([changed], m), /local-image-binding/);
+      const missing = globalThis.structuredClone(row); delete missing.Descriptor[key];
+      assert.throws(() => localImage([missing], m), /local-image-binding/);
+    }
+  }
+});
