@@ -7,6 +7,8 @@ import 'app_feature_access.dart';
 import 'app_session_restoring_gate.dart';
 import 'app_shell_page.dart';
 import 'feature_catalog.dart';
+import 'preliminary_summary_route.dart';
+import 'runtime_feature_page.dart';
 
 GoRouter createAppRouter({
   required List<AppFeatureDescriptor> features,
@@ -82,109 +84,37 @@ GoRouter createAppRouter({
               path: feature.route.path,
               pageBuilder: (context, state) => NoTransitionPage<void>(
                 key: state.pageKey,
-                child: _RuntimeFeaturePage(
+                child: RuntimeFeaturePage(
                   feature: feature,
                   uri: state.uri,
                   runtimeController: runtimeController,
                 ),
               ),
             ),
-          GoRoute(
-            path: AppRoutes.summaryDetail,
-            pageBuilder: (context, state) {
-              final summaries = features.firstWhere(
-                (feature) => feature.id == 'summaries',
-              );
-              return NoTransitionPage<void>(
-                key: state.pageKey,
-                child: _RuntimeFeaturePage(
-                  feature: summaries,
-                  uri: state.uri,
-                  runtimeController: runtimeController,
-                ),
-              );
-            },
-          ),
+          for (final path in [
+            PreliminarySummaryRoute.contract.path,
+            AppRoutes.summaryDetail,
+          ])
+            GoRoute(
+              path: path,
+              pageBuilder: (context, state) {
+                final summaries = features.firstWhere(
+                  (feature) => feature.id == 'summaries',
+                );
+                return NoTransitionPage<void>(
+                  key: state.pageKey,
+                  child: RuntimeFeaturePage(
+                    feature: summaries,
+                    uri: state.uri,
+                    runtimeController: runtimeController,
+                  ),
+                );
+              },
+            ),
         ],
       ),
     ],
   );
-}
-
-class _RuntimeFeaturePage extends StatefulWidget {
-  const _RuntimeFeaturePage({
-    required this.feature,
-    required this.uri,
-    required this.runtimeController,
-  });
-
-  final AppFeatureDescriptor feature;
-  final Uri uri;
-  final AppRuntimeController runtimeController;
-
-  @override
-  State<_RuntimeFeaturePage> createState() => _RuntimeFeaturePageState();
-}
-
-class _RuntimeFeaturePageState extends State<_RuntimeFeaturePage> {
-  Widget? _child;
-  String? _runtimeKey;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.runtimeController.addListener(_handleRuntimeChanged);
-  }
-
-  @override
-  void didUpdateWidget(covariant _RuntimeFeaturePage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.runtimeController != widget.runtimeController) {
-      oldWidget.runtimeController.removeListener(_handleRuntimeChanged);
-      widget.runtimeController.addListener(_handleRuntimeChanged);
-    }
-    if (oldWidget.feature != widget.feature || oldWidget.uri != widget.uri) {
-      _child = null;
-      _runtimeKey = null;
-    }
-  }
-
-  void _handleRuntimeChanged() {
-    if (mounted) {
-      setState(() {});
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final runtime = widget.runtimeController.runtime;
-    if (runtime.session.isRestoring) {
-      return const Center(
-        key: ValueKey('app-session-restoring'),
-        child: CircularProgressIndicator(),
-      );
-    }
-    final scope = runtime.workspace.scope;
-    final runtimeKey = [
-      runtime.session.isSignedIn,
-      runtime.session.isRestoring,
-      runtime.session.userId,
-      runtime.session.userRole,
-      scope?.tenantId,
-      scope?.workspaceId,
-    ].join('|');
-    if (_child == null || _runtimeKey != runtimeKey) {
-      _runtimeKey = runtimeKey;
-      _child = widget.feature.buildPage(context, widget.uri);
-    }
-    return _child!;
-  }
-
-  @override
-  void dispose() {
-    widget.runtimeController.removeListener(_handleRuntimeChanged);
-    super.dispose();
-  }
 }
 
 abstract final class AppRoutes {

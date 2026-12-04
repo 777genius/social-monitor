@@ -97,8 +97,10 @@ export interface ReaderValueAssessmentStore {
   claim(scope: ReaderValueScope, configVersion: string, leaseToken: string, pinnedOnly: boolean): Promise<ReaderValueAssessment | null>;
   /**
    * Pinned rollback work must still be authorized by a live summary job at the
-   * instant its paid request is recorded as sent. Ordinary discovery retains
-   * its current-source authorization path.
+   * admission transaction's snapshot. A successful committed mutation admits one
+   * HTTP request; later scope changes cannot unsend it. Telegram admission and
+   * result acceptance compare current source, binding and interest identity.
+   * No database transaction remains open during the external request.
    */
   authorizeDispatch(claim: ReaderValueAssessment, pinnedOnly: boolean): Promise<boolean>;
   complete(claim: ReaderValueAssessment, outcome: ReaderValueScoringOutcome): Promise<boolean>;

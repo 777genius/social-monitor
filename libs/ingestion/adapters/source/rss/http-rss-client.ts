@@ -1,6 +1,7 @@
 import { guardedContentGet } from '../../http/guarded-content-http';
 import { validateFeedUrl } from './feed-url-policy';
 import { parseRssFeedDocument } from './rss-feed-parser';
+import { selectRssFeedPage } from './rss-feed-continuation';
 import type { RssClientPort, RssReadFeedOptions, RssReadFeedResult } from './rss-client.port';
 
 export class HttpRssClient implements RssClientPort {
@@ -24,7 +25,11 @@ export class HttpRssClient implements RssClientPort {
     const lastModified = response.headers.get('last-modified') ?? options.lastModified;
 
     if (response.status === 304) {
+      if (options.continuation !== undefined) {
+        throw new Error('RSS continuation requires a feed body; unexpected HTTP 304.');
+      }
       return {
+        ...(options.coverageUnknown === true ? { coverageUnknown: true } : {}),
         items: [],
         etag,
         lastModified,
@@ -37,17 +42,9 @@ export class HttpRssClient implements RssClientPort {
     }
 
     const { items: entries, rejectedEntries } = parseRssFeedDocument(response.body);
-    const window = options.targetPublishedWindow;
-    const matching = window === undefined ? entries : entries.filter((item) =>
-      item.publishedAt === undefined ||
-      (item.publishedAt >= window.startInclusive && item.publishedAt < window.endExclusive),
-    );
-    const boundedLimit = normalizeLimit(limit);
-
     return {
-      items: matching.slice(0, boundedLimit),
+      ...selectRssFeedPage(feedUrl, entries, limit, options),
       ...(rejectedEntries > 0 ? { rejectedEntries } : {}),
-      ...(window !== undefined && matching.length > boundedLimit ? { truncated: true } : {}),
       etag,
       lastModified,
     };
@@ -60,22 +57,14 @@ const requestHeaders = (options: RssReadFeedOptions): Record<string, string> => 
     'user-agent': 'social-monitor-mvp/0.1',
   };
 
-  if (options.etag !== undefined) {
+  if (options.continuation === undefined && options.etag !== undefined) {
     headers['if-none-match'] = options.etag;
   }
 
-  if (options.lastModified !== undefined) {
+  if (options.continuation === undefined && options.lastModified !== undefined) {
     headers['if-modified-since'] = options.lastModified;
   }
 
   return headers;
-};
-
-const normalizeLimit = (limit: number): number => {
-  if (!Number.isInteger(limit) || limit < 1) {
-    return 1;
-  }
-
-  return Math.min(limit, 100);
 };
 

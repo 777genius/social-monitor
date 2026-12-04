@@ -22,7 +22,7 @@ PINS = {
     'reader-summary-publication-post-migration.sql':
         '231876dc900c42981985d47ac073cfce7baa46805d3e5373c9a7863a470e3233',
     'reader-summary-publication-tenant-ownership.sql':
-        'cd85a07a070102cb31b5b5e3523760111a6e2bc286fa307f43348366947b9d6a'}
+        '2c98955e5b113d94dcd3c63ec7c4ffe1ea76c8bf4216945b10508e44381e8917'}
 
 
 class DatabasePlanTests(unittest.TestCase):

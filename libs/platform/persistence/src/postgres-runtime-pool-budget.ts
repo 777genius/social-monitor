@@ -1,3 +1,10 @@
+import type { PostgresRuntimeConnectionFactoryId } from './postgres-runtime-connection-factories';
+
+export {
+  POSTGRES_RUNTIME_CONNECTION_FACTORIES,
+  type PostgresRuntimeConnectionFactoryId,
+} from './postgres-runtime-connection-factories';
+
 export const POSTGRES_RUNTIME_POOL_MINIMUM = 0;
 // Repository-owned consumer and reserve policy. Deployment cannot replace
 // these facts with smaller operator-provided environment claims.
@@ -33,32 +40,6 @@ export const POSTGRES_RUNTIME_POOL_LIMITS = {
   'daily-runner': 2,
   'admin-tool': 1,
 } as const satisfies Readonly<Record<PostgresRuntimeProcessId, 1 | 2>>;
-export const POSTGRES_RUNTIME_CONNECTION_FACTORIES = {
-  delivery: 'libs/delivery/adapters/persistence/prisma/prisma-delivery-connection.ts',
-  eventStore:
-    'libs/platform/events/src/adapters/prisma/prisma-event-store-connection.ts',
-  feed: 'libs/feed/adapters/persistence/prisma/prisma-feed-connection.ts',
-  identity:
-    'libs/identity/adapters/persistence/prisma/prisma-identity-connection.ts',
-  ingestion:
-    'libs/ingestion/adapters/persistence/prisma/prisma-ingestion-connection.ts',
-  ingestionWorker:
-    'apps/ingestion-worker/src/adapters/persistence/prisma-ingestion-worker-connection.ts',
-  monitoring:
-    'libs/monitoring/adapters/persistence/prisma/prisma-monitoring-connection.ts',
-  relevance:
-    'libs/relevance/adapters/persistence/prisma/prisma-relevance-connection.ts',
-  readerValue: 'libs/relevance/infrastructure/reader-value/prisma-reader-value-connection.ts',
-  socialResearch:
-    'libs/social-research/infrastructure/cache/prisma-social-research-connection.ts',
-  subscriptions:
-    'libs/subscriptions/adapters/persistence/prisma/prisma-subscriptions-connection.ts',
-  summary:
-    'libs/summary/adapters/persistence/prisma/prisma-summary-connection.ts',
-  usage: 'libs/usage/adapters/persistence/prisma/prisma-usage-connection.ts',
-} as const;
-export type PostgresRuntimeConnectionFactoryId =
-  keyof typeof POSTGRES_RUNTIME_CONNECTION_FACTORIES;
 export type ProductionPostgresRuntimeInventoryItem = {
   readonly processId: string;
   readonly composeService: string | null;
@@ -86,6 +67,7 @@ export const PRODUCTION_POSTGRES_RUNTIME_INVENTORY: readonly ProductionPostgresR
         'relevance',
         'subscriptions',
         'summary',
+        'summaryRequest',
         'delivery',
         'identity',
         'usage',
@@ -117,6 +99,7 @@ export const PRODUCTION_POSTGRES_RUNTIME_INVENTORY: readonly ProductionPostgresR
       auxiliaryConnections: 0,
       connectionFactories: [
         'summary',
+        'summaryRequest',
         'relevance', 'readerValue',
         'feed',
         'monitoring',

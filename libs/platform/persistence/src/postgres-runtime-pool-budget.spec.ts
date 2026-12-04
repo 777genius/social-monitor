@@ -233,6 +233,8 @@ describe('production PostgreSQL construction and entrypoint inventory', () => {
     // Durable E2E pollers and evidence adapters import pg types only and receive the runner-owned Pool.
     // Native EVENT/summary helpers borrow the gate-owned Pool and close lock Clients in finally.
     // Summary contenders use two independent max=1 registries, both closed in finally.
+    // Preliminary publication native races own bounded max=2 admin/runtime pools;
+    // request/outbox integration cases own one synthetic admin Client each.
     expect(rawDependencyFiles).toEqual(expectedSourceList(`
       libs/ingestion/adapters/persistence/prisma/article-capture-postgres.spec-support.ts
       libs/platform/persistence/src/commit-ack-wiring.spec.ts
@@ -294,6 +296,8 @@ describe('production PostgreSQL construction and entrypoint inventory', () => {
       scripts/lib/github-trending-durable-snapshot-reuse.postgres.spec.ts
       scripts/lib/github-trending-durable-snapshot-reuse.prisma.spec.ts
       scripts/lib/github-trending-durable-snapshot-reuse.ts
+      scripts/lib/preliminary-publication-postgres-fixture.ts
+      scripts/lib/preliminary-publication-postgres-races.ts
       scripts/lib/reader-promotion-v2-production-canary-postgres-store.ts
       scripts/lib/reader-summary-current-publication-bindings.spec.ts
       scripts/lib/reader-summary-current-publication-bindings.ts
@@ -313,6 +317,7 @@ describe('production PostgreSQL construction and entrypoint inventory', () => {
       scripts/lib/reader-summary-large-daily-publication-postgres-contract.ts
       scripts/lib/reader-summary-linear-utf16-postgres-contract.ts
       scripts/lib/reader-summary-new-input-refresh-native-concurrency.ts
+      scripts/lib/reader-summary-outbox-rabbit.integration.ts
       scripts/lib/reader-summary-production-day-scope.spec.ts
       scripts/lib/reader-summary-production-day-scope.ts
       scripts/lib/reader-summary-promotion-v2-historical-postgres.ts
@@ -331,6 +336,7 @@ describe('production PostgreSQL construction and entrypoint inventory', () => {
       scripts/lib/reader-summary-ready-delivery-postgres-fixture.ts
       scripts/lib/reader-summary-ready-recovery-postgres-fixture.ts
       scripts/lib/reader-summary-recovery-postgres-contract.ts
+      scripts/lib/reader-summary-request-reliability.integration.ts
       scripts/lib/reader-summary-successor-fixture-migrations.ts
       scripts/lib/reader-summary-successor-fixture-observer.spec.ts
       scripts/lib/reader-summary-successor-fixture-observer.ts
@@ -341,6 +347,7 @@ describe('production PostgreSQL construction and entrypoint inventory', () => {
       scripts/lib/reader-summary-successor-native-support.ts
       scripts/lib/reader-summary-successor-publication-github.spec.ts
       scripts/lib/reader-summary-successor-publication-github.ts
+      scripts/lib/reader-summary-uow-postgres.integration.ts
       scripts/lib/reader-summary-v3-long-source-postgres-contract.ts
       scripts/lib/reader-summary-v3-migration-integration.spec.ts
       scripts/lib/reader-summary-v3-postgres-assessment-lifecycle.ts
@@ -355,10 +362,12 @@ describe('production PostgreSQL construction and entrypoint inventory', () => {
       scripts/lib/reader-summary-weekly-publication-evidence-postgres-contract.ts
       scripts/lib/reader-summary-weekly-publication-github-fixture.ts
       scripts/lib/reader-summary-weekly-review-manifest-postgres-contract.ts
+      scripts/lib/reader-summary-worker-recovery.integration.ts
       scripts/lib/reader-value-assessment-publication-acl.ts
       scripts/lib/reader-value-postgres-fixture-cleanup.spec.ts
       scripts/lib/reader-value-postgres-fixture-cleanup.ts
       scripts/lib/reader-value-postgres-fixture.ts
+      scripts/lib/scan-attempt-compatibility.integration.ts
       scripts/lib/social-source-private-input-database.spec.ts
       scripts/lib/social-source-private-input-database.ts
       scripts/lib/summary-execution-postgres-fixture.ts

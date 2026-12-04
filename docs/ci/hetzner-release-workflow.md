@@ -16,13 +16,35 @@ Manual dispatch requires actor `777genius`, repository `777genius/social-monitor
 and `refs/heads/main`. Supply the exact successful main push `ci_run_id` and
 choose `preflight` or `activate`. `rollback-previous` deliberately fails with
 `rollback-unsupported`, including when a valid full `rollback_sha` is supplied:
-a bounded rollback runner is outside this draft. Do not replay activation as recovery.
+use the existing explicit `recover-backend` or `recover-cohort` only for the
+original durable transaction. Do not replay activation as recovery.
+
+For `preflight` only, optional `preflight_transaction_id` accepts one known
+`<40-lowercase-hex-SHA>-<CI-run-id>`. An empty input means unknown; automatic
+events never infer a transaction from the candidate. Other actions require the
+input to stay empty. No host address, filesystem path or command is accepted.
+
+After the existing status/API preflight, the observer calls the already allowed
+`backend-preflight` once for current API/worker image IDs. If an exact transaction
+was supplied, it reads only that transaction's activation and rollback receipt
+keys with `cohort-receipt`. Full terminal responses use the existing validator,
+but the artifact contains only bounded image identities, outcome and receipt hash;
+database, backup, compatibility payloads and host paths are not copied.
+
+These are separate point-in-time observations and historical terminal records,
+not full current-cohort reconciliation or permission to activate. A receipt can
+remain after later state changes. Missing/denied/malformed/uncertain responses
+remain `unknown`, with finite diagnostics; in particular `invalid-host-state`
+does not prove absence or no effects. Existing migration fences can deny
+`backend-preflight`, and no fallback bypasses them. The preflight path never creates
+host release state, enumerates transaction IDs, establishes an auth lease, verifies, activates
+or recovers a transaction. The existing read-only release lock remains in use.
 
 ## Authority and data
 
 Each job observes current main before checkout and compares the checked-out SHA
 before executing repository scripts. GitHub observations require the exact active
-CI workflow, successful main push run and attempt, all sixteen successful jobs,
+CI workflow, successful main push run and attempt, all twenty successful jobs,
 matching repository identities, and the manually disabled legacy workflow.
 Pagination must be complete; closing observations reject races. Stable stale
 main produces `stale-main-skipped`. Host gates compare candidate outputs, and
@@ -74,7 +96,7 @@ version 2 runtime proof. Native delivery, backup, reconciliation, rollback and
 failed rollback latch have been qualified in disposable fixtures; their GitHub
 authority/systemctl are modeled and their baseline is synthetic same-source.
 
-The sixteen CI names remain unchanged. Production stays disabled until the
+The twenty CI names remain unchanged. Production stays disabled until the
 separate first-release preparation is approved and qualified: actual deployed
 compatibility, missing migration, resolved historical migration evidence,
 independent observer/backup closure and fixed controller installation. A resolved

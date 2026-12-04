@@ -17,6 +17,8 @@ const R: typeof import('./candidate-runtime-contract.mts') =
   createRequire(resolve('scripts/ci/hetzner-release-observe.mts'))('./candidate-runtime-contract.mts');
 const D: typeof import('./hetzner-release-host-denials.mts') =
   createRequire(resolve('scripts/ci/hetzner-release-observe.mts'))('./hetzner-release-host-denials.mts');
+const P: typeof import('./hetzner-release-preflight.mts') =
+  createRequire(resolve('scripts/ci/hetzner-release-observe.mts'))('./hetzner-release-preflight.mts');
 const MACHINE = 'b28fc7b17042414386eb9b114046e50c';
 const FILES = ['candidate.tar', 'candidate.tar.sha256', 'manifest.json', 'phases.json', 'image-id.txt', 'source-sha.txt'];
 const LIMIT = 10_000_000_000;
@@ -374,6 +376,8 @@ const RELEASE_DIAGNOSTICS = new Set(['json-size', 'github-observation-timeout', 
   'cohort-host-denied', 'transport-uncertain', 'stale-main-skip', 'frontend-stale-main', 'main-race',
   'run-race', 'workflow-race', 'legacy-race', 'page-race', 'authority-changed', 'frontend-authority-changed',
   'cohort-unstarted', 'cohort-rolled-back', 'cohort-recovery-required',
+  'artifact-identity', 'artifact-binding', 'artifact-digest',
+  'frontend-artifact-identity', 'frontend-artifact-binding', 'frontend-artifact-digest',
   ...[...HOST_DENIALS].map(code => `host-${code}`), ...[...SSH_DIAGNOSTICS].map(code => `ssh-${code}`)]);
 /** Public receipt fields are finite constants; never copy error messages, causes or transport bodies. */
 export function safeReleaseFailure(step: string, error: unknown): { step: string; diagnostic: string; activation_denial?: string } {
@@ -476,7 +480,8 @@ export function recoveryTrigger(mode: string | undefined, event: unknown, name: 
     && actor === '777genius' && repository === A.REPOSITORY && ref === 'refs/heads/main', 'recovery-trigger');
   const envelope = A.object(event), repo = A.object(envelope.repository), inputs = A.object(envelope.inputs);
   A.requireValue(repo.full_name === A.REPOSITORY && inputs.action === action
-    && Object.keys(inputs).every(key => ['ci_run_id', 'action', 'rollback_sha'].includes(key)), 'recovery-trigger');
+    && Object.keys(inputs).every(key => ['ci_run_id', 'action', 'rollback_sha', 'preflight_transaction_id'].includes(key))
+    && (inputs.preflight_transaction_id === undefined || inputs.preflight_transaction_id === ''), 'recovery-trigger');
   return { sha: A.text(inputs.rollback_sha, A.SHA, 'recovery-sha'),
     run: A.text(inputs.ci_run_id, A.RUN, 'recovery-run') };
 }
@@ -874,7 +879,9 @@ export async function main(args: readonly string[], env: NodeJS.ProcessEnv): Pro
     if (action === 'preflight') {
       step = 'preflight';
       const observation = await observeReadonly(transport);
-      await append(join(publicDirectory, 'receipt.jsonl'), { phase: 'preflight-observed', lane: action, ...binding, ...observation });
+      const evidence = await P.observeReadonlyEvidence(transport, observation, trigger.preflightTransactionId, cohortReceipt);
+      await append(join(publicDirectory, 'receipt.jsonl'), { phase: 'preflight-observed', lane: action,
+        ...binding, ...observation, ...evidence });
       await summary('preflight-observed', action); await outputs({ phase: 'preflight-observed', lane: action }); return;
     }
     await append(join(publicDirectory, 'receipt.jsonl'), { phase: 'candidate-bound', lane: action, ...binding,
@@ -897,6 +904,10 @@ export async function main(args: readonly string[], env: NodeJS.ProcessEnv): Pro
       frontend_artifact_id: frontend.artifact.id, frontend_manifest_sha256: frontendData.manifestHash });
     await summary('completed', 'activate'); await outputs({ phase: 'completed', lane: 'activate' });
   } catch (error) {
+    if (action === 'candidate') {
+      process.stderr.write(JSON.stringify({ phase: 'failed', lane: 'candidate',
+        ...safeReleaseFailure(step, error) }) + '\n');
+    }
     if (publicDirectory) {
       const recovery = error instanceof A.AuthorityError && ['cohort-unstarted', 'cohort-rolled-back', 'cohort-recovery-required'].includes(error.message)
         ? error.message : undefined;

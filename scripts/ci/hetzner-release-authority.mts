@@ -72,7 +72,7 @@ export function parseJson(bytes: Buffer, limit = 16 * 1024 * 1024): unknown {
   return value;
 }
 export type Lane = 'skip' | 'preflight' | 'activate';
-export interface Trigger { run: string; lane: Lane }
+export interface Trigger { run: string; lane: Lane; preflightTransactionId?: string }
 export function releaseTrigger(mode: string | undefined, event: unknown, name: string,
   actor: string, repository: string, ref: string): Trigger {
   if (!['preflight', 'manual', 'auto'].includes(mode ?? '')) return { run: '', lane: 'skip' };
@@ -91,18 +91,23 @@ export function releaseTrigger(mode: string | undefined, event: unknown, name: s
     && ref === 'refs/heads/main', 'dispatch-owner');
   const inputs = object(envelope.inputs);
   requireValue(Object.keys(inputs).every(key =>
-    ['ci_run_id', 'action', 'rollback_sha'].includes(key)), 'dispatch-inputs');
+    ['ci_run_id', 'action', 'rollback_sha', 'preflight_transaction_id'].includes(key)), 'dispatch-inputs');
   const run = text(inputs.ci_run_id, RUN, 'dispatch-run');
   const action = inputs.action ?? 'preflight';
   requireValue(action === 'preflight' || action === 'activate'
     || action === 'rollback-previous', 'dispatch-action');
+  const transaction = inputs.preflight_transaction_id;
+  requireValue(transaction === undefined || transaction === '' ||
+    (action === 'preflight' && typeof transaction === 'string' &&
+      /^[0-9a-f]{40}-[1-9][0-9]{0,14}$(?![\s\S])/u.test(transaction)), 'preflight-transaction-id');
   if (action === 'rollback-previous') {
     text(inputs.rollback_sha, SHA, 'rollback-identity');
     throw new AuthorityError('rollback-unsupported');
   }
   requireValue(!inputs.rollback_sha, 'unexpected-rollback-identity');
   requireValue(action !== 'activate' || mode === 'manual' || mode === 'auto', 'activation-mode');
-  return { run, lane: action };
+  return { run, lane: action, ...(typeof transaction === 'string' && transaction !== ''
+    ? { preflightTransactionId: transaction } : {}) };
 }
 export type Get = (suffix: string) => Promise<unknown>;
 export interface Authority {

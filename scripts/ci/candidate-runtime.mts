@@ -17,6 +17,52 @@ interface State {
   status: 'intent' | 'cleaning' | 'cleaned' | 'complete'; proof: RuntimeProof | null;
 }
 interface Result { code: number | null; stdout: string; stderr: string }
+const STAGES = ['daemon', 'source', 'candidate-image', 'state', 'cleanup', 'dependency-postgres',
+  'dependency-redis', 'extract-migrations', 'database-plan', 'bootstrap-files', 'start-dependencies',
+  'postgres-ready', 'postgres-identity', 'database-roles', 'first-migrations', 'bootstrap-pre',
+  'historical-grants', 'full-migrations', 'bootstrap-post', 'database-history', 'api-start',
+  'api-readiness', 'collection-entrypoint', 'failure-observation', 'final-verification'] as const;
+type RuntimeStage = typeof STAGES[number];
+interface CommandContext { source: string; env: NodeJS.ProcessEnv; deadline: number; stage: RuntimeStage }
+
+/** Retain only finite command metadata; argv, environment and process output stay private. */
+export async function runtimeCommand(context: CommandContext, program: string, args: string[],
+  data = '', timeout = 30_000, allowFailure = false, limit = 2_000_000): Promise<Result> {
+  const budget = Math.min(timeout, context.deadline - Date.now()); need(budget > 0, 'runtime-deadline');
+  const child = spawn(program, args, { cwd: context.source, env: context.env,
+    shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
+  const stdout: Buffer[] = [], stderr: Buffer[] = []; let size = 0, timedOut = false, startFailed = false;
+  let exitCode: number | null = null, exitSignal: NodeJS.Signals | null = null;
+  const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, budget);
+  child.stdin.on('error', () => {}); child.stdin.end(data);
+  const exited = new Promise<number | null>((resolve, reject) => {
+    child.once('error', error => { startFailed = true; reject(error); });
+    child.once('close', (code, signal) => { exitCode = code; exitSignal = signal; resolve(code); });
+  });
+  exited.catch(() => {});
+  const drain = async (pipe: NodeJS.ReadableStream, chunks: Buffer[]): Promise<void> => {
+    for await (const value of pipe) {
+      const b = Buffer.isBuffer(value) ? value : Buffer.from(String(value));
+      size += b.length; need(size <= limit, 'runtime-command-output-limit'); chunks.push(b);
+    }
+  };
+  try {
+    const [code] = await Promise.all([exited, drain(child.stdout, stdout), drain(child.stderr, stderr)]);
+    const result = { code, stdout: Buffer.concat(stdout).toString('utf8'),
+      stderr: Buffer.concat(stderr).toString('utf8') };
+    need(allowFailure || code === 0, 'runtime-command-failed'); return result;
+  } catch (error) {
+    const reason = startFailed ? 'spawn' : timedOut ? 'timeout' : size > limit ? 'output-limit'
+      : exitSignal ? 'signal' : exitCode !== null ? 'exit' : 'spawn';
+    process.stderr.write('candidate-runtime-command: ' + JSON.stringify({
+      stage: STAGES.includes(context.stage) ? context.stage : 'unknown',
+      command: ['docker', 'git', 'python3'].includes(program) ? program : 'other', reason,
+      exit_code: Number.isInteger(exitCode) && Number(exitCode) >= 0 && Number(exitCode) <= 255 ? exitCode : null,
+      signal: exitSignal && /^SIG(?:ABRT|KILL|TERM|SEGV|BUS|ILL|FPE|PIPE|INT|HUP)$/.test(exitSignal) ? exitSignal : null,
+      timed_out: timedOut }) + '\n');
+    throw error;
+  } finally { child.kill('SIGKILL'); await exited.catch(() => {}); clearTimeout(timer); }
+}
 interface Plan {
   version: 1; first_migrations: string[]; bootstrap_hashes: Record<string, string>;
   bootstrap_files: Record<string, string>; roles_sql: string; historical_create_sql: string;
@@ -25,7 +71,7 @@ interface Plan {
 const BOOTSTRAP: Record<string, string> = {
   'reader-summary-publication-pre-migration.sql': '1d3d70d6587ab6c232a37fb1feaa0de098dee22bf973462b824b350407c428d0',
   'reader-summary-publication-post-migration.sql': '231876dc900c42981985d47ac073cfce7baa46805d3e5373c9a7863a470e3233',
-  'reader-summary-publication-tenant-ownership.sql': 'cd85a07a070102cb31b5b5e3523760111a6e2bc286fa307f43348366947b9d6a',
+  'reader-summary-publication-tenant-ownership.sql': '2c98955e5b113d94dcd3c63ec7c4ffe1ea76c8bf4216945b10508e44381e8917',
 };
 const ENV: Record<string, string> = {
   NODE_ENV: 'test', SOCIAL_MONITOR_RUNTIME_PROFILE: 'deterministic-test',
@@ -169,32 +215,12 @@ export async function runtime(o: Options): Promise<RuntimeProof> {
     need(await realpath(socket) === socket, 'docker-socket-alias');
   }
   const started = Date.now(); let deadline = started + 1_050_000;
+  let stage: RuntimeStage = 'daemon';
   const env = { PATH: '/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin', HOME: '/nonexistent',
     LC_ALL: 'C', DOCKER_HOST: host, DOCKER_CONFIG: '/nonexistent', COMPOSE_DISABLE_ENV_FILE: '1' };
-  const execute = async (program: string, args: string[], data = '', timeout = 30_000,
-    allowFailure = false, limit = 2_000_000): Promise<Result> => {
-    const budget = Math.min(timeout, deadline - Date.now()); need(budget > 0, 'runtime-deadline');
-    const child = spawn(program, args, { cwd: o.source, env, shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
-    const stdout: Buffer[] = [], stderr: Buffer[] = []; let size = 0;
-    const timer = setTimeout(() => child.kill('SIGKILL'), budget);
-    child.stdin.on('error', () => {}); child.stdin.end(data);
-    const exited = new Promise<number | null>((resolve, reject) => {
-      child.once('error', reject); child.once('close', resolve);
-    });
-    exited.catch(() => {});
-    const drain = async (pipe: NodeJS.ReadableStream, chunks: Buffer[]): Promise<void> => {
-      for await (const value of pipe) {
-        const b = Buffer.isBuffer(value) ? value : Buffer.from(String(value));
-        size += b.length; need(size <= limit, 'runtime-command-output-limit'); chunks.push(b);
-      }
-    };
-    try {
-      const [code] = await Promise.all([exited, drain(child.stdout, stdout), drain(child.stderr, stderr)]);
-      const result = { code, stdout: Buffer.concat(stdout).toString('utf8'),
-        stderr: Buffer.concat(stderr).toString('utf8') };
-      need(allowFailure || code === 0, 'runtime-command-failed'); return result;
-    } finally { child.kill('SIGKILL'); await exited.catch(() => {}); clearTimeout(timer); }
-  };
+  const execute = (program: string, args: string[], data = '', timeout = 30_000,
+    allowFailure = false, limit = 2_000_000): Promise<Result> =>
+    runtimeCommand({ source: o.source, env, deadline, stage }, program, args, data, timeout, allowFailure, limit);
   const rawDocker = async (args: string[], data = '', timeout = 30_000, allowFailure = false,
     limit = 2_000_000): Promise<Result> => execute('docker', ['--host', host, ...args], data, timeout, allowFailure, limit);
   const daemon = async (): Promise<string> => {
@@ -214,6 +240,7 @@ export async function runtime(o: Options): Promise<RuntimeProof> {
   };
   const jsonDocker = async (args: string[]): Promise<unknown> => JSON.parse((await docker(args)).stdout) as unknown;
   const source = async (): Promise<void> => {
+    stage = 'source';
     need((await execute('git', ['rev-parse', '--verify', 'HEAD^{commit}'])).stdout.trim() === o.binding.sha
       && !(await execute('git', ['status', '--porcelain', '--untracked-files=normal'])).stdout.trim(), 'runtime-source');
     for (const relative of ['scripts/ci/release-candidate.mjs', 'scripts/ci/candidate-runtime.mts',
@@ -225,6 +252,7 @@ export async function runtime(o: Options): Promise<RuntimeProof> {
   };
   let m = await artifacts(o.directory, o.binding);
   const image = async (): Promise<Row> => {
+    stage = 'candidate-image';
     const rows = array(await jsonDocker(['image', 'inspect', o.binding.image_id]));
     need(rows.length === 1, 'candidate-image-count');
     const v = object(rows[0]), c = object(v.Config), labels = object(c.Labels);
@@ -237,6 +265,7 @@ export async function runtime(o: Options): Promise<RuntimeProof> {
     return v;
   };
   await source(); const candidateImage = await image();
+  stage = 'state';
   const privateRoot = path.join(o.directory, 'runtime-private');
   await mkdir(privateRoot, { mode: 0o700 }).catch(e => { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; });
   await directory(privateRoot, true);
@@ -351,6 +380,7 @@ export async function runtime(o: Options): Promise<RuntimeProof> {
     return docker(['exec', '-i', r.id, ...args], data, timeout, allowFailure, limit);
   };
   const cleanup = async (): Promise<void> => {
+    stage = 'cleanup';
     need(state, 'state-required'); state.status = 'cleaning'; state.proof = null; await save();
     for (const r of state.resources.filter(r => r.pending)) {
       if (!await present(r)) await docker(await createArgs(r));
@@ -387,6 +417,7 @@ export async function runtime(o: Options): Promise<RuntimeProof> {
   let observedHistory = '', systemId = '', apiId = '', apiStarted = '', succeeded = false;
   try {
     for (const role of ['postgres', 'redis'] as const) {
+      stage = role === 'postgres' ? 'dependency-postgres' : 'dependency-redis';
       const r = resource(role); need(r.reference, 'dependency-reference');
       await docker(['image', 'pull', '--platform', 'linux/amd64', r.reference], '', 300_000);
       const rows = array(await jsonDocker(['image', 'inspect', r.reference]));
@@ -396,16 +427,19 @@ export async function runtime(o: Options): Promise<RuntimeProof> {
         && v.Architecture === 'amd64' && array(v.RepoDigests).includes(r.reference), 'pinned-dependency-image');
       r.image = v.Id; await save();
     }
+    stage = 'extract-migrations';
     await create('network'); await create('pgdata'); await create('extract');
     const extracted = path.join(work(), 'extracted'), initial = path.join(work(), 'initial');
     await mkdir(extracted, { mode: 0o755 });
     await inspect(resource('extract')); need(resource('extract').id, 'extract-id');
     await docker(['cp', resource('extract').id + ':/app/prisma/migrations/.', extracted]);
+    stage = 'database-plan';
     const p = validatePlan(JSON.parse((await execute('python3', ['-I', '-B',
       path.join(o.source, 'ops/ci/release-database-plan.py'), '--manifest',
       path.join(o.directory, 'manifest.json'), '--source', o.source, '--extracted', extracted,
       '--initial', initial], '', 60_000)).stdout), o, m);
     await atomic(path.join(work(), 'plan.json'), p);
+    stage = 'bootstrap-files';
     const bootstrap = path.join(work(), 'bootstrap'); await mkdir(bootstrap, { mode: 0o755 });
     for (const name of Object.keys(BOOTSTRAP)) {
       const original = p.bootstrap_files[name], expected = BOOTSTRAP[name];
@@ -413,10 +447,12 @@ export async function runtime(o: Options): Promise<RuntimeProof> {
       const target = path.join(bootstrap, name); await copyFile(original, target); await chmod(target, 0o444);
       need((await fileHash(target)).sha256 === 'sha256:' + expected, 'bootstrap-copy');
     }
+    stage = 'start-dependencies';
     await create('postgres'); await create('redis');
     for (const role of ['postgres', 'redis'] as const) {
       const r = resource(role); await inspect(r); need(r.id, 'start-id'); await docker(['container', 'start', r.id]);
     }
+    stage = 'postgres-ready';
     const pgEnd = Math.min(deadline, Date.now() + 60_000); let pgReady = false;
     for (let attempt = 0; attempt < 45 && Date.now() < pgEnd; attempt++) {
       if ((await exec('postgres', ['pg_isready', '-h', '127.0.0.1', '-U', 'postgres', '-d', 'e2e'], '', 10_000, true)).code === 0) {
@@ -427,32 +463,40 @@ export async function runtime(o: Options): Promise<RuntimeProof> {
     need(pgReady, 'postgres-start-timeout');
     const sql = async (query: string, user = 'sm_e2e_migrator'): Promise<string> =>
       (await exec('postgres', ['psql', '-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-U', user, '-d', 'e2e'], query)).stdout.trim();
+    stage = 'postgres-identity';
     need(/^18[0-9]{4}$/.test(await sql('SHOW server_version_num;', 'postgres')), 'postgres18-required');
     systemId = await sql('SELECT system_identifier::text FROM pg_control_system();', 'postgres');
     need(/^[1-9][0-9]{0,19}$/.test(systemId) && BigInt(systemId) <= 18446744073709551615n
       && systemId !== '7688442011877063482', 'test-system-identifier');
+    stage = 'database-roles';
     await sql(p.roles_sql, 'postgres');
     const migrate = async (role: 'first' | 'full'): Promise<void> => {
+      stage = role === 'first' ? 'first-migrations' : 'full-migrations';
       await create(role); const r = resource(role); await inspect(r); need(r.id, 'prisma-id');
       await docker(['container', 'start', '--attach', r.id], '', 300_000);
       const after = await inspect(r), s = object(after.State);
       need(s.Running === false && s.ExitCode === 0, 'actual-prisma-deploy-failed');
     };
     await migrate('first');
+    stage = 'bootstrap-files';
     await exec('postgres', ['mkdir', '-p', '/tmp/sm-e2e-bootstrap']);
     await inspect(resource('postgres')); need(resource('postgres').id, 'postgres-id');
     await docker(['cp', bootstrap + '/.', resource('postgres').id + ':/tmp/sm-e2e-bootstrap']);
     const bootstrapSql = async (phase: 'pre' | 'post'): Promise<void> => {
+      stage = phase === 'pre' ? 'bootstrap-pre' : 'bootstrap-post';
       await exec('postgres', ['psql', '-X', '-U', 'sm_e2e_migrator', '-d', 'e2e',
         '-v', 'ON_ERROR_STOP=1', '-v', 'runtime_role=e2e_api', '-v', 'system_runtime_role=e2e_system',
         '-f', '/tmp/sm-e2e-bootstrap/reader-summary-publication-' + phase + '-migration.sql']);
     };
-    await bootstrapSql('pre'); await sql(p.historical_create_sql); await migrate('full'); await bootstrapSql('post');
+    await bootstrapSql('pre'); stage = 'historical-grants'; await sql(p.historical_create_sql);
+    await migrate('full'); await bootstrapSql('post');
+    stage = 'database-history';
     const applied: unknown = JSON.parse(await sql('SELECT coalesce(json_agg(json_build_object('
       + "'name',migration_name,'checksum',checksum,'finished_at',finished_at::text,"
       + "'rolled_back_at',rolled_back_at::text) ORDER BY migration_name), '[]'::json)"
       + ' FROM public."_prisma_migrations";', 'postgres'));
     observedHistory = history(applied, m); await atomic(path.join(work(), 'history.json'), applied);
+    stage = 'api-start';
     await create('api'); const api = resource('api'); await inspect(api); need(api.id, 'api-id');
     await docker(['container', 'start', api.id]);
     const stamp = async (): Promise<{ id: string; image: string; started: string; running: true }> => {
@@ -461,6 +505,7 @@ export async function runtime(o: Options): Promise<RuntimeProof> {
         && s.Running === true && typeof s.StartedAt === 'string' && s.StartedAt.length <= 64, 'api-state');
       return { id: row.Id, image: o.binding.image_id, started: s.StartedAt, running: true };
     };
+    stage = 'api-readiness';
     const before = await stamp(), apiEnd = Math.min(deadline, Date.now() + 90_000); let poolOk = false;
     for (let attempt = 0; attempt < 45 && Date.now() < apiEnd; attempt++) {
       need(same(await stamp(), before), 'api-restarted-before-probe');
@@ -481,6 +526,7 @@ export async function runtime(o: Options): Promise<RuntimeProof> {
     // An invalid date exits before collection can touch a provider or database.
     // This verifies the image contains the TypeScript collection entrypoint and
     // its runtime dependencies, not just the compiled API.
+    stage = 'collection-entrypoint';
     const collector = await exec('api', ['/usr/bin/env', '-i',
       'PATH=/app/node_modules/.bin:/usr/local/bin:/usr/bin:/bin', 'HOME=/tmp',
       '/usr/local/bin/npm', 'run', 'run:reader-summary-clean-real-day-collection',
@@ -490,6 +536,7 @@ export async function runtime(o: Options): Promise<RuntimeProof> {
     need(same(await stamp(), before), 'api-restarted-after-collection-check');
     apiId = before.id; apiStarted = before.started; succeeded = true;
   } catch (error) {
+    stage = 'failure-observation';
     let firstError: string | null = null;
     try {
       const pg = resource('postgres');
@@ -508,6 +555,7 @@ export async function runtime(o: Options): Promise<RuntimeProof> {
     throw error;
   } finally { deadline = started + 1_180_000; await cleanup(); }
   need(succeeded, 'runtime-incomplete');
+  stage = 'final-verification';
   await source(); m = await artifacts(o.directory, o.binding); await image();
   need(await daemon() === daemonId, 'final-daemon-fence');
   const result = proof({ schema: 'social-monitor-candidate-runtime-v1', ...o.binding,

@@ -20,6 +20,281 @@ class _ReaderSummariesClient implements ReaderSummariesClient {
   final ParseErrorLogger? errorLogger;
 
   @override
+  Future<PreliminaryPublicationResponseDto>
+  preliminaryPublicationDayControllerRead({
+    required String timezone,
+    required String localDay,
+    required String interestId,
+    required String xWorkspaceId,
+    required String xTenantId,
+  }) async {
+    final _extra = <String, dynamic>{};
+    final queryParameters = <String, dynamic>{
+      r'timezone': timezone,
+      r'localDay': localDay,
+      r'interestId': interestId,
+    };
+    final _headers = <String, dynamic>{
+      r'x-workspace-id': xWorkspaceId,
+      r'x-tenant-id': xTenantId,
+    };
+    _headers.removeWhere((k, v) => v == null);
+    const Map<String, dynamic>? _data = null;
+    final _options = _setStreamType<PreliminaryPublicationResponseDto>(
+      Options(method: 'GET', headers: _headers, extra: _extra)
+          .compose(
+            _dio.options,
+            '/preliminary-publication-days',
+            queryParameters: queryParameters,
+            data: _data,
+          )
+          .copyWith(baseUrl: _combineBaseUrls(_dio.options.baseUrl, baseUrl)),
+    );
+    final _result = await _dio.fetch<Map<String, Object?>>(_options);
+    late PreliminaryPublicationResponseDto _value;
+    try {
+      _value = PreliminaryPublicationResponseDto.fromJson(_result.data!);
+    } on Object catch (e, s) {
+      errorLogger?.logError(e, s, _options, response: _result);
+      rethrow;
+    }
+    return _value;
+  }
+
+  @override
+  Future<PreliminaryPublicationWriteResponseDto>
+  preliminaryPublicationWriteControllerCreate({
+    required String idempotencyKey,
+    required String xWorkspaceId,
+    required String xTenantId,
+    required PreliminaryPublicationRequestDto body,
+  }) async {
+    final _extra = <String, dynamic>{};
+    final queryParameters = <String, dynamic>{};
+    final _headers = <String, dynamic>{
+      r'idempotency-key': idempotencyKey,
+      r'x-workspace-id': xWorkspaceId,
+      r'x-tenant-id': xTenantId,
+    };
+    _headers.removeWhere((k, v) => v == null);
+    final _data = <String, dynamic>{};
+    _data.addAll(body.toJson());
+    final _options = _setStreamType<PreliminaryPublicationWriteResponseDto>(
+      Options(method: 'POST', headers: _headers, extra: _extra)
+          .compose(
+            _dio.options,
+            '/preliminary-publication-requests',
+            queryParameters: queryParameters,
+            data: _data,
+          )
+          .copyWith(baseUrl: _combineBaseUrls(_dio.options.baseUrl, baseUrl)),
+    );
+    final _result = await _dio.fetch<Map<String, Object?>>(_options);
+    late PreliminaryPublicationWriteResponseDto _value;
+    try {
+      _value = PreliminaryPublicationWriteResponseDto.fromJson(_result.data!);
+    } on Object catch (e, s) {
+      errorLogger?.logError(e, s, _options, response: _result);
+      rethrow;
+    }
+    return _value;
+  }
+
+  @override
+  Future<PreliminaryPublicationReconcileResponseDto>
+  preliminaryPublicationWriteControllerReconcile({
+    required String idempotencyKey,
+    required String xWorkspaceId,
+    required String xTenantId,
+    required PreliminaryPublicationRequestDto body,
+  }) async {
+    final _extra = <String, dynamic>{};
+    final queryParameters = <String, dynamic>{};
+    final _headers = <String, dynamic>{
+      r'idempotency-key': idempotencyKey,
+      r'x-workspace-id': xWorkspaceId,
+      r'x-tenant-id': xTenantId,
+    };
+    _headers.removeWhere((k, v) => v == null);
+    final _data = <String, dynamic>{};
+    _data.addAll(body.toJson());
+    final _options = _setStreamType<PreliminaryPublicationReconcileResponseDto>(
+      Options(method: 'POST', headers: _headers, extra: _extra)
+          .compose(
+            _dio.options,
+            '/preliminary-publication-requests/reconcile',
+            queryParameters: queryParameters,
+            data: _data,
+          )
+          .copyWith(baseUrl: _combineBaseUrls(_dio.options.baseUrl, baseUrl)),
+    );
+    final _result = await _dio.fetch<Map<String, Object?>>(_options);
+    late PreliminaryPublicationReconcileResponseDto _value;
+    try {
+      _value = PreliminaryPublicationReconcileResponseDto.fromJson(
+        _result.data!,
+      );
+    } on Object catch (e, s) {
+      errorLogger?.logError(e, s, _options, response: _result);
+      rethrow;
+    }
+    return _value;
+  }
+
+  @override
+  Future<PreliminaryPublicationResponseDto>
+  preliminaryPublicationControllerRead({
+    required String publicationId,
+    required String interestId,
+    required String xWorkspaceId,
+    required String xTenantId,
+  }) async {
+    final _extra = <String, dynamic>{};
+    final queryParameters = <String, dynamic>{r'interestId': interestId};
+    final _headers = <String, dynamic>{
+      r'x-workspace-id': xWorkspaceId,
+      r'x-tenant-id': xTenantId,
+    };
+    _headers.removeWhere((k, v) => v == null);
+    const Map<String, dynamic>? _data = null;
+    final _options = _setStreamType<PreliminaryPublicationResponseDto>(
+      Options(method: 'GET', headers: _headers, extra: _extra)
+          .compose(
+            _dio.options,
+            '/preliminary-publications/${publicationId}',
+            queryParameters: queryParameters,
+            data: _data,
+          )
+          .copyWith(baseUrl: _combineBaseUrls(_dio.options.baseUrl, baseUrl)),
+    );
+    final _result = await _dio.fetch<Map<String, Object?>>(_options);
+    late PreliminaryPublicationResponseDto _value;
+    try {
+      _value = PreliminaryPublicationResponseDto.fromJson(_result.data!);
+    } on Object catch (e, s) {
+      errorLogger?.logError(e, s, _options, response: _result);
+      rethrow;
+    }
+    return _value;
+  }
+
+  @override
+  Future<PreliminaryPublicationWithdrawalResponseDto>
+  preliminaryPublicationWithdrawControllerWithdraw({
+    required String publicationId,
+    required String interestId,
+    required String xWorkspaceId,
+    required String xTenantId,
+  }) async {
+    final _extra = <String, dynamic>{};
+    final queryParameters = <String, dynamic>{r'interestId': interestId};
+    final _headers = <String, dynamic>{
+      r'x-workspace-id': xWorkspaceId,
+      r'x-tenant-id': xTenantId,
+    };
+    _headers.removeWhere((k, v) => v == null);
+    const Map<String, dynamic>? _data = null;
+    final _options =
+        _setStreamType<PreliminaryPublicationWithdrawalResponseDto>(
+          Options(method: 'POST', headers: _headers, extra: _extra)
+              .compose(
+                _dio.options,
+                '/preliminary-publications/${publicationId}/withdraw',
+                queryParameters: queryParameters,
+                data: _data,
+              )
+              .copyWith(
+                baseUrl: _combineBaseUrls(_dio.options.baseUrl, baseUrl),
+              ),
+        );
+    final _result = await _dio.fetch<Map<String, Object?>>(_options);
+    late PreliminaryPublicationWithdrawalResponseDto _value;
+    try {
+      _value = PreliminaryPublicationWithdrawalResponseDto.fromJson(
+        _result.data!,
+      );
+    } on Object catch (e, s) {
+      errorLogger?.logError(e, s, _options, response: _result);
+      rethrow;
+    }
+    return _value;
+  }
+
+  @override
+  Future<PreliminarySourceReferencesResponseDto>
+  preliminarySourceReferencesControllerRead({
+    required String xWorkspaceId,
+    required String xTenantId,
+    required PreliminarySourceReferencesRequestDto body,
+  }) async {
+    final _extra = <String, dynamic>{};
+    final queryParameters = <String, dynamic>{};
+    final _headers = <String, dynamic>{
+      r'x-workspace-id': xWorkspaceId,
+      r'x-tenant-id': xTenantId,
+    };
+    _headers.removeWhere((k, v) => v == null);
+    final _data = <String, dynamic>{};
+    _data.addAll(body.toJson());
+    final _options = _setStreamType<PreliminarySourceReferencesResponseDto>(
+      Options(method: 'POST', headers: _headers, extra: _extra)
+          .compose(
+            _dio.options,
+            '/preliminary-source-references',
+            queryParameters: queryParameters,
+            data: _data,
+          )
+          .copyWith(baseUrl: _combineBaseUrls(_dio.options.baseUrl, baseUrl)),
+    );
+    final _result = await _dio.fetch<Map<String, Object?>>(_options);
+    late PreliminarySourceReferencesResponseDto _value;
+    try {
+      _value = PreliminarySourceReferencesResponseDto.fromJson(_result.data!);
+    } on Object catch (e, s) {
+      errorLogger?.logError(e, s, _options, response: _result);
+      rethrow;
+    }
+    return _value;
+  }
+
+  @override
+  Future<PreliminarySummaryPreviewResponseDto>
+  preliminarySummaryPreviewControllerCreate({
+    required String xWorkspaceId,
+    required String xTenantId,
+    required PreliminarySummaryPreviewRequestDto body,
+  }) async {
+    final _extra = <String, dynamic>{};
+    final queryParameters = <String, dynamic>{};
+    final _headers = <String, dynamic>{
+      r'x-workspace-id': xWorkspaceId,
+      r'x-tenant-id': xTenantId,
+    };
+    _headers.removeWhere((k, v) => v == null);
+    final _data = <String, dynamic>{};
+    _data.addAll(body.toJson());
+    final _options = _setStreamType<PreliminarySummaryPreviewResponseDto>(
+      Options(method: 'POST', headers: _headers, extra: _extra)
+          .compose(
+            _dio.options,
+            '/preliminary-summary-previews',
+            queryParameters: queryParameters,
+            data: _data,
+          )
+          .copyWith(baseUrl: _combineBaseUrls(_dio.options.baseUrl, baseUrl)),
+    );
+    final _result = await _dio.fetch<Map<String, Object?>>(_options);
+    late PreliminarySummaryPreviewResponseDto _value;
+    try {
+      _value = PreliminarySummaryPreviewResponseDto.fromJson(_result.data!);
+    } on Object catch (e, s) {
+      errorLogger?.logError(e, s, _options, response: _result);
+      rethrow;
+    }
+    return _value;
+  }
+
+  @override
   Future<ReaderPostsPageDto> readerPostsControllerList({
     required String endedAt,
     required String startedAt,

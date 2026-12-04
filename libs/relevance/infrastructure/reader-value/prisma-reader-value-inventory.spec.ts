@@ -103,6 +103,20 @@ describe('Prisma reader-value inventory JSON boundary', () => {
     expect(inventorySql.join('\n')).not.toContain('s.updated_at');
   });
 
+  it('charges Telegram binding projection in the preflight before materialization', async () => {
+    const queries: string[] = [];
+    const tx: AssessmentSqlTransaction = { $executeRawUnsafe: async () => 0,
+      $queryRawUnsafe: async <T>(sql: string) => { queries.push(sql); return [{
+        feed_item_id: 'feed', source_item_id: 'source', source_updated_at: '2026-09-09T00:00:00Z',
+        content_hash: 'revision', source_bytes: 2048,
+      }] as T; } };
+    const client: AssessmentSqlClient = { ...tx, $transaction: async operation => operation(tx) };
+    await expect(new PrismaReaderValueInventory(client).page(scope, '2026-09-01T00:00:00Z', undefined, 25, 1024))
+      .rejects.toBeInstanceOf(ReaderValueInventoryByteCeilingExceeded);
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).toContain("CASE WHEN f.provider_key='telegram' THEN octet_length");
+    expect(queries[0]).toContain("b.config ? k");
+  });
   it('rejects over-ceiling identities before selecting full source bodies', async () => {
     const queries: string[] = [];
     const tx: AssessmentSqlTransaction = {

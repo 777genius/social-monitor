@@ -57,6 +57,7 @@ from .scweet_account_pool_ledger import (
     ScweetAccountPoolLedger,
 )
 from .scweet_errors import classify_scweet_error, scweet_auth_failed_account_ids
+from .scweet_diagnostic_category import observe_exception
 from .scweet_run_maintenance import reconcile_stale_scweet_runs
 from .scweet_run_identity import ScweetRunIdentityTracker
 from .search_plan import ScweetSearchPass
@@ -380,6 +381,7 @@ class ScweetDailySearchCollector(DailySearchCollectorPort):
                     usage,
                     collector_run_id=run_identity.collector_run_id,
                 )
+                observe_exception(exc, usage.pass_observation_id)
                 classified = classify_scweet_error(
                     exc,
                     clock=self._clock,

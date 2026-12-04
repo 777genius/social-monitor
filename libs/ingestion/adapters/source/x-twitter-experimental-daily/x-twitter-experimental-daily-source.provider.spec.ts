@@ -8,6 +8,23 @@ import type {
 } from "./x-daily-collector-client.port";
 
 describe("XTwitterSourceProvider", () => {
+  it.each([
+    "x_collector.partial_rate_limit", "x_collector.partial_provider_failure",
+    "x_collector.account_budget_limited",
+  ])("reports known incomplete collection for %s without promising resume", async (code) => {
+    const base = new RecordingCollector();
+    const collector: XDailyCollectorClientPort = { collectDailySearch: async (request) => {
+      const result = await base.collectDailySearch(request);
+      return { ...result, warnings: [{ code, message: "interrupted" }] };
+    } };
+    const provider = new XTwitterSourceProvider(collector, { now: () => new Date("2026-06-27T00:00:00.000Z") });
+    const context = { tenantId: tenantId("tenant-1"), workspaceId: workspaceId("workspace-1"),
+      sourceBindingId: "binding-1", scanJobId: "scan-1", correlationId: "corr-1" };
+    const result = await provider.scan(provider.planScan({ mode: "search", query: "ai agents" }, context), context);
+    expect(result.collection).toEqual({ complete: false, backfillPending: false });
+    expect(result.items.length).toBeGreaterThan(0);
+  });
+
   it("declares that daily snapshot scans do not support cursor resume", () => {
     const provider = new XTwitterSourceProvider(new RecordingCollector(), {
       now: () => new Date("2026-06-27T00:00:00.000Z"),
@@ -93,6 +110,7 @@ describe("XTwitterSourceProvider", () => {
         },
       ],
     });
+    expect(result.collection).toBeUndefined();
     expect(hasUndefinedValue(result.items[0]?.metadata)).toBe(false);
     expect(result.items[0]?.metadata).not.toHaveProperty("quotes");
     expect(result.items[0]?.metadata).not.toHaveProperty("impressions");
@@ -398,6 +416,7 @@ describe("XTwitterSourceProvider", () => {
     expect(result.warnings).toEqual([
       `mcp server: ${warningCode}: grpc ${code}`,
     ]);
+    expect(result.collection).toEqual({ complete: false, backfillPending: false });
     expect(result.nextCursor).toBe(
       JSON.stringify({
         queries: {

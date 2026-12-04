@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { preliminaryPublicationAuthViolations } from './lib/preliminary-publication-auth-matrix.mjs';
 
 const matrixPath = 'ops/security/production-auth-matrix.json';
 const packagePath = 'package.json';
@@ -140,6 +141,11 @@ for (const surface of matrix.surfaces ?? []) {
           violations.push(`${matrixPath}: protected operation "${key}" declares unsupported role "${role}"`);
         }
       }
+    }
+    const preliminaryIssues = preliminaryPublicationAuthViolations(operation);
+    if (preliminaryIssues !== null) {
+      for (const issue of preliminaryIssues) violations.push(`${matrixPath}: protected operation "${key}" ${issue}`);
+      continue;
     }
     if (operation.apiKeyScope !== undefined && !allowedApiKeyScopes.has(operation.apiKeyScope)) {
       violations.push(`${matrixPath}: protected operation "${key}" declares unsupported apiKeyScope "${operation.apiKeyScope}"`);

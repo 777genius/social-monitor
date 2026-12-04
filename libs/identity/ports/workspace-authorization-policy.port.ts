@@ -13,6 +13,8 @@ export type WorkspaceAction =
   | 'reader_summary_requests.create'
   | 'reader_summary_topic_recommendations.decide'
   | 'reader-summaries.read'
+  | 'preliminary_publications.publish'
+  | 'preliminary_publications.withdraw'
   | 'delivery_attempts.read'
   | 'delivery_attempts.retry'
   | 'digest_schedules.create'

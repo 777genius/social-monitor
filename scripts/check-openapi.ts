@@ -1,4 +1,17 @@
+import { PreliminaryPublicationWithdrawController } from "@social-monitor/summary/interfaces/rest/preliminary-publication-withdraw.controller";
+import { PreliminarySourceReferencesController } from "@social-monitor/summary/interfaces/rest/preliminary-source-references.controller";
+import { ReadPreliminarySourceReferencesUseCase } from "@social-monitor/summary/features/read-preliminary-source-references/read-preliminary-source-references.use-case";
+import { WithdrawPreliminaryPublicationUseCase } from "@social-monitor/summary/features/withdraw-preliminary-publication/withdraw-preliminary-publication.use-case";
+import { PreliminaryPublicationController } from "@social-monitor/summary/interfaces/rest/preliminary-publication.controller";
+import { PreliminaryPublicationDayController } from "@social-monitor/summary/interfaces/rest/preliminary-publication-day.controller";
+import { PreliminaryPublicationWriteController } from "@social-monitor/summary/interfaces/rest/preliminary-publication-write.controller";
+import { ReadPreliminaryPublicationUseCase } from "@social-monitor/summary/features/read-preliminary-publication/read-preliminary-publication.use-case";
+import { ReadPreliminaryPublicationDayUseCase } from "@social-monitor/summary/features/read-preliminary-publication/read-preliminary-publication-day.use-case";
+import { PublishPreliminarySummaryUseCase } from "@social-monitor/summary/features/publish-preliminary-summary/publish-preliminary-summary.use-case";
+import { ReconcilePreliminaryPublicationUseCase } from "@social-monitor/summary/features/publish-preliminary-summary/reconcile-preliminary-publication.use-case";
 import { ReaderPostsController } from "@social-monitor/summary/interfaces/rest/reader-posts.controller";
+import { PreliminarySummaryPreviewController } from "@social-monitor/summary/interfaces/rest/preliminary-summary-preview.controller";
+import { PreviewPreliminarySummaryUseCase } from "@social-monitor/summary/features/preview-preliminary-summary/preview-preliminary-summary.use-case";
 import { ListReaderPostsUseCase } from "@social-monitor/summary/features/list-reader-posts/list-reader-posts.use-case";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, relative } from "node:path";
@@ -286,6 +299,13 @@ const useCaseProviders = [
   GetReaderSummaryQualityRejectionUseCase,
   GetReaderSummaryUseCase,
   ListReaderPostsUseCase,
+  PreviewPreliminarySummaryUseCase,
+  ReadPreliminarySourceReferencesUseCase,
+  ReadPreliminaryPublicationUseCase,
+  ReadPreliminaryPublicationDayUseCase,
+  PublishPreliminarySummaryUseCase,
+  WithdrawPreliminaryPublicationUseCase,
+  ReconcilePreliminaryPublicationUseCase,
   GetReaderSummaryWeeklyProjectionUseCase,
   GetWebhookEndpointUseCase,
   GetBetaLaunchSupportUseCase,
@@ -366,6 +386,12 @@ const useCaseProviders = [
     ReaderSummaryWeeklyProjectionController,
     ReaderSummaryController,
     ReaderPostsController,
+    PreliminarySummaryPreviewController,
+    PreliminarySourceReferencesController,
+    PreliminaryPublicationController,
+    PreliminaryPublicationDayController,
+    PreliminaryPublicationWriteController,
+    PreliminaryPublicationWithdrawController,
     ReaderSummaryJobController,
     ReaderSummaryRequestController,
     ReaderSummaryTopicRecommendationController,
@@ -484,6 +510,7 @@ async function generateOpenApiSnapshot(): Promise<OpenAPIObject> {
       .setTitle("Social Monitor API")
       .setDescription("Backend/API-first social monitoring MVP.")
       .setVersion("0.1.0")
+      .addBearerAuth({ type: "http", scheme: "bearer", bearerFormat: "JWT" })
       .build();
 
     return SwaggerModule.createDocument(app, swaggerConfig);

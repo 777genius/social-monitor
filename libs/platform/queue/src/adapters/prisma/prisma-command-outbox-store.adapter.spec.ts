@@ -134,3 +134,41 @@ describe('PrismaCommandOutboxStoreAdapter', () => {
     expect(f.scanJobUpdateMany).not.toHaveBeenCalled();
   });
 });
+
+describe('reader summary terminal command dispatch', () => {
+  it('settles only an unclaimed job matching the durable command scope', async () => {
+    const f = fixture();
+    await f.adapter.markFailed({
+      id: record.id, leaseOwner: 'relay-A', commandType: 'reader_summary.job.execute',
+      availableAt: at, failedAt: at, lastError: 'TEST broker unavailable', terminal: true,
+    });
+    expect(f.transactionCount()).toBe(1);
+    expect(f.executeRaw).toHaveBeenCalledTimes(2);
+    const settled = f.sqlCall(1);
+    expect(settled.sql).toContain('job."status" = \'REQUESTED\'');
+    expect(settled.sql).toContain('job."tenant_id" = command."tenant_id"');
+    expect(settled.sql).toContain('job."workspace_id" = command."workspace_id"');
+    expect(settled.sql).toContain('"terminal_failure_code" = \'dispatch_exhausted\'');
+    expect(settled.values).toEqual([at, at, record.id]);
+    expect(f.scanJobUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('keeps the requested job when delivery is still retryable', async () => {
+    const f = fixture();
+    await f.adapter.markFailed({
+      id: record.id, leaseOwner: 'relay-A', commandType: 'reader_summary.job.execute',
+      availableAt: at, failedAt: at, lastError: 'TEST outage', terminal: false,
+    });
+    expect(f.executeRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not touch a summary after the command lease was lost', async () => {
+    const f = fixture();
+    f.executeRaw.mockResolvedValueOnce(0);
+    await expect(f.adapter.markFailed({
+      id: record.id, leaseOwner: 'stale', commandType: 'reader_summary.job.execute',
+      availableAt: at, failedAt: at, lastError: 'TEST stale', terminal: true,
+    })).rejects.toThrow('lease ownership was lost');
+    expect(f.executeRaw).toHaveBeenCalledTimes(1);
+  });
+});

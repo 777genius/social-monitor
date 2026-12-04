@@ -27,6 +27,7 @@ async function bootstrap(): Promise<void> {
     .setTitle('Social Monitor API')
     .setDescription('Backend/API-first social monitoring MVP.')
     .setVersion('0.1.0')
+      .addBearerAuth({ type: "http", scheme: "bearer", bearerFormat: "JWT" })
     .build();
   const document = SwaggerModule.createDocument(app, swaggerConfig);
   SwaggerModule.setup('openapi', app, document);

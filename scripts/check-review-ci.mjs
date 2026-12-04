@@ -34,10 +34,10 @@ export function releaseGateCiViolations(source, assets) {
       doc.defaults !== undefined || job.defaults !== undefined ||
       !Array.isArray(steps)) return fail;
   const checkout = steps[0], gate = steps[1], node = steps[2], install = steps[3];
-  const prisma = steps[4], hetzner = steps[5], proof = steps[6], join = steps[7];
+  const prisma = steps[4], hetzner = steps[5], proof = steps[6], integration = steps[7], join = steps[8];
   const safe = (step, keys) => step && Object.keys(step).every((key) => keys.includes(key)) &&
     (step.shell === undefined || step.shell === "bash");
-  if (steps.length !== 8 ||
+  if (steps.length !== 9 ||
       !safe(checkout, ["name", "uses", "with"]) ||
       checkout.uses !== "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10" ||
       Object.keys(checkout.with ?? {}).length !== 2 ||
@@ -49,7 +49,7 @@ export function releaseGateCiViolations(source, assets) {
       !safe(node, ["name", "uses", "with"]) ||
       node.uses !== "actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e" ||
       Object.keys(node.with ?? {}).length !== 2 || node.with?.["node-version"] !== "24.22.3" || node.with?.cache !== "npm" ||
-      ![install, prisma, hetzner, proof].every((step) => safe(step, ["name", "run", "shell"])) ||
+      ![install, prisma, hetzner, proof, integration].every((step) => safe(step, ["name", "run", "shell"])) ||
       !safe(join, ["name", "run", "shell", "env"]) || Object.keys(join.env ?? {}).length !== 1 ||
       join.env?.NODE_OPTIONS !== "--max-old-space-size=4096" ||
       /\$\{\{\s*secrets\./u.test(JSON.stringify({ env: doc.env, job }))) return fail;
@@ -100,10 +100,16 @@ export function releaseGateCiViolations(source, assets) {
   if (!exactShell(gate.run, expected) || !exactShell(install.run, ["npm ci"]) ||
       !exactShell(prisma.run, ["npm run prisma:generate"]) ||
       !exactShell(hetzner.run, ["set -euo pipefail", "npm run check:hetzner-release-typecheck", "npm run check:hetzner-release-tests"]) ||
+      !exactShell(integration.run, ["set -euo pipefail",
+        "docker pull postgres@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f",
+        "docker pull rabbitmq@sha256:c601bbed8c3138c74d13439d1db867c106ec76029c3c9e458c11e18c3de25b2e",
+        "docker pull node@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530",
+        "npm run check:reader-summary-outbox-integration"]) ||
       !exactShell(proof.run, ["set -euo pipefail", "npx tsc -p ops/ci/tsconfig.static-quality.json",
         "bash -n ops/ci/static-quality-root.sh", "shellcheck ops/ci/static-quality-root.sh",
         "node --experimental-strip-types --test ops/ci/static-quality-runner.test.mts",
-        "node --test scripts/ci/check-release-gate-ci.test.mjs"]) ||
+        "node --test scripts/ci/check-release-gate-ci.test.mjs",
+        "node --test scripts/ci/reader-summary-outbox-ci.test.mjs"]) ||
       !exactShell(join.run, ["set -euo pipefail", launch, "set -euo pipefail", ...staticCommands, "STATIC_QUALITY"])) return fail;
   const runs = Object.values(doc.jobs ?? {}).flatMap((candidate) =>
     Array.isArray(candidate?.steps) ? candidate.steps : [])
@@ -128,7 +134,7 @@ export function hetznerReleaseCiViolations(source, scripts) {
   const fail = ["Static architecture and quality must run the exact unconditional Hetzner strict typecheck and native tests once after Node 24.22.3 and npm ci"];
   const expected = {
     "check:hetzner-release-typecheck": "tsc -p scripts/ci/tsconfig.hetzner-release.json",
-    "check:hetzner-release-tests": "node --experimental-strip-types --test scripts/ci/hetzner-release-client.test.mjs scripts/ci/hetzner-release-authority.test.mts scripts/ci/hetzner-release-observe.test.mts scripts/ci/hetzner-release-host-denials.test.mts scripts/ci/review-ci/release-workflow-contract.test.mts scripts/ci/review-ci/candidate-workflow-contract.test.mts scripts/ci/candidate-runtime.test.mts",
+    "check:hetzner-release-tests": "node --experimental-strip-types --test scripts/ci/hetzner-release-client.test.mjs scripts/ci/hetzner-release-authority.test.mts scripts/ci/hetzner-release-observe.test.mts scripts/ci/hetzner-release-preflight.test.mts scripts/ci/hetzner-release-host-denials.test.mts scripts/ci/review-ci/release-workflow-contract.test.mts scripts/ci/review-ci/candidate-workflow-contract.test.mts scripts/ci/candidate-runtime.test.mts",
     "check:hetzner-release-contract": "node --experimental-strip-types scripts/ci/check-hetzner-release-workflow.mts",
   };
   if (Object.entries(expected).some(([key, value]) => scripts?.[key] !== value)) return fail;

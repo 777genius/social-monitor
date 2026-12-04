@@ -156,6 +156,7 @@ export type ReaderSummaryPreparationFailureCode =
   | "scope_changed"
   | "interest_changed"
   | "operator_cancelled"
+  | "dispatch_exhausted"
   | "presentation_unavailable"
   | "presentation_dependency_unavailable"
   /** Manifest frozen before a field the promotion policy needs; rebuild the day. */

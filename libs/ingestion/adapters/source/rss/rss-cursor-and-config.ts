@@ -1,122 +1,79 @@
-import type {
-  SourceProviderScanContext,
-} from "../../../ports";
+import type { SourceProviderScanContext } from "../../../ports";
 import { validateFeedUrl } from "./feed-url-policy";
-import type {
-  RssReadFeedOptions,
-  RssReadFeedResult,
-} from "./rss-client.port";
+import type { RssReadFeedOptions, RssReadFeedResult } from "./rss-client.port";
+import { maximumRssCursorBytes, maximumRssFeeds, readRssContinuation } from './rss-feed-continuation';
 
 export type RssFeedRead = {
   readonly feedUrl: string;
   readonly feed: RssReadFeedResult;
 };
+type CursorState = Pick<RssReadFeedOptions, 'etag' | 'lastModified' | 'continuation' | 'coverageUnknown'>;
 
-// Cursor codecs and runtime-config readers for the RSS source provider.
-export const decodeCursor = (cursor: string | undefined) => {
-  if (cursor === undefined) {
-    return {};
+const cursorRecord = (value: unknown): CursorState => {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return {};
+  const record = value as Readonly<Record<string, unknown>>;
+  const continuation = readRssContinuation(record.continuation);
+  if (record.continuation !== undefined) {
+    // Never retain a validator from an unfinished or malformed continuation.
+    return continuation === undefined ? { coverageUnknown: true } : { continuation };
   }
-
-  try {
-    const parsed = JSON.parse(cursor) as Readonly<Record<string, unknown>>;
-
-    return {
-      etag: typeof parsed.etag === "string" ? parsed.etag : undefined,
-      lastModified:
-        typeof parsed.lastModified === "string"
-          ? parsed.lastModified
-          : undefined,
-    };
-  } catch {
-    return {};
-  }
+  const validator = (candidate: unknown): string | undefined =>
+    typeof candidate === 'string' && candidate.length <= 8192 ? candidate : undefined;
+  return {
+    etag: validator(record.etag),
+    lastModified: validator(record.lastModified),
+    ...(record.coverageUnknown === true ? { coverageUnknown: true } : {}),
+  };
 };
 
-export const encodeCursor = (
-  feed: { readonly etag?: string; readonly lastModified?: string },
-  previousCursor: string | undefined,
-): string | undefined => {
-  if (feed.etag === undefined && feed.lastModified === undefined) {
-    return previousCursor;
-  }
-
-  return JSON.stringify({
-    etag: feed.etag,
-    lastModified: feed.lastModified,
-  });
+const parseCursor = (cursor: string | undefined): Readonly<Record<string, unknown>> => {
+  if (cursor === undefined || Buffer.byteLength(cursor, 'utf8') > maximumRssCursorBytes) return {};
+  try {
+    const value: unknown = JSON.parse(cursor);
+    return value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? value as Readonly<Record<string, unknown>> : {};
+  } catch { return {}; }
 };
 
-export const decodeMultiFeedCursor = (
-  cursor: string | undefined,
-): ReadonlyMap<string, RssReadFeedOptions> => {
-  if (cursor === undefined) {
-    return new Map();
+const stringifyCursor = (value: unknown): string => {
+  const serialized = JSON.stringify(value);
+  if (serialized === undefined) throw new Error('RSS continuation cannot be serialized.');
+  if (Buffer.byteLength(serialized, 'utf8') > maximumRssCursorBytes) {
+    throw new Error('RSS continuation exceeds the bounded cursor size; narrow the feed or recovery window.');
   }
+  return serialized;
+};
 
-  try {
-    const parsed = JSON.parse(cursor) as Readonly<Record<string, unknown>>;
-    const feeds = parsed.feeds;
+export const decodeCursor = (cursor: string | undefined): CursorState => cursorRecord(parseCursor(cursor));
 
-    if (feeds === null || typeof feeds !== "object" || Array.isArray(feeds)) {
-      return new Map();
-    }
+export const encodeCursor = (feed: CursorState, previousCursor: string | undefined): string | undefined => {
+  const next = cursorRecord(feed);
+  if (next.continuation !== undefined || next.coverageUnknown === true ||
+      next.etag !== undefined || next.lastModified !== undefined) return stringifyCursor(next);
+  // An absent nextCursor means "keep the previous cursor" to the scan coordinator.
+  return decodeCursor(previousCursor).continuation === undefined ? previousCursor : '{}';
+};
 
-    return new Map(
-      Object.entries(feeds).map(([feedUrl, value]) => [
-        feedUrl,
-        cursorOptionsFromRecord(value),
-      ]),
-    );
-  } catch {
-    return new Map();
-  }
+export const decodeMultiFeedCursor = (cursor: string | undefined): ReadonlyMap<string, CursorState> => {
+  const feeds = parseCursor(cursor).feeds;
+  if (feeds === null || typeof feeds !== 'object' || Array.isArray(feeds) ||
+      Object.keys(feeds).length > maximumRssFeeds) return new Map();
+  return new Map(Object.entries(feeds).map(([url, value]) => [url, cursorRecord(value)]));
 };
 
 export const encodeMultiFeedCursor = (
-  feeds: readonly RssFeedRead[],
+  feeds: readonly { readonly feedUrl: string; readonly feed: CursorState }[],
   previousCursor: string | undefined,
+  configuredFeedUrls: readonly string[],
 ): string | undefined => {
-  const previousFeeds = decodeMultiFeedCursor(previousCursor);
-  const nextFeeds: Record<string, RssReadFeedOptions> = {};
-
-  for (const [feedUrl, cursor] of previousFeeds.entries()) {
-    if (cursor.etag !== undefined || cursor.lastModified !== undefined) {
-      nextFeeds[feedUrl] = cursor;
-    }
-  }
-
+  const configured = new Set(configuredFeedUrls);
+  // Retain a failed configured feed's checkpoint, but never accumulate retired feeds.
+  const next = new Map([...decodeMultiFeedCursor(previousCursor)]
+    .filter(([feedUrl]) => configured.has(feedUrl)));
   for (const { feedUrl, feed } of feeds) {
-    const nextCursor = {
-      etag: feed.etag,
-      lastModified: feed.lastModified,
-    };
-
-    if (
-      nextCursor.etag !== undefined ||
-      nextCursor.lastModified !== undefined
-    ) {
-      nextFeeds[feedUrl] = nextCursor;
-    }
+    if (configured.has(feedUrl)) next.set(feedUrl, cursorRecord(feed));
   }
-
-  return Object.keys(nextFeeds).length === 0
-    ? previousCursor
-    : JSON.stringify({ feeds: nextFeeds });
-};
-
-const cursorOptionsFromRecord = (value: unknown): RssReadFeedOptions => {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    return {};
-  }
-
-  const record = value as Readonly<Record<string, unknown>>;
-
-  return {
-    etag: typeof record.etag === "string" ? record.etag : undefined,
-    lastModified:
-      typeof record.lastModified === "string" ? record.lastModified : undefined,
-  };
+  return stringifyCursor({ feeds: Object.fromEntries(next) });
 };
 
 export const readFeedUrls = (

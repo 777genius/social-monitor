@@ -65,6 +65,14 @@ export const xTwitterCapabilityProfile: SourceCapabilityProfile = {
   ],
 };
 
+// These codes signal a known interrupted/skipped pass, not ordinary low volume.
+// X daily snapshot scans do not expose a safe cursor for automatic backfill.
+const INCOMPLETE_WARNING_CODES = new Set([
+  "x_collector.partial_rate_limit",
+  "x_collector.partial_provider_failure",
+  "x_collector.account_budget_limited",
+]);
+
 export class XTwitterSourceProvider implements SourceProviderPort {
   constructor(
     private readonly collector: XDailyCollectorClientPort,
@@ -129,6 +137,7 @@ export class XTwitterSourceProvider implements SourceProviderPort {
       }
     >();
     const warnings: string[] = [];
+    let knownIncomplete = false;
     const nextCursorsByQuery = new Map<string, string>();
     const pagination = readAdaptivePaginationPolicy({
       config: context.config,
@@ -186,6 +195,9 @@ export class XTwitterSourceProvider implements SourceProviderPort {
           nextCursorsByQuery.set(searchQuery, result.nextCursor);
         }
 
+        if (result.incomplete || result.warnings.some((warning) => INCOMPLETE_WARNING_CODES.has(warning.code))) {
+          knownIncomplete = true;
+        }
         warnings.push(
           ...result.warnings.map((warning) =>
             config.searchQueries.length === 1
@@ -202,6 +214,7 @@ export class XTwitterSourceProvider implements SourceProviderPort {
           failure.retryable &&
           (failure.kind === "rate_limited" || failure.kind === "unavailable")
         ) {
+          knownIncomplete = true;
           const warningCode = failure.kind === "rate_limited"
             ? "x-twitter.partial_rate_limit"
             : "x-twitter.partial_provider_failure";
@@ -249,6 +262,7 @@ export class XTwitterSourceProvider implements SourceProviderPort {
         queryCursors,
       ),
       warnings,
+      ...(knownIncomplete ? { collection: { complete: false, backfillPending: false } } : {}),
     };
   }
 
@@ -266,6 +280,7 @@ export class XTwitterSourceProvider implements SourceProviderPort {
     readonly warnings: readonly XDailyCollectorWarning[];
     readonly nextCursor: string | undefined;
     readonly queryTargetItems: number;
+    readonly incomplete: boolean;
   }> {
     const queryTargetItems =
       params.paginationPolicy === undefined
@@ -284,6 +299,7 @@ export class XTwitterSourceProvider implements SourceProviderPort {
     let cursor = params.initialCursor;
     let nextCursor: string | undefined;
     let duplicateCount = 0;
+    let incomplete = false;
 
     for (let page = 0; page < maxPages; page += 1) {
       const expandedMaxItems = Math.min(
@@ -330,6 +346,7 @@ export class XTwitterSourceProvider implements SourceProviderPort {
         }
       }
 
+      incomplete ||= result.run?.partial === true;
       warnings.push(...result.warnings);
       nextCursor = result.nextCursor;
       if (
@@ -373,6 +390,7 @@ export class XTwitterSourceProvider implements SourceProviderPort {
       warnings,
       nextCursor,
       queryTargetItems,
+      incomplete,
     };
   }
 

@@ -45,6 +45,24 @@ describe("provider collection observability", () => {
     });
   });
 
+  it.each([0, 100])("retains explicit incomplete coverage after window proof (accepted=%s)", (accepted) => {
+    const endedAt = new Date("2026-07-10T00:00:00.000Z");
+    const observation = successfulProviderCollectionObservation({
+      telemetry: { collectionComplete: false, backfillPending: false, targetItemCount: 20,
+        collectedItemCount: accepted, acceptedItemCount: accepted, outsideWindowItemCount: 0,
+        pageCount: 1, paginationDuplicateItemCount: 0, paginationStopReason: "single_page",
+        rateLimitEventCount: 0, newestAcceptedPublishedAt: new Date("2026-07-09T23:59:00Z") },
+      fetched: accepted, inserted: accepted, storageDuplicates: 0, targetWindowEndedAt: endedAt,
+    });
+    expect(observation.collectionComplete).toBe(false);
+    expect(observation.coverageState).not.toBe("complete");
+    const final = withProviderCollectionWindowProof({ observation: JSON.parse(JSON.stringify(observation)),
+      windowItemCount: 100, newestPublishedAt: new Date("2026-07-09T23:59:00Z"), targetWindowEndedAt: endedAt });
+    expect(final.slo.met).toBe(true);
+    expect(final.coverageState).toBe("partial");
+    expect(final.collectionComplete).toBe(false);
+  });
+
   it("marks partial rate-limited scans as degraded", () => {
     const observation = successfulProviderCollectionObservation({
       telemetry: {

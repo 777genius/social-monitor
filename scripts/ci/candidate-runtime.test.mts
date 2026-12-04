@@ -50,6 +50,53 @@ test('spawned runtime CLI emits safe reasons and redacts actual filesystem error
   assert.equal(redacted.stderr, 'candidate-runtime: unclassified\n');
 });
 
+test('real child failures retain finite stage and exit metadata without process data', () => {
+  const marker = 'opaque-sensitive-command-marker';
+  const invoke = (script: string, options: { timeout?: number; limit?: number; allowFailure?: boolean;
+    missing?: boolean; stage?: string } = {}) => {
+    const harness = `import { runtimeCommand, failureReason } from ${JSON.stringify(new URL('./candidate-runtime.mts', import.meta.url).href)};
+      try {
+        const result = await runtimeCommand({ source: process.cwd(),
+          env: { PATH: process.env.PATH, TEST_RUNTIME_MARKER: ${JSON.stringify(marker)} },
+          deadline: Date.now() + 5000, stage: ${JSON.stringify(options.stage ?? 'full-migrations')} },
+          ${options.missing ? JSON.stringify('/missing-' + marker) : 'process.execPath'},
+          ['-e', ${JSON.stringify(script)}, ${JSON.stringify(marker)}], ${JSON.stringify(marker)},
+          ${options.timeout ?? 3000}, ${options.allowFailure ?? false}, ${options.limit ?? 4096});
+        process.stdout.write(JSON.stringify({ code: result.code }));
+      } catch (error) { process.stdout.write(failureReason(error)); process.exitCode = 1; }`;
+    const result = spawnSync(process.execPath, ['--no-warnings', '--experimental-strip-types',
+      '--input-type=module', '-e', harness], { encoding: 'utf8', timeout: 10_000, maxBuffer: 4096 });
+    assert.ifError(result.error);
+    assert.ok(!result.stdout.includes(marker) && !result.stderr.includes(marker));
+    assert.ok(result.stderr.length < 512);
+    return result;
+  };
+  const diagnostic = (result: ReturnType<typeof invoke>) => {
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /^candidate-runtime-command: [^\n]+\n$/);
+    return JSON.parse(result.stderr.slice('candidate-runtime-command: '.length));
+  };
+  const fail = 'process.stdout.write(process.env.TEST_RUNTIME_MARKER); '
+    + 'process.stderr.write(process.env.TEST_RUNTIME_MARKER); process.exit(23)';
+  const failed = invoke(fail);
+  assert.equal(failed.stdout, 'runtime-command-failed');
+  assert.deepEqual(diagnostic(failed), { stage: 'full-migrations', command: 'other', reason: 'exit',
+    exit_code: 23, signal: null, timed_out: false });
+  const timed = diagnostic(invoke('setInterval(() => {}, 1000)', { timeout: 150 }));
+  assert.equal(timed.reason, 'timeout'); assert.equal(timed.exit_code, null);
+  assert.equal(timed.signal, 'SIGKILL'); assert.equal(timed.timed_out, true);
+  const signalled = diagnostic(invoke("process.kill(process.pid, 'SIGTERM')"));
+  assert.equal(signalled.reason, 'signal'); assert.equal(signalled.signal, 'SIGTERM');
+  assert.equal(signalled.exit_code, null); assert.equal(signalled.timed_out, false);
+  assert.equal(diagnostic(invoke('process.stdout.write(process.env.TEST_RUNTIME_MARKER.repeat(1000))',
+    { limit: 128 })).reason, 'output-limit');
+  const missing = diagnostic(invoke('', { missing: true, stage: marker }));
+  assert.equal(missing.reason, 'spawn'); assert.equal(missing.stage, 'unknown');
+  assert.equal(missing.exit_code, null); assert.equal(missing.signal, null);
+  const allowed = invoke(fail, { allowFailure: true });
+  assert.equal(allowed.status, 0); assert.equal(allowed.stdout, '{"code":23}'); assert.equal(allowed.stderr, '');
+});
+
 const digest = (c: string): string => 'sha256:' + c.repeat(64);
 const sha = 'c9dd4f5b903c777a6a378e3233b5353d08702424';
 const pool = { name: 'postgres_runtime_pool', status: 'ok',

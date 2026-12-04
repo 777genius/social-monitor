@@ -20,7 +20,7 @@ type PostRow = {
   title: string; title_preview: string; body_preview: string; canonical_url: string; published_at: string;
   provider_metadata: JsonObject | null; engagement_observed_at: string | null;
   interest_id: string; interest_query: string; content_hash: string;
-  body: string; source_metadata: JsonObject | null; input_bytes: string;
+  body: string; source_metadata: JsonObject | null; binding_config: JsonObject | null; input_bytes: string;
   content_kind: string | null;
 };
 
@@ -43,15 +43,21 @@ export class PrismaReaderPostCatalog implements ReaderPostCatalog {
           f.interest_id::text AS interest_id,i.query AS interest_query,
           s.content_hash,s.metadata AS source_metadata,
           octet_length(s.title)::bigint+octet_length(s.body)+octet_length(i.query)+octet_length(s.canonical_url)+
-            COALESCE(octet_length(s.metadata::text),0)+COALESCE(octet_length(f.provider_metadata::text),0) AS source_bytes,
+            COALESCE(octet_length(s.metadata::text),0)+COALESCE(octet_length(f.provider_metadata::text),0)+
+            COALESCE(octet_length(tgb.binding_config::text),0) AS source_bytes,
           to_char(f.published_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS published_at,
           f.provider_metadata,
+          tgb.binding_config,
           to_char(e.last_observed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS engagement_observed_at,
           f.provider_metadata->>'contentKind' AS content_kind
         FROM feed_items f
         JOIN source_items s ON s.tenant_id=f.tenant_id AND s.workspace_id=f.workspace_id
           AND s.id=f.source_item_id AND s.provider_key=f.provider_key
         JOIN interests i ON i.tenant_id=f.tenant_id AND i.workspace_id=f.workspace_id AND i.id=f.interest_id
+        LEFT JOIN LATERAL (SELECT COALESCE((SELECT jsonb_object_agg(k,b.config->k) FROM (VALUES ('channel'),('query'),('url')) AS keys(k) WHERE b.config ? k),'{}'::jsonb) AS binding_config FROM source_bindings b
+          WHERE f.provider_key='telegram' AND b.tenant_id=f.tenant_id AND b.workspace_id=f.workspace_id
+            AND b.id=f.source_binding_id AND b.interest_id=f.interest_id
+            AND b.status='ENABLED' AND b.deleted_at IS NULL) tgb ON true
         LEFT JOIN source_item_engagement_snapshots e ON e.tenant_id=s.tenant_id
           AND e.workspace_id=s.workspace_id AND e.source_item_id=s.id AND e.provider_key=s.provider_key
         WHERE f.tenant_id=$1::uuid AND f.workspace_id=$2::uuid AND f.status='VISIBLE'
@@ -84,7 +90,8 @@ export class PrismaReaderPostCatalog implements ReaderPostCatalog {
           CASE WHEN input_bytes <= $6 THEN LEFT(title,2000) ELSE '' END AS title_preview,
           CASE WHEN input_bytes <= $6 THEN LEFT(body,3200) ELSE '' END AS body_preview,
           CASE WHEN input_bytes <= $6 THEN interest_query ELSE '' END AS interest_query,
-          CASE WHEN input_bytes <= $6 THEN source_metadata ELSE '{}'::jsonb END AS source_metadata
+          CASE WHEN input_bytes <= $6 THEN source_metadata ELSE '{}'::jsonb END AS source_metadata,
+          CASE WHEN input_bytes <= $6 THEN binding_config ELSE '{}'::jsonb END AS binding_config
         FROM (SELECT visible.*,sum(source_bytes) OVER () AS input_bytes FROM visible) bounded`,
       window.tenantId, window.workspaceId, window.interestId ?? null,
       window.startedAt, window.endedAt, this.assessment.maxSourceBytes, READER_POST_CANDIDATE_BUDGET + 1);
@@ -101,7 +108,8 @@ export class PrismaReaderPostCatalog implements ReaderPostCatalog {
           const source = { ...window, interestId: row.interest_id, sourceItemId: row.source_item_id,
             providerKey: row.provider_key, canonicalUrl: row.canonical_url, title: row.title, body: row.body,
             interest: row.interest_query, contentHash: row.content_hash,
-            sourceMetadata: row.source_metadata ?? {}, providerMetadata: row.provider_metadata ?? {} };
+            sourceMetadata: row.source_metadata ?? {}, providerMetadata: row.provider_metadata ?? {},
+            sourceBindingConfig: row.binding_config ?? {} };
           const current = this.assessment.prepare(source);
           if (current !== undefined) {
             prepared.set(row.id, current);

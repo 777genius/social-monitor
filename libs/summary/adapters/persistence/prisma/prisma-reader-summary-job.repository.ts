@@ -18,12 +18,16 @@ import {
 export class PrismaReaderSummaryJobRepository implements ReaderSummaryJobPollingRepositoryPort {
   constructor(private readonly prisma: PrismaSummaryClient) {}
 
+  protected runWrite<T>(operation: () => Promise<T>): Promise<T> {
+    return withPrismaWriteRetry(operation);
+  }
+
   async save(job: ReaderSummaryJob): Promise<void> {
     const snapshot = job.toSnapshot();
     const status = readerSummaryJobStatusToPrisma(snapshot.status);
     const scopeFields = readerSummaryScopeToPrisma(snapshot.scope);
 
-    await withPrismaWriteRetry(() =>
+    await this.runWrite(() =>
       this.prisma.readerSummaryJob.upsert({
         where: { id: snapshot.id },
         update: {
@@ -266,7 +270,7 @@ export class PrismaReaderSummaryJobRepository implements ReaderSummaryJobPolling
       return null;
     }
 
-    const update = await withPrismaWriteRetry(() =>
+    const update = await this.runWrite(() =>
       this.prisma.readerSummaryJob.updateMany({
         where: {
           tenantId: params.tenantId,
@@ -318,7 +322,7 @@ export class PrismaReaderSummaryJobRepository implements ReaderSummaryJobPolling
       return false;
     }
 
-    const update = await withPrismaWriteRetry(() =>
+    const update = await this.runWrite(() =>
       this.prisma.readerSummaryJob.updateMany({
         where: {
           tenantId: snapshot.tenantId,
@@ -343,6 +347,13 @@ export class PrismaReaderSummaryJobRepository implements ReaderSummaryJobPolling
     );
 
     return update.count === 1;
+  }
+}
+
+/** The owner retries the whole surrounding transaction after a write conflict. */
+export class PrismaTransactionalReaderSummaryJobRepository extends PrismaReaderSummaryJobRepository {
+  protected override runWrite<T>(operation: () => Promise<T>): Promise<T> {
+    return operation();
   }
 }
 

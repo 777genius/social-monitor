@@ -94,6 +94,58 @@ describe("InMemoryFeedItemReadRepository", () => {
     });
   });
 
+  it("updates a source revision while preserving feed identity and original timestamps", async () => {
+    const repository = new InMemoryFeedItemReadRepository();
+    const original = makeItem({
+      id: "feed-original",
+      sourceItemId: "source-1",
+      canonicalUrl: "https://example.test/story",
+    });
+    repository.upsert(original);
+    repository.upsert(FeedItem.publish({
+      ...original.toSnapshot(),
+      id: "feed-replayed",
+      title: "Edited title",
+      bodyPreview: "Edited body",
+      authorHandle: "edited-author",
+      publishedAt: new Date("2026-06-06T00:00:00.000Z"),
+      observedAt: new Date("2026-06-06T00:01:00.000Z"),
+      providerMetadata: { revision: "edited" },
+    }));
+    // A different source for the same canonical URL still cannot replace it.
+    repository.upsert(makeItem({
+      id: "feed-other-source",
+      sourceItemId: "source-2",
+      canonicalUrl: "https://example.test/story?utm_source=other",
+    }));
+
+    const expected = {
+      ...original.toSnapshot(),
+      title: "Edited title",
+      bodyPreview: "Edited body",
+      authorHandle: "edited-author",
+      providerMetadata: { revision: "edited" },
+    };
+    expect(repository.all().map((item) => item.toSnapshot())).toEqual([expected]);
+    const scope = {
+      tenantId: tenantId("tenant-1"),
+      workspaceId: workspaceId("workspace-1"),
+    };
+    const retained = await repository.findById({
+      ...scope,
+      feedItemId: "feed-original",
+    });
+    expect(retained?.toSnapshot()).toEqual(expected);
+    await expect(repository.findById({
+      ...scope,
+      feedItemId: "feed-replayed",
+    })).resolves.toBeNull();
+    await expect(repository.findById({
+      ...scope,
+      feedItemId: "feed-other-source",
+    })).resolves.toBeNull();
+  });
+
   it("dedupes canonical URLs inside topic scope but keeps the same URL for another topic", async () => {
     const repository = new InMemoryFeedItemReadRepository();
     repository.upsert(

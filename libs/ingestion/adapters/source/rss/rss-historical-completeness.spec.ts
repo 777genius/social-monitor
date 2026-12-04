@@ -198,7 +198,7 @@ describe('RSS historical completeness', () => {
     expect(result.items.map((item) => item.externalId)).toEqual(['valid']);
     expect(result.warnings).toEqual([expect.stringContaining('could not be parsed')]);
     expect(JSON.parse(result.nextCursor ?? '{}')).toEqual({ feeds: {
-      [feedUrl]: { etag: '"primary"' }, [secondary]: { etag: '"secondary"' },
+      [feedUrl]: { etag: '"primary"', coverageUnknown: true }, [secondary]: { etag: '"secondary"' },
     } });
     await expect(requireCompleteRecoveryScan(provider).scan(provider.planScan(query, context), context))
       .rejects.toThrow('partial acquisition');

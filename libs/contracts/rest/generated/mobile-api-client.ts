@@ -1267,6 +1267,202 @@ export const mobileApiOperations = [
     ]
   },
   {
+    "operationId": "PreliminaryPublicationDayController_read",
+    "clientName": "PreliminaryPublicationDayController_read",
+    "method": "GET",
+    "path": "/preliminary-publication-days",
+    "tags": [
+      "reader-summaries"
+    ],
+    "summary": "Read a published preliminary editorial edition for an exact local day.",
+    "pathParameters": [],
+    "queryParameters": [
+      "interestId",
+      "localDay",
+      "timezone"
+    ],
+    "requiredHeaders": [
+      "x-tenant-id",
+      "x-workspace-id"
+    ],
+    "optionalHeaders": [],
+    "requiresTenantWorkspace": true,
+    "supportsBearerApiKey": false,
+    "requiresBearerJwt": true,
+    "usesDevOnlyWorkspaceRoleHeader": false,
+    "devOnlyWorkspaceRoleRequired": false,
+    "requestBodySchemaRef": null,
+    "successResponseSchemaRefs": [
+      "#/components/schemas/PreliminaryPublicationResponseDto"
+    ]
+  },
+  {
+    "operationId": "PreliminaryPublicationWriteController_create",
+    "clientName": "PreliminaryPublicationWriteController_create",
+    "method": "POST",
+    "path": "/preliminary-publication-requests",
+    "tags": [
+      "reader-summaries"
+    ],
+    "summary": "Publish a reviewed preliminary edition, or report an unknown outcome.",
+    "pathParameters": [],
+    "queryParameters": [],
+    "requiredHeaders": [
+      "idempotency-key",
+      "x-tenant-id",
+      "x-workspace-id"
+    ],
+    "optionalHeaders": [],
+    "requiresTenantWorkspace": true,
+    "supportsBearerApiKey": false,
+    "requiresBearerJwt": true,
+    "usesDevOnlyWorkspaceRoleHeader": false,
+    "devOnlyWorkspaceRoleRequired": false,
+    "requestBodySchemaRef": "#/components/schemas/PreliminaryPublicationRequestDto",
+    "successResponseSchemaRefs": [
+      "#/components/schemas/PreliminaryPublicationWriteResponseDto"
+    ]
+  },
+  {
+    "operationId": "PreliminaryPublicationWriteController_reconcile",
+    "clientName": "PreliminaryPublicationWriteController_reconcile",
+    "method": "POST",
+    "path": "/preliminary-publication-requests/reconcile",
+    "tags": [
+      "reader-summaries"
+    ],
+    "summary": "Reconcile an uncertain preliminary publication without retrying it.",
+    "pathParameters": [],
+    "queryParameters": [],
+    "requiredHeaders": [
+      "idempotency-key",
+      "x-tenant-id",
+      "x-workspace-id"
+    ],
+    "optionalHeaders": [],
+    "requiresTenantWorkspace": true,
+    "supportsBearerApiKey": false,
+    "requiresBearerJwt": true,
+    "usesDevOnlyWorkspaceRoleHeader": false,
+    "devOnlyWorkspaceRoleRequired": false,
+    "requestBodySchemaRef": "#/components/schemas/PreliminaryPublicationRequestDto",
+    "successResponseSchemaRefs": [
+      "#/components/schemas/PreliminaryPublicationReconcileResponseDto"
+    ]
+  },
+  {
+    "operationId": "PreliminaryPublicationController_read",
+    "clientName": "PreliminaryPublicationController_read",
+    "method": "GET",
+    "path": "/preliminary-publications/{publicationId}",
+    "tags": [
+      "reader-summaries"
+    ],
+    "summary": "Read a published preliminary editorial edition.",
+    "pathParameters": [
+      "publicationId"
+    ],
+    "queryParameters": [
+      "interestId"
+    ],
+    "requiredHeaders": [
+      "x-tenant-id",
+      "x-workspace-id"
+    ],
+    "optionalHeaders": [],
+    "requiresTenantWorkspace": true,
+    "supportsBearerApiKey": false,
+    "requiresBearerJwt": true,
+    "usesDevOnlyWorkspaceRoleHeader": false,
+    "devOnlyWorkspaceRoleRequired": false,
+    "requestBodySchemaRef": null,
+    "successResponseSchemaRefs": [
+      "#/components/schemas/PreliminaryPublicationResponseDto"
+    ]
+  },
+  {
+    "operationId": "PreliminaryPublicationWithdrawController_withdraw",
+    "clientName": "PreliminaryPublicationWithdrawController_withdraw",
+    "method": "POST",
+    "path": "/preliminary-publications/{publicationId}/withdraw",
+    "tags": [
+      "reader-summaries"
+    ],
+    "summary": "Withdraw a preliminary edition and erase its content; repeating the request is safe.",
+    "pathParameters": [
+      "publicationId"
+    ],
+    "queryParameters": [
+      "interestId"
+    ],
+    "requiredHeaders": [
+      "x-tenant-id",
+      "x-workspace-id"
+    ],
+    "optionalHeaders": [],
+    "requiresTenantWorkspace": true,
+    "supportsBearerApiKey": false,
+    "requiresBearerJwt": true,
+    "usesDevOnlyWorkspaceRoleHeader": false,
+    "devOnlyWorkspaceRoleRequired": false,
+    "requestBodySchemaRef": null,
+    "successResponseSchemaRefs": [
+      "#/components/schemas/PreliminaryPublicationWithdrawalResponseDto"
+    ]
+  },
+  {
+    "operationId": "PreliminarySourceReferencesController_read",
+    "clientName": "PreliminarySourceReferencesController_read",
+    "method": "POST",
+    "path": "/preliminary-source-references",
+    "tags": [
+      "reader-summaries"
+    ],
+    "summary": "Read current citation identities for review; does not preview or publish content.",
+    "pathParameters": [],
+    "queryParameters": [],
+    "requiredHeaders": [
+      "x-tenant-id",
+      "x-workspace-id"
+    ],
+    "optionalHeaders": [],
+    "requiresTenantWorkspace": true,
+    "supportsBearerApiKey": false,
+    "requiresBearerJwt": true,
+    "usesDevOnlyWorkspaceRoleHeader": false,
+    "devOnlyWorkspaceRoleRequired": false,
+    "requestBodySchemaRef": "#/components/schemas/PreliminarySourceReferencesRequestDto",
+    "successResponseSchemaRefs": [
+      "#/components/schemas/PreliminarySourceReferencesResponseDto"
+    ]
+  },
+  {
+    "operationId": "PreliminarySummaryPreviewController_create",
+    "clientName": "PreliminarySummaryPreviewController_create",
+    "method": "POST",
+    "path": "/preliminary-summary-previews",
+    "tags": [
+      "reader-summaries"
+    ],
+    "summary": "Preview a preliminary edition; does not publish it.",
+    "pathParameters": [],
+    "queryParameters": [],
+    "requiredHeaders": [
+      "x-tenant-id",
+      "x-workspace-id"
+    ],
+    "optionalHeaders": [],
+    "requiresTenantWorkspace": true,
+    "supportsBearerApiKey": false,
+    "requiresBearerJwt": true,
+    "usesDevOnlyWorkspaceRoleHeader": false,
+    "devOnlyWorkspaceRoleRequired": false,
+    "requestBodySchemaRef": "#/components/schemas/PreliminarySummaryPreviewRequestDto",
+    "successResponseSchemaRefs": [
+      "#/components/schemas/PreliminarySummaryPreviewResponseDto"
+    ]
+  },
+  {
     "operationId": "ReaderPostsController_list",
     "clientName": "ReaderPostsController_list",
     "method": "GET",

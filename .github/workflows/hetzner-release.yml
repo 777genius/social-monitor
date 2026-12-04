@@ -21,6 +21,11 @@ on:
         required: false
         default: ""
         type: string
+      preflight_transaction_id:
+        description: Known cohort SHA-run to read in preflight; empty means unknown
+        required: false
+        default: ""
+        type: string
 
 permissions: {}
 

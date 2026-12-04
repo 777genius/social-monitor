@@ -17,6 +17,8 @@ export type ProviderAcquisitionMode =
   | "durable_snapshot_reuse";
 
 export type ProviderCollectionObservation = {
+  /** Explicit provider completeness is independent of volume/freshness SLO. */
+  readonly collectionComplete?: boolean;
   readonly acquisitionMode?: ProviderAcquisitionMode;
   readonly targetItemCount: number | null;
   readonly collectedItemCount: number;
@@ -77,6 +79,9 @@ export const successfulProviderCollectionObservation = (params: {
 
   return {
     acquisitionMode: "live_collection",
+    ...(params.telemetry?.collectionComplete === undefined ? {} : {
+      collectionComplete: params.telemetry.collectionComplete,
+    }),
     targetItemCount,
     collectedItemCount,
     acceptedItemCount,
@@ -89,7 +94,7 @@ export const successfulProviderCollectionObservation = (params: {
     pageCount: params.telemetry?.pageCount ?? 1,
     paginationStopReason: stopReason,
     rateLimitEventCount,
-    coverageState: coverageState(slo, acceptedItemCount, rateLimitEventCount),
+    coverageState: coverageState(slo, acceptedItemCount, rateLimitEventCount, params.telemetry?.collectionComplete),
     slo,
     freshness: {
       ...(oldestAcceptedPublishedAt === undefined
@@ -233,6 +238,7 @@ export const withProviderCollectionWindowProof = (params: {
       slo,
       params.windowItemCount,
       params.observation.rateLimitEventCount,
+      params.observation.collectionComplete,
     ),
     slo,
     freshness: {
@@ -283,6 +289,7 @@ const coverageState = (
   slo: ProviderCollectionSloEvaluation,
   acceptedItemCount: number,
   rateLimitEventCount: number,
+  collectionComplete?: boolean,
 ): ProviderCollectionCoverageState => {
   if (acceptedItemCount === 0) {
     return "unavailable";
@@ -294,7 +301,7 @@ const coverageState = (
     return "degraded";
   }
 
-  return slo.met ? "complete" : "partial";
+  return collectionComplete !== false && slo.met ? "complete" : "partial";
 };
 
 const recordValue = (

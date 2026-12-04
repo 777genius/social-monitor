@@ -832,7 +832,12 @@ test('failed receipts expose only fixed steps and typed whitelisted diagnostic c
     { step: 'cohort-admit', diagnostic: 'ssh-publickey' });
   assert.deepEqual(O.safeReleaseFailure('cohort-admit', new A.AuthorityError('json-size')),
     { step: 'cohort-admit', diagnostic: 'json-size' });
-  for (const error of [new Error('github-observation-timeout'),
+  for (const code of ['artifact-identity', 'artifact-binding', 'artifact-digest',
+    'frontend-artifact-identity', 'frontend-artifact-binding', 'frontend-artifact-digest'])
+    assert.deepEqual(O.safeReleaseFailure('authority', new A.AuthorityError(code)),
+      { step: 'authority', diagnostic: code });
+  for (const error of [new Error('github-observation-timeout'), new Error('artifact-identity'),
+    { code: 'artifact-identity', stderr: 'TEST_ONLY_PRIVATE_PAYLOAD' },
     new A.AuthorityError('TEST_ONLY_NOT_A_CREDENTIAL_0000'),
     new ClientError('lease=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'),
     { code: 'ssh-publickey', stderr: 'TEST_ONLY_PRIVATE_PAYLOAD' }]) {
@@ -915,4 +920,53 @@ test('auth rejects trailing CR/LF, whitespace, controls, non-ASCII and invalid l
       (error: unknown) => error instanceof A.AuthorityError && error.code === 'github-auth-token');
   }
   assert.equal(calls, 0);
+});
+
+test('candidate logs the missing-artifact denial without a host receipt or private payload', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'TEST-sm-candidate-diagnostic-'));
+  const eventPath = join(root, 'event.json'), token = 'TEST_ONLY_NOT_A_CREDENTIAL_0000';
+  const privatePayload = 'TEST_ONLY_PRIVATE_ARTIFACT_PAYLOAD';
+  const repo = { id: 10, name: 'social-monitor', full_name: A.REPOSITORY, owner: { id: 20, login: '777genius' } };
+  const apiResponses: unknown[] = [
+    repo, { id: 30, path: A.CI_PATH, name: A.CI_NAME, state: 'active' },
+    { id: 123, workflow_id: 30, name: A.CI_NAME, path: A.CI_PATH, status: 'completed',
+      conclusion: 'success', event: 'push', head_branch: 'main', head_sha: sha, run_attempt: 2,
+      repository: repo, head_repository: repo },
+    { ref: 'refs/heads/main', object: { type: 'commit', sha } },
+    { id: 40, path: '.github/workflows/production-deploy.yml', state: 'disabled_manually' },
+    { total_count: A.JOBS.length, jobs: A.JOBS.map((name, i) => ({ id: 1000 + i, name,
+      run_id: 123, run_attempt: 2, head_sha: sha, status: 'completed', conclusion: 'success' })) },
+    { total_count: 1, artifacts: [{ id: 51, name: privatePayload }] },
+  ];
+  const stderr: unknown[] = [];
+  const childProcess = require('node:child_process') as typeof import('node:child_process');
+  t.mock.method(childProcess, 'spawn', (...args: unknown[]) => {
+    assert.equal(args[0], '/usr/bin/gh');
+    assert.ok(apiResponses.length, 'unexpected command after the authority denial');
+    const value = apiResponses.shift(), child = new EventEmitter() as ReturnType<typeof spawn>;
+    const output = new PassThrough();
+    Object.assign(child, { stdout: output, kill: () => { output.end(); child.emit('close', null); return true; } });
+    queueMicrotask(() => { output.end(JSON.stringify(value)); child.emit('close', 0); });
+    return child;
+  });
+  t.mock.method(process.stderr, 'write', (chunk: unknown) => { stderr.push(chunk); return true; });
+  syncBuiltinESMExports();
+  try {
+    await writeFile(eventPath, JSON.stringify({ repository: { full_name: A.REPOSITORY },
+      inputs: { action: 'preflight', ci_run_id: run } }));
+    await assert.rejects(O.main(['candidate'], { HETZNER_RELEASE_MODE: 'manual',
+      GITHUB_JOB: 'candidate', RUNNER_TEMP: root, GH_CONFIG_DIR: join(root, 'hetzner-gh-candidate'),
+      GITHUB_EVENT_PATH: eventPath, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_ACTOR: '777genius',
+      GITHUB_REPOSITORY: A.REPOSITORY, GITHUB_REF: 'refs/heads/main', TRUSTED_MAIN: sha, GH_TOKEN: token }),
+    /release-phase-failed/);
+    assert.deepEqual(stderr, [JSON.stringify({ phase: 'failed', lane: 'candidate',
+      step: 'authority', diagnostic: 'artifact-identity' }) + '\n']);
+    assert.equal(apiResponses.length, 0);
+    assert.deepEqual(await readdir(root), ['event.json']);
+    assert.equal(JSON.stringify(stderr).includes(token), false);
+    assert.equal(JSON.stringify(stderr).includes(privatePayload), false);
+  } finally {
+    t.mock.restoreAll(); syncBuiltinESMExports();
+    await rm(root, { recursive: true, force: true });
+  }
 });

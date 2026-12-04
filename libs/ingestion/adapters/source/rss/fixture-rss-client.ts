@@ -1,3 +1,4 @@
+import { selectRssFeedPage } from './rss-feed-continuation';
 import type { RssClientPort, RssFeedItem, RssReadFeedOptions, RssReadFeedResult } from './rss-client.port';
 
 const fixtureItems: readonly RssFeedItem[] = [
@@ -38,7 +39,7 @@ export class FixtureRssClient implements RssClientPort {
     };
 
     return {
-      items: fixtureItems.slice(0, limit),
+      ...selectRssFeedPage(feedUrl, fixtureItems, limit, options ?? {}),
       etag: '"fixture-rss-etag"',
       lastModified: 'Fri, 05 Jun 2026 10:02:00 GMT',
     };

@@ -64,7 +64,7 @@ describe('HttpRssClient', () => {
       },
     );
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       items: [
         {
           guid: 'rss-guid-1',
@@ -105,7 +105,7 @@ describe('HttpRssClient', () => {
 
     await expect(
       new HttpRssClient().readFeed('https://example.test/atom.xml', 10),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       items: [
         {
           guid: 'tag:example.test,2026:item-1',
@@ -207,7 +207,7 @@ describe('HttpRssClient', () => {
         etag: '"same-etag"',
         lastModified: 'Fri, 05 Jun 2026 09:00:00 GMT',
       }),
-    ).resolves.toEqual({
+    ).resolves.toMatchObject({
       items: [],
       etag: '"same-etag"',
       lastModified: 'Fri, 05 Jun 2026 09:00:00 GMT',
@@ -227,7 +227,7 @@ describe('HttpRssClient', () => {
 
   it.each(['<rss version="2.0"><channel/></rss>', '<feed xmlns="http://www.w3.org/2005/Atom"/>'])('accepts a valid empty RSS or Atom feed', async (body) => {
       globalThis.fetch = jest.fn(async () => new Response(body, { status: 200 })) as unknown as typeof fetch;
-      await expect(new HttpRssClient().readFeed('https://example.test/feed.xml', 10)).resolves.toEqual({
+      await expect(new HttpRssClient().readFeed('https://example.test/feed.xml', 10)).resolves.toMatchObject({
         items: [], etag: undefined, lastModified: undefined,
       });
     });
@@ -242,7 +242,7 @@ describe('HttpRssClient', () => {
         startInclusive: new Date('2026-06-05T10:00:00.000Z'),
         endExclusive: new Date('2026-06-05T11:00:00.000Z'),
       },
-    })).resolves.toEqual({ items: [], rejectedEntries: 1, etag: undefined, lastModified: undefined });
+    })).resolves.toMatchObject({ items: [], rejectedEntries: 1, etag: undefined, lastModified: undefined });
   });
 
   it('rejects redirects to private or local network URLs', async () => {
@@ -274,5 +274,18 @@ describe('HttpRssClient', () => {
       targetPublishedWindow: { startInclusive: options.targetPublishedWindow.startInclusive, endExclusive: new Date('2026-09-23T19:00:00.000Z') },
     });
     expect(overflow.truncated).toBe(true);
+  });
+
+  it.each([false, true])('reports exactly N versus N+1 parsed entries with window=%s', async (withWindow) => {
+    const entry = (id: string, date: string) => `<item><guid>${id}</guid><title>${id}</title><link>https://example.test/${id}</link>${date}</item>`;
+    const old = entry('old', '<pubDate>Thu, 02 Dec 2026 01:00:00 GMT</pubDate>');
+    const current = entry('current', '<pubDate>Thu, 03 Dec 2026 01:00:00 GMT</pubDate>');
+    const undated = entry('undated', '');
+    const options = withWindow ? { targetPublishedWindow: { startInclusive: new Date('2026-12-03T00:00:00Z'), endExclusive: new Date('2026-12-04T00:00:00Z') } } : {};
+    globalThis.fetch = jest.fn(async () => new Response(`<rss><channel>${old}${current}${undated}</channel></rss>`)) as unknown as typeof fetch;
+    const client = new HttpRssClient();
+    const matchingCount = withWindow ? 2 : 3;
+    expect((await client.readFeed('https://example.test/feed', matchingCount, options)).truncated).toBeUndefined();
+    expect((await client.readFeed('https://example.test/feed', matchingCount - 1, options)).truncated).toBe(true);
   });
 });
