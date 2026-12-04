@@ -5,7 +5,7 @@ import { mkdtemp, readFile, writeFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { inputs, options, localSocket, inspectArchive, transition, image, complete, resource, cleanupOwned } from './image-schema-compatibility.mts';
+import { inputs, options, localSocket, inspectArchive, transition, image, complete, resource, cleanupOwned, workerHelpers, run } from './image-schema-compatibility.mts';
 import { artifacts, hash, canonical, history } from './candidate-runtime-contract.mts';
 
 const source = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -38,7 +38,8 @@ const targetBytes = JSON.stringify(target);
 await writeFile(path.join(root, 'target/manifest.json'), targetBytes, { mode: 0o600 });
 const binding = { sha: target.sha, ci_run_id: target.ci_run_id, image_id: target.image_id,
   archive_sha256: target.archive_sha256, manifest_sha256: hash(targetBytes) };
-const payload = () => ({ old: bindings.old, target: { ...binding, directory: path.join(root, 'target') } });
+const testSourceSha = 'd'.repeat(40);
+const payload = () => ({ old: bindings.old, target: { ...binding, directory: path.join(root, 'target') }, test_source_sha: testSourceSha });
 const clone = (v) => globalThis.structuredClone(v);
 
 test('actual archive graphs and complete migration histories bind both immutable inputs', async () => {
@@ -78,9 +79,20 @@ test('explicit ordinary local Docker sockets and complete input arguments are re
   for (const bad of [args.slice(0, -2), [...args, '--docker-host', 'unix:///run/docker.sock'], [...args, '--unknown', 'x']])
     assert.throws(() => options(bad));
   for (const mutate of [v => v.old.sha += '\n', v => v.target.image_id += '\n',
-    v => v.old.archive = 'relative.tar', v => v.old.rebuild = true, v => delete v.target.manifest_sha256]) {
+    v => v.old.archive = 'relative.tar', v => v.old.rebuild = true, v => delete v.target.manifest_sha256,
+    v => delete v.test_source_sha, v => v.test_source_sha += '\n']) {
     const changed = clone(payload()); mutate(changed); assert.throws(() => inputs(changed));
   }
+});
+
+test('output inside the distinct reviewed TEST checkout is refused before Docker access', async () => {
+  const insideTestSource = await mkdtemp(path.join(source, 'TEST-image-schema-inside-source-'));
+  const inputFile = path.join(root, 'containment-inputs.json');
+  await writeFile(inputFile, JSON.stringify(payload()), { mode: 0o600 });
+  try {
+    await assert.rejects(run({ source: path.join(root, 'target'), inputs: inputFile,
+      'test-directory': insideTestSource, 'docker-host': 'unix:///run/docker.sock' }), /fresh-test-directory/);
+  } finally { await rm(insideTestSource, { recursive: true, force: true }); }
 });
 
 const imageRow = (m) => ({ Id: m.image_id, Os: 'linux', Architecture: 'amd64', Descriptor: m.image_graph.descriptor,
@@ -129,22 +141,37 @@ test('cleanup refuses foreign deletion and incomplete removal; verified absence 
   assert.equal(removed, 2);
 });
 
-const evidence = () => ({ schema: 'social-monitor-image-schema-TEST-v1',
+const testCode = () => ({ source_sha: testSourceSha, runner_sha256: hash('reviewed R runner'),
+  files: Object.fromEntries(workerHelpers.map(name => [name, hash('reviewed R ' + name)])) });
+const evidence = () => ({ schema: 'social-monitor-image-schema-TEST-v2',
   old: { sha: old.sha, ci_run_id: old.ci_run_id, image_id: old.image_id, archive_sha256: old.archive_sha256 }, target: binding,
   daemon_id: 'TEST-image-daemon',
   history_before: hash(canonical(old.migrations)), history_after: hash(canonical(target.migrations)),
   postgres_system_identifier: '1234567890123456789', postgres_major: 18,
-  cases: ['old-api', 'retained-old-writer', 'metadata-transitions', 'writer-contention', 'scoped-roles', 'new-api-and-old-image-rollback'],
+  cases: ['old-api', 'retained-old-writer', 'metadata-transitions', 'writer-contention', 'scoped-roles', 'new-api-and-old-image-rollback',
+    'paused-worker-bootstrap-and-drain'],
   api_containers: ['4'.repeat(64), '5'.repeat(64), '6'.repeat(64)], retained_backend_pid: 123,
+  test_code: testCode(), worker: { schema: 'social-monitor-image-worker-TEST-v1',
+    test_code: { source_sha: testSourceSha, files: testCode().files }, scope: 'paused-bootstrap-and-drain', outcome: 'observed',
+    workers: ['old', 'new', 'rollback'].map((stage, index) => ({ stage, container_id: String(7 + index).repeat(64),
+      image_id: index === 1 ? target.image_id : old.image_id, started_at_sha256: hash('observed start ' + index),
+      observed_pool_max: 2, pool_closed: true, empty_work: true, bootstrap: true, preliminary_empty_cleanup: index === 1,
+      drain_marker: { marker: 'social-monitor-worker-modules-drained-v1', signal: 'SIGTERM', pid: 1, completed_at_ms: 1796380000000 + index } })) },
   contention_observed: true, cleanup_verified: true, outcome: 'passed' });
 test('bounded TEST receipt rejects missing scenarios, fake restarts, unobserved contention and failed cleanup', () => {
-  assert.deepEqual(complete(evidence(), old, target, binding), evidence());
+  assert.deepEqual(complete(evidence(), old, target, binding, testSourceSha), evidence());
   for (const mutate of [v => v.cases.pop(), v => v.outcome = 'incomplete', v => v.cleanup_verified = false,
     v => v.contention_observed = false, v => v.retained_backend_pid = 0, v => v.history_after = v.history_before, v => v.daemon_id = '',
     v => v.postgres_system_identifier = '7688442011877063482', v => v.postgres_system_identifier = 123,
     v => v.api_containers[2] = v.api_containers[0], v => v.api_containers[0] += '\n', v => v.target = { ...binding, image_id: old.image_id },
-    v => v.production_qualified = true]) {
-    const changed = evidence(); mutate(changed); assert.throws(() => complete(changed, old, target, binding));
+    v => v.production_qualified = true, v => v.test_code.source_sha = binding.sha,
+    v => delete v.test_code.files['worker_host.py'], v => delete v.worker, v => v.worker.outcome = 'incomplete',
+    v => v.worker.test_code.source_sha = binding.sha, v => v.worker.workers[1].image_id = old.image_id,
+    v => v.worker.workers[1].observed_pool_max = 3, v => v.worker.workers[1].pool_closed = false,
+    v => v.worker.workers[1].empty_work = false, v => v.worker.workers[1].preliminary_empty_cleanup = false,
+    v => delete v.worker.workers[1].drain_marker, v => v.worker.workers[1].drain_marker.pid = 2,
+    v => v.worker.workers[2].container_id = v.worker.workers[0].container_id]) {
+    const changed = evidence(); mutate(changed); assert.throws(() => complete(changed, old, target, binding, testSourceSha));
   }
 });
 
