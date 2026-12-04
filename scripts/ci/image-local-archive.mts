@@ -9,7 +9,7 @@ export interface LocalArchiveBinding {
 }
 
 /** Validate the actual saved image and migration graph. This is TEST evidence only. */
-export async function inspectLocalArchive(source: string, binding: LocalArchiveBinding): Promise<LocalImageManifest> {
+export async function inspectLocalArchive(source: string, binding: LocalArchiveBinding, targetSource: string): Promise<LocalImageManifest> {
   const b = exact(binding, ['sha', 'source_tree', 'provenance', 'image_id', 'archive_sha256', 'archive']);
   const matches = (pattern: RegExp, value: unknown): value is string =>
     typeof value === 'string' && value.match(pattern)?.[0] === value;
@@ -20,8 +20,8 @@ export async function inspectLocalArchive(source: string, binding: LocalArchiveB
   // The archive parser uses temporary layer files beside the input. Restrict all
   // such writes to a dedicated private TEST directory, never a live archive.
   const parent = path.dirname(b.archive);
-  need(path.basename(parent).startsWith('TEST-') && parent !== source
-    && !parent.startsWith(source + path.sep), 'local-archive-test-directory');
+  need(path.basename(parent).startsWith('TEST-') && [source, targetSource].every(checkout =>
+    parent !== checkout && !parent.startsWith(checkout + path.sep)), 'local-archive-test-directory');
   await directory(parent, true);
   const bytes = await fileHash(b.archive, 10_000_000_000);
   need(bytes.sha256 === b.archive_sha256, 'local-archive-changed');

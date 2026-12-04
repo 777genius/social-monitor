@@ -1,6 +1,7 @@
 """TEST-only validation for a retained Hetzner-local image; grants no release authority."""
 import hashlib
 import json
+import os
 from pathlib import PurePosixPath
 import re
 import tarfile
@@ -18,6 +19,30 @@ OCI = 'application/vnd.oci.image.'
 MANIFEST = OCI + 'manifest.v1+json'
 CONFIG = OCI + 'config.v1+json'
 LAYER = OCI + 'layer.v1.tar'
+
+
+def private_test_archive(value):
+    """Match the TEST caller's canonical, owned-path rules before archive I/O."""
+    try:
+        raw = os.fspath(value)
+        require(isinstance(raw, str), 'archive-path')
+        path = Path(raw)
+        require(path.is_absolute() and str(path) == raw and path.resolve(strict=True) == path,
+                'archive-path')
+        uid = os.geteuid()
+        for parent in reversed(path.parents):
+            info = parent.lstat()
+            require(stat.S_ISDIR(info.st_mode) and info.st_uid in (0, uid)
+                    and (not info.st_mode & 0o022 or info.st_mode & stat.S_ISVTX), 'archive-path')
+        parent = path.parent.lstat()
+        require(path.parent.name.startswith('TEST-') and parent.st_uid == uid
+                and stat.S_IMODE(parent.st_mode) == 0o700, 'archive-path')
+        info = path.lstat()
+        require(stat.S_ISREG(info.st_mode), 'archive-regular-file')
+        require(info.st_uid in (0, uid) and not info.st_mode & 0o022, 'archive-path')
+        return path
+    except (OSError, TypeError, ValueError):
+        raise Denied('archive-path') from None
 
 
 def safe_name(name):
@@ -113,6 +138,7 @@ def migration_layer(tar, members, name, diff, compressed, files, root, budget):
 
 
 def _inspect_archive(path, archive_digest, image_id, sha, origin_tree, migration_root):
+    path = private_test_archive(path)
     budget = Budget()
     with path.open('rb') as stream:
         require(hash_stream(stream, budget) == archive_digest, 'archive-digest')
@@ -207,11 +233,10 @@ def _inspect_archive(path, archive_digest, image_id, sha, origin_tree, migration
 def inspect_hetzner_archive(path, archive_digest, image_id, sha, origin_tree, migration_root):
     # A supervisor deadline covers blocking regular-file I/O, JSON/tar parsers and hashes,
     # as well as gzip. No signal handlers, threads or process-global timers escape this call.
-    info = path.lstat()
-    require(stat.S_ISREG(info.st_mode), 'archive-regular-file')
+    path = private_test_archive(path)
     try:
         result = subprocess.run([sys.executable, '-I', '-B', str(Path(__file__).resolve()),
-            str(path.resolve()), archive_digest, image_id, sha, origin_tree, migration_root],
+            str(path), archive_digest, image_id, sha, origin_tree, migration_root],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=bounds.PROCESS_SECONDS,
             env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C'}, check=False)
     except subprocess.TimeoutExpired:
@@ -225,7 +250,7 @@ def inspect_hetzner_archive(path, archive_digest, image_id, sha, origin_tree, mi
 if __name__ == '__main__':
     # Isolated Python excludes caller import paths; only installed sibling modules are used.
     try:
-        answer = _inspect_archive(Path(sys.argv[1]), *sys.argv[2:])
+        answer = _inspect_archive(sys.argv[1], *sys.argv[2:])
         sys.stdout.buffer.write(canonical(answer))
     except Exception as error:
         reason = str(error) if isinstance(error, Denied) else 'archive-invalid'

@@ -199,7 +199,7 @@ export async function run(o: Options): Promise<Row> {
     need(tree === data.old.source_tree, 'local-source-tree-mismatch');
   }
   const old = 'provenance' in data.old
-    ? await inspectLocalArchive(testSource, data.old)
+    ? await inspectLocalArchive(testSource, data.old, o.source)
     : await inspectArchive(o.source, data.old.archive, data.old);
   need(same(await inspectArchive(o.source, path.join(candidateDirectory, 'candidate.tar'), binding), target), 'target-archive-graph');
   transition(old, target);
