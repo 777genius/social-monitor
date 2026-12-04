@@ -73,13 +73,13 @@ describe('preliminary publication HTTP authorization', () => {
 
   const publishRequest = () => request(app.getHttpServer()).post('/preliminary-publication-requests')
     .set('x-tenant-id', scope.tenantId).set('x-workspace-id', scope.workspaceId)
-    .set('authorization', 'Bearer synthetic-user').set('idempotency-key', 'synthetic-day').send(edition);
+    .set('authorization', 'Bearer token-value').set('idempotency-key', 'synthetic-day').send(edition);
   const withdrawRequest = () => request(app.getHttpServer()).post(`/preliminary-publications/${id(9)}/withdraw`)
     .query({ interestId: id(3) }).set('x-tenant-id', scope.tenantId).set('x-workspace-id', scope.workspaceId)
-    .set('authorization', 'Bearer synthetic-user');
+    .set('authorization', 'Bearer token-value');
   const referencesRequest = (feedItemIds = [id(5)]) => request(app.getHttpServer()).post('/preliminary-source-references')
     .set('x-tenant-id', scope.tenantId).set('x-workspace-id', scope.workspaceId)
-    .set('authorization', 'Bearer synthetic-user').send({ interestId: id(3), feedItemIds });
+    .set('authorization', 'Bearer token-value').send({ interestId: id(3), feedItemIds });
 
   it.each(['owner', 'admin'] as const)('admits %s writes with the verified actor and request scope', async (role) => {
     roles = [role];
@@ -99,7 +99,7 @@ describe('preliminary publication HTTP authorization', () => {
     expect(publish).not.toHaveBeenCalled(); expect(withdraw).not.toHaveBeenCalled();
     await request(app.getHttpServer()).get(`/preliminary-publications/${id(9)}`).query({ interestId: id(3) })
       .set('x-tenant-id', scope.tenantId).set('x-workspace-id', scope.workspaceId)
-      .set('authorization', 'Bearer synthetic-user').expect(404);
+      .set('authorization', 'Bearer token-value').expect(404);
     expect(read).toHaveBeenCalledTimes(1);
     const current = await referencesRequest().expect(200);
     expect(current.headers['cache-control']).toBe('no-store');
@@ -108,7 +108,7 @@ describe('preliminary publication HTTP authorization', () => {
   });
 
   it('rejects an API key, removed membership, token-only membership and mismatched workspace before any write', async () => {
-    await publishRequest().set('authorization', 'Bearer smk_synthetic').expect(403);
+    await publishRequest().set('authorization', 'Bearer smk_test-secret').expect(403);
     expect(verifyToken).not.toHaveBeenCalled();
     revoked = true; await publishRequest().expect(403);
     revoked = false; source = 'token_claim'; await publishRequest().expect(403);
@@ -117,7 +117,7 @@ describe('preliminary publication HTTP authorization', () => {
   });
 
   it('keeps source capture behind current durable JWT membership with no role-header fallback', async () => {
-    await referencesRequest().set('authorization', 'Bearer smk_synthetic').expect(403);
+    await referencesRequest().set('authorization', 'Bearer smk_test-secret').expect(403);
     await referencesRequest().unset('authorization').set('x-workspace-role', 'owner').expect(403);
     revoked = true; await referencesRequest().expect(403);
     revoked = false; source = 'token_claim'; await referencesRequest().expect(403);

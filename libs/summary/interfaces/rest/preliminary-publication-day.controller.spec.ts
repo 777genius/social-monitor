@@ -37,7 +37,7 @@ describe("candidate preliminary publication day HTTP boundary", () => {
   it("returns a scoped day with its preliminary labels and no-store", async () => {
     const response = await request(app.getHttpServer()).get("/preliminary-publication-days")
       .query({ interestId: id(3), localDay: "2026-11-26", timezone: "Europe/Kyiv" })
-      .set("x-tenant-id", id(1)).set("x-workspace-id", id(2)).set("authorization", "Bearer synthetic").expect(200);
+      .set("x-tenant-id", id(1)).set("x-workspace-id", id(2)).set("authorization", "Bearer token-value").expect(200);
     expect(response.headers["cache-control"]).toBe("no-store");
     expect(response.body).toMatchObject({ kind: "published_preliminary", publicationId: id(9),
       edition: { localDay: "2026-11-26", provenance: "editorially_prepared_preliminary", coverage: "incomplete",
@@ -50,13 +50,13 @@ describe("candidate preliminary publication day HTTP boundary", () => {
     execute.mockResolvedValue(ok(null));
     await request(app.getHttpServer()).get("/preliminary-publication-days")
       .query({ interestId: id(3), localDay: "2026-11-27", timezone: "Europe/Kyiv" })
-      .set("x-tenant-id", id(1)).set("x-workspace-id", id(2)).set("authorization", "Bearer synthetic").expect(404);
+      .set("x-tenant-id", id(1)).set("x-workspace-id", id(2)).set("authorization", "Bearer token-value").expect(404);
   });
 
   it("rejects token-only membership before looking up a day", async () => {
     authorize.mockResolvedValue({ actorId: id(8), membershipSource: "token_claim" });
     const controller = app.get(PreliminaryPublicationDayController);
-    await expect(controller.read(id(1), id(2), "Bearer synthetic", id(3), "2026-11-26", "Europe/Kyiv"))
+    await expect(controller.read(id(1), id(2), "Bearer token-value", id(3), "2026-11-26", "Europe/Kyiv"))
       .rejects.toMatchObject({ code: "authorization.denied" });
     expect(execute).not.toHaveBeenCalled();
   });

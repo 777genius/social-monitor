@@ -34,8 +34,11 @@ async function wait(keepAlive, timeout = 90_000) {
   }
 }
 async function main() {
+  const database = new URL(process.env.DATABASE_URL ?? '');
+  assert.deepEqual([database.protocol, database.username, database.hostname, database.port, database.pathname],
+    ['postgresql:', 'e2e_api', 'postgres', '5432', '/e2e']);
   const connection = await PrismaIngestionConnection.create(persistence.defaultPostgresRuntimePoolConfig(
-    'postgresql://e2e_api:synthetic-e2e-only@postgres:5432/e2e', 'daily-runner'));
+    database.href, 'daily-runner'));
   const repository = new PrismaScanAttemptRepository(connection);
   const pid = async () => Number((await scoped(() => connection.$queryRaw`SELECT pg_backend_pid() AS pid`))[0].pid);
   let retainedPid = null;

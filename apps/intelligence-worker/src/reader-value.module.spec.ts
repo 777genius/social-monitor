@@ -38,7 +38,7 @@ function shadow() {
 describe('reader-value worker composition', () => {
   it('runs durable preliminary erasure with in-memory relevance through the real connection provider', async () => {
     Object.assign(process.env, { NODE_ENV: 'test', READER_VALUE_MODE: 'legacy_v2', RELEVANCE_PERSISTENCE: 'in-memory',
-      SUMMARY_PERSISTENCE: 'prisma', DATABASE_URL: 'postgresql://fixture:fixture@127.0.0.1:5432/fixture',
+      SUMMARY_PERSISTENCE: 'prisma', DATABASE_URL: 'postgresql://fixture:password@127.0.0.1:5432/fixture',
       POSTGRES_RUNTIME_PROCESS: 'intelligence-worker', POSTGRES_RUNTIME_POOL_MIN: '0', POSTGRES_RUNTIME_POOL_MAX: '2' });
     const close = jest.fn().mockResolvedValue(undefined);
     const connection = { client: {}, onApplicationShutdown: close } as unknown as PrismaReaderValueConnection;

@@ -43,7 +43,7 @@ describe("preliminary preview HTTP boundary", () => {
 
   it("returns the authenticated scoped preliminary preview without caching", async () => {
     const response = await request(app.getHttpServer()).post("/preliminary-summary-previews")
-      .set("x-tenant-id", tenant).set("x-workspace-id", workspace).set("authorization", "Bearer synthetic")
+      .set("x-tenant-id", tenant).set("x-workspace-id", workspace).set("authorization", "Bearer token-value")
       .send(body()).expect(200);
     expect(response.headers["cache-control"]).toBe("no-store");
     expect(response.body).toMatchObject({ kind: "preliminary_preview", edition: {
@@ -57,7 +57,7 @@ describe("preliminary preview HTTP boundary", () => {
 
   it("rejects attempts to supply trusted scope or provenance fields", async () => {
     await request(app.getHttpServer()).post("/preliminary-summary-previews")
-      .set("x-tenant-id", tenant).set("x-workspace-id", workspace).set("authorization", "Bearer synthetic")
+      .set("x-tenant-id", tenant).set("x-workspace-id", workspace).set("authorization", "Bearer token-value")
       .send({ ...body(), reviewerId: "forged", provenance: "generated" }).expect(400);
     expect(auth.authorize).not.toHaveBeenCalled();
   });
@@ -65,7 +65,7 @@ describe("preliminary preview HTTP boundary", () => {
   it("does not preview when the authenticated principal has only token-claim membership", async () => {
     auth.authorize.mockResolvedValue({ actorId: actor, membershipSource: "token_claim" });
     const controller = app.get(PreliminarySummaryPreviewController);
-    await expect(controller.create(tenant, workspace, "Bearer synthetic", body())).rejects.toMatchObject({
+    await expect(controller.create(tenant, workspace, "Bearer token-value", body())).rejects.toMatchObject({
       code: "authorization.denied",
     });
     expect(access.check).not.toHaveBeenCalled();

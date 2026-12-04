@@ -37,7 +37,7 @@ describe("candidate preliminary publication HTTP boundary", () => {
   it("returns explicitly preliminary editorial content for the authenticated scope without caching", async () => {
     const response = await request(app.getHttpServer()).get(`/preliminary-publications/${id(9)}`)
       .query({ interestId: id(3) }).set("x-tenant-id", id(1)).set("x-workspace-id", id(2))
-      .set("authorization", "Bearer synthetic").expect(200);
+      .set("authorization", "Bearer token-value").expect(200);
     expect(response.headers["cache-control"]).toBe("no-store");
     expect(response.body).toMatchObject({ kind: "published_preliminary", publicationId: id(9), digest: edition.digest,
       edition: { tenantId: id(1), workspaceId: id(2), interestId: id(3), reviewerId: id(4),
@@ -51,13 +51,13 @@ describe("candidate preliminary publication HTTP boundary", () => {
   it("returns not found for an absent scoped publication", async () => {
     execute.mockResolvedValue(ok(null));
     await request(app.getHttpServer()).get(`/preliminary-publications/${id(9)}`).query({ interestId: id(3) })
-      .set("x-tenant-id", id(1)).set("x-workspace-id", id(2)).set("authorization", "Bearer synthetic").expect(404);
+      .set("x-tenant-id", id(1)).set("x-workspace-id", id(2)).set("authorization", "Bearer token-value").expect(404);
   });
 
   it("does not invoke the reader for token-only membership", async () => {
     authorize.mockResolvedValue({ actorId: id(8), membershipSource: "token_claim" });
     const controller = app.get(PreliminaryPublicationController);
-    await expect(controller.read(id(1), id(2), "Bearer synthetic", id(9), id(3)))
+    await expect(controller.read(id(1), id(2), "Bearer token-value", id(9), id(3)))
       .rejects.toMatchObject({ code: "authorization.denied" });
     expect(execute).not.toHaveBeenCalled();
   });
