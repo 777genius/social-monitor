@@ -7,6 +7,14 @@ language.
 
 ## Core Terms
 
+- Preliminary Summary: a published editorial edition for one interest, local
+  day and timezone, with incomplete coverage and no Jev assessment. It is read
+  separately from a canonical generated Reader Summary.
+- Preliminary Preview: review-only content; local preview state never grants
+  publication status. Only the published read API supplies that status.
+- Preliminary Address: current workspace scope, interest, local day and
+  timezone, optionally narrowed to one publication id.
+
 - GitHub Trending: a separate repository-list appendix. It never appears in
   either Selected Posts or All Posts, and never affects their counts or ranking.
 - Selected Posts Filter: enabled by default. It shows the authorized editorial

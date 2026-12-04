@@ -4,6 +4,17 @@ import { parseWorkspaceRolesHeader } from '../../ports';
 import { StaticWorkspaceAuthorizationPolicy } from './static-workspace-authorization-policy';
 
 describe('StaticWorkspaceAuthorizationPolicy', () => {
+  it.each(['preliminary_publications.publish', 'preliminary_publications.withdraw'] as const)(
+    'limits %s to owners and admins without changing reader access', (action) => {
+      const policy = new StaticWorkspaceAuthorizationPolicy();
+      for (const role of ['owner', 'admin', 'member', 'viewer']) {
+        const scope = { tenantId: tenantId('tenant-1'), workspaceId: workspaceId('workspace-1'), roles: [role] };
+        expect(policy.authorize({ ...scope, action }).ok).toBe(role === 'owner' || role === 'admin');
+        expect(policy.authorize({ ...scope, action: 'reader-summaries.read' }).ok).toBe(true);
+      }
+    },
+  );
+
   it('allows owner and admin roles to manage API keys', () => {
     const policy = new StaticWorkspaceAuthorizationPolicy();
 

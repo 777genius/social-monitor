@@ -2,9 +2,10 @@
 
 This is a review and implementation handoff, not a release approval or an
 operator runbook. Observations have timestamps and must be revalidated. The
-repository is public: do not add draft text, source URLs, account or tenant
-identifiers, credentials, provider payloads, production connection details, or
-raw exception logs here or in linked evidence.
+repository is public: keep account/tenant identifiers, credentials, provider
+payloads, production connection details and raw exception logs out of evidence.
+The owner separately supplied selected draft text and public links through #835;
+that does not authorize adding unrelated private data.
 
 ## Current reliability delivery
 
@@ -17,11 +18,12 @@ from #819, #820, #821, #830, #833, #817 and #816 are integrated with follow-up
 repairs; they must be assessed as one tested change before release.
 
 This document's publication observations below remain historical evidence.
-The seven private drafts and original uncommitted #826 worktree are unavailable
-in the current workspace; no publication is inferred from implementation or
-synthetic tests. Do not make the collection fixes depend on rebuilding a general
-publication platform. Complete the narrow addressed import only with its native
-contracts, real source-revision invariant, generated clients and isolated tests.
+The missing-input observation was superseded by the verified [#835 transfer](https://github.com/777genius/social-monitor/pull/835):
+all seven drafts and the unfinished #826 source are now available. The useful
+contracts/UI are reused; unimplemented journal guards and synthetic scaffolds
+are replaced by two-table native storage and real database fixtures. No
+publication is inferred from implementation or synthetic tests. See the working
+plan for the current implementation and exact remaining qualifications.
 
 Release mode was changed from `auto` to the existing `manual` mode on
 4 December 2026 and read back successfully; no environment override was present.
@@ -50,10 +52,10 @@ The requested outcome is seven **published and interface-verified daily
 summaries** for 26 November–2 December 2026, in the intended interest and
 `Europe/Kyiv` local-day windows. The prepared material contains 59 retained
 items; 22 unsupported items were excluded. The drafts and their source evidence
-are private task artifacts and are not included in this repository or PR.
-Before publication, check the current owner-provided artifacts and current
-source state; do not recreate the excluded items or assume a saved snapshot is
-current.
+were supplied by the owner in #835. Its archive includes draft text and public
+links, but not current production IDs, source revisions or private review
+snapshots. Before publication, verify those through authorized current reads;
+do not recreate excluded items or infer database identity from a public URL.
 
 **The seven summaries have not been published.** They are editorially prepared,
 preliminary, and based on incomplete coverage. Preserve those labels and make
@@ -147,12 +149,11 @@ required by the release process.
   have committed. A lost acknowledgement or crash requires scoped, authorized
   reconciliation; a missing row alone does not prove no prior writer can
   commit or that RLS did not hide it. Never blind-retry an uncertain action.
-- Define and implement actual retention, legal hold, export, deletion,
-  offboarding, backup/restore and graph-cleanup behavior for editorial content,
-  review evidence, receipt and audit. The existing retention contract and
-  planner describe policies; their existence does not prove an executable
-  lifecycle for new tables. Do not copy a generated-summary retention period
-  without a reviewed policy and implementation.
+- Implement the concrete lifecycle for these two tables: owner withdrawal and
+  source/scope invalidation erase the payload while preserving minimal receipt
+  and audit facts; current access is checked on every read. Reuse the existing
+  cleanup cadence and backup/restore qualification. Do not add a generic legal-
+  hold/export/retention platform for this task or invent a retention deadline.
 - Test authorization changes and revocation during work; source changes between
   validation and commit; duplicate and concurrent writers; scope isolation;
   crash before and after commit; missing/corrupt audit; lost acknowledgement;
@@ -160,35 +161,27 @@ required by the release process.
   and RLS, and failure injection. Synthetic superuser tests are useful but do
   not qualify production authority.
 
-### Existing local work
+### Recovered work
 
-The originating task has an **uncommitted, local-only** worktree based on main
-`3d80474c23d70125cb00d3507c4713b31e5bc6fd`. It contains draft domain sealing,
-preview, publication/reconciliation orchestration, journal and reader adapters,
-unregistered HTTP controllers, Flutter presentation pieces, and synthetic
-unit/HTTP/PostgreSQL tests. It is not included in this PR or on `main`; another
-agent must obtain the current files from the owner on the shared host or
-implement the contract independently. Verify the exact worktree and contents
-before reusing it. Do not treat a local fake guard, superuser test or
-unregistered controller as a production path.
+[#835](https://github.com/777genius/social-monitor/pull/835) supplied the original
+worktree delta based on main `3d80474c23d70125cb00d3507c4713b31e5bc6fd`: 12
+tracked changes, 86 untracked files and seven daily drafts plus their index.
+Archive SHA-256 is `4a8684667e033c3a20691670cc1d749519ab15a0ebb6beaf3447a7adf9a0cebb`;
+all 95 payload files matched the manifest, with no duplicate, traversal or
+symlink entries. The original input was preserved while the scoped delta was
+applied to the integrated collection repair.
 
-On the originating host, use `$CODEX_HOME`, or `~/.codex` when it is unset:
+The delivered slice keeps the edition seal, exact local-day/DST validation,
+preview and presentation concepts. The unfinished four-table journal, callback
+guards and temporary-table tests are not production implementations and were
+replaced, not wired into a live route. Unrelated GitHub Archive changes remain
+out of scope. Current implementation and proof are in the working plan; the
+historical synthetic experiments above describe hazards, not completed native
+qualification or publication.
 
-- WIP checkout: `$CODEX_HOME/worktrees/preliminary-publication-826/social-monitor`.
-- Private handoff: `$CODEX_HOME/state/social-monitor-recovery-20261122-7f4e8d13/HANDOFF-20261130.md`.
-- Private draft index: `$CODEX_HOME/state/social-monitor-recovery-20261122-7f4e8d13/week-drafts-20261202/publication-review/INDEX.md`.
-
-These locations are not portable and are not supplied by this PR. They can
-contain sensitive material: inspect only what the authorized task requires and
-do not copy the drafts, source payloads or credentials into the public repo.
-The WIP includes candidate `preliminary-*` files in `libs/summary` and the
-`prisma-preliminary-source-fence.postgres.spec.ts` synthetic regression. Its
-scripts and environment are host-specific; inspect their guards before use.
-
-A synthetic native Prisma/HTTP flow exercised lost acknowledgement → unknown →
-reconciliation → replay and read, with one artifact/receipt/audit. The source
-fence experiments above are also synthetic. They provide targeted evidence,
-not a complete E2E result or proof of real access, isolation or release.
+The old host-specific paths are no longer needed to recover the supplied code
+or text. Production scope/source IDs and current revisions still require
+authorized reads and are deliberately not guessed from links.
 
 ## Application integration
 

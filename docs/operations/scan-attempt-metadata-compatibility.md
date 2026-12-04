@@ -20,3 +20,31 @@ The mandatory isolated PostgreSQL gate applies both committed migrations and rep
 The legacy repository fixture retains the actual `d5e94b4264112583235b42fe2fd9fa1450b2af50` implementation (blob `1d7b8e8fd4f7887ac3fb9a05a00f211c38fc05be`), with imports relocated. Both writers use the current generated Prisma transport in this fixture. It proves compatibility of the old repository's update shape, not the complete old generated client or deployment image. The test uses a role without superuser, BYPASSRLS or system capability.
 
 Tests and rollout checks must be recorded after execution; this document is not a PASS receipt.
+
+## Local SQL supplement — 4 December 2026
+
+An owned disposable cluster used official PostgreSQL 18.7 Debian packages,
+verified against signed PGDG/Debian package indexes. The current Prisma schema
+was converted to SQL without a database connection. PostgreSQL's documented
+standalone mode executed that DDL and the two committed migration files without
+changes. It reproduced the omitted-metadata UPDATE failure before repair, then
+checked legacy RUNNING/SUCCEEDED transitions, explicit SQL NULL from the current
+write shape, retention of diagnostics while FAILED, rejection of arrays/JSON
+null/new nonfailed diagnostics, and the validated CHECK/enabled trigger. All
+seven SQL execution stages completed without PostgreSQL ERROR, FATAL or PANIC;
+the final assertion marker was observed.
+
+The inspected source was `decfb971bb5348160845b584d48d9a2489293513`. The schema
+SHA-256 was `b3f9cedd8c9eb9d122c96f16259ccd75364eb9da3f3bb456b49ec6772db3d7f2`;
+the original migration hash was
+`31867142162d18db52af155c34d10e813d078aa20ad7f7742c3d1376d048756f`, and the
+compatibility migration hash was
+`1ea6c70ba09389da74a7fdf4bd43bcad3e99b2229743c55422e602b1e04a86f5`.
+
+This is a SQL supplement only. The executor rejected creation of the server's
+owned Unix socket with `Operation not permitted`; the server exited, and no
+alternate network path was used. Standalone PostgreSQL has implicit superuser
+powers and no realistic client concurrency. Consequently this run does not
+qualify the archived repository/current Prisma fixture, authenticated roles or
+RLS, concurrent writers, RabbitMQ, the full native CI gate, or either deployment
+image. Those existing qualification requirements remain open.

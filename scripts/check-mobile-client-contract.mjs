@@ -49,6 +49,19 @@ const frontendCriticalOperations = [
     requiredResponseSchemaRefs: ['#/components/schemas/ReaderSummaryResponseDto'],
   },
   {
+    operationId: 'PreliminaryPublicationController_read',
+    requiredPathParameters: ['publicationId'],
+    requiredQueryParameters: ['interestId'],
+    requiredResponseSchemaRefs: ['#/components/schemas/PreliminaryPublicationResponseDto'],
+    requiresBearerJwt: true,
+  },
+  {
+    operationId: 'PreliminaryPublicationDayController_read',
+    requiredQueryParameters: ['interestId', 'localDay', 'timezone'],
+    requiredResponseSchemaRefs: ['#/components/schemas/PreliminaryPublicationResponseDto'],
+    requiresBearerJwt: true,
+  },
+  {
     operationId: 'SourceBindingController_list',
     requiredPathParameters: ['interestId'],
     requiredQueryParameters: ['cursor', 'limit', 'providerKey', 'status'],
@@ -191,6 +204,9 @@ function normalizeOperation(path, method, operation, usedClientNames) {
     .sort();
   const operationId = String(operation.operationId ?? '');
   const supportsBearerApiKey = requiredHeaders.includes('authorization') || optionalHeaders.includes('authorization');
+  const requiresBearerJwt = snapshot.components?.securitySchemes?.bearer?.bearerFormat === 'JWT'
+    && Array.isArray(operation.security) && operation.security.length > 0
+    && operation.security.every((requirement) => Array.isArray(requirement.bearer));
   const devOnlyWorkspaceRoleRequired = requiredHeaders.includes('x-workspace-role') && !supportsBearerApiKey;
 
   return {
@@ -206,6 +222,7 @@ function normalizeOperation(path, method, operation, usedClientNames) {
     optionalHeaders,
     requiresTenantWorkspace: requiredHeaders.includes('x-tenant-id') && requiredHeaders.includes('x-workspace-id'),
     supportsBearerApiKey,
+    ...(requiresBearerJwt ? { requiresBearerJwt: true } : {}),
     usesDevOnlyWorkspaceRoleHeader: requiredHeaders.includes('x-workspace-role') || optionalHeaders.includes('x-workspace-role'),
     devOnlyWorkspaceRoleRequired,
     requestBodySchemaRef: schemaRef(operation.requestBody?.content?.['application/json']?.schema),
@@ -261,7 +278,9 @@ function validateFrontendCriticalOperations(operations, issues) {
     if (!operation.requiresTenantWorkspace) {
       issues.push(`${requirement.operationId} must require tenant/workspace headers`);
     }
-    if (!operation.supportsBearerApiKey) {
+    if (requirement.requiresBearerJwt && !operation.requiresBearerJwt) {
+      issues.push(`${requirement.operationId} must require bearer user JWT auth`);
+    } else if (!requirement.requiresBearerJwt && !operation.supportsBearerApiKey) {
       issues.push(`${requirement.operationId} must support bearer API key auth`);
     }
     requireIncludesAll(

@@ -2872,6 +2872,384 @@
         ],
         "type": "object"
       },
+      "PreliminaryPublicationReceiptDto": {
+        "properties": {
+          "editionDigest": {
+            "type": "string"
+          },
+          "provenance": {
+            "enum": [
+              "editorially_prepared_preliminary"
+            ],
+            "type": "string"
+          },
+          "publicationId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "publicationId",
+          "editionDigest",
+          "provenance"
+        ],
+        "type": "object"
+      },
+      "PreliminaryPublicationReconcileResponseDto": {
+        "properties": {
+          "receipt": {
+            "$ref": "#/components/schemas/PreliminaryPublicationReceiptDto"
+          },
+          "status": {
+            "enum": [
+              "committed",
+              "absent",
+              "withdrawn",
+              "unknown"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "PreliminaryPublicationRequestDto": {
+        "properties": {
+          "claims": {
+            "items": {
+              "$ref": "#/components/schemas/PreliminarySummaryClaimDto"
+            },
+            "type": "array"
+          },
+          "coverageDisclosure": {
+            "type": "string"
+          },
+          "interestId": {
+            "type": "string"
+          },
+          "localDay": {
+            "type": "string"
+          },
+          "periodEndedAt": {
+            "type": "string"
+          },
+          "periodStartedAt": {
+            "type": "string"
+          },
+          "previewDigest": {
+            "type": "string"
+          },
+          "reviewedAt": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "interestId",
+          "localDay",
+          "timezone",
+          "periodStartedAt",
+          "periodEndedAt",
+          "reviewedAt",
+          "coverageDisclosure",
+          "title",
+          "claims",
+          "previewDigest"
+        ],
+        "type": "object"
+      },
+      "PreliminaryPublicationResponseDto": {
+        "properties": {
+          "digest": {
+            "type": "string"
+          },
+          "edition": {
+            "$ref": "#/components/schemas/PreliminarySummaryPreviewEditionDto"
+          },
+          "kind": {
+            "enum": [
+              "published_preliminary"
+            ],
+            "type": "string"
+          },
+          "publicationId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "publicationId",
+          "digest",
+          "edition"
+        ],
+        "type": "object"
+      },
+      "PreliminaryPublicationWithdrawalResponseDto": {
+        "properties": {
+          "receipt": {
+            "$ref": "#/components/schemas/PreliminaryPublicationReceiptDto"
+          },
+          "status": {
+            "enum": [
+              "withdrawn",
+              "absent",
+              "unknown"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "PreliminaryPublicationWriteResponseDto": {
+        "properties": {
+          "receipt": {
+            "$ref": "#/components/schemas/PreliminaryPublicationReceiptDto"
+          },
+          "status": {
+            "enum": [
+              "published",
+              "replayed",
+              "withdrawn",
+              "unknown"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "PreliminarySummaryCitationDto": {
+        "properties": {
+          "feedItemId": {
+            "type": "string"
+          },
+          "sourceBindingId": {
+            "type": "string"
+          },
+          "sourceItemId": {
+            "type": "string"
+          },
+          "sourceRevisionSha256": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "feedItemId",
+          "sourceItemId",
+          "sourceBindingId",
+          "sourceRevisionSha256",
+          "url"
+        ],
+        "type": "object"
+      },
+      "PreliminarySummaryClaimDto": {
+        "properties": {
+          "citations": {
+            "items": {
+              "$ref": "#/components/schemas/PreliminarySummaryCitationDto"
+            },
+            "type": "array"
+          },
+          "supportingLinks": {
+            "items": {
+              "$ref": "#/components/schemas/PreliminarySummarySupportingLinkDto"
+            },
+            "type": "array"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "citations",
+          "supportingLinks"
+        ],
+        "type": "object"
+      },
+      "PreliminarySummaryPreviewEditionDto": {
+        "properties": {
+          "assessment": {
+            "enum": [
+              "not_jev_assessed"
+            ],
+            "type": "string"
+          },
+          "claims": {
+            "items": {
+              "$ref": "#/components/schemas/PreliminarySummaryClaimDto"
+            },
+            "type": "array"
+          },
+          "coverage": {
+            "enum": [
+              "incomplete"
+            ],
+            "type": "string"
+          },
+          "coverageDisclosure": {
+            "type": "string"
+          },
+          "interestId": {
+            "type": "string"
+          },
+          "localDay": {
+            "type": "string"
+          },
+          "periodEndedAt": {
+            "type": "string"
+          },
+          "periodStartedAt": {
+            "type": "string"
+          },
+          "provenance": {
+            "enum": [
+              "editorially_prepared_preliminary"
+            ],
+            "type": "string"
+          },
+          "reviewedAt": {
+            "type": "string"
+          },
+          "reviewerId": {
+            "type": "string"
+          },
+          "schemaVersion": {
+            "enum": [
+              "preliminary-summary-edition-v1"
+            ],
+            "type": "string"
+          },
+          "tenantId": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "workspaceId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "interestId",
+          "localDay",
+          "timezone",
+          "periodStartedAt",
+          "periodEndedAt",
+          "reviewedAt",
+          "coverageDisclosure",
+          "title",
+          "claims",
+          "schemaVersion",
+          "tenantId",
+          "workspaceId",
+          "reviewerId",
+          "provenance",
+          "coverage",
+          "assessment"
+        ],
+        "type": "object"
+      },
+      "PreliminarySummaryPreviewRequestDto": {
+        "properties": {
+          "claims": {
+            "items": {
+              "$ref": "#/components/schemas/PreliminarySummaryClaimDto"
+            },
+            "type": "array"
+          },
+          "coverageDisclosure": {
+            "type": "string"
+          },
+          "interestId": {
+            "type": "string"
+          },
+          "localDay": {
+            "type": "string"
+          },
+          "periodEndedAt": {
+            "type": "string"
+          },
+          "periodStartedAt": {
+            "type": "string"
+          },
+          "reviewedAt": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "interestId",
+          "localDay",
+          "timezone",
+          "periodStartedAt",
+          "periodEndedAt",
+          "reviewedAt",
+          "coverageDisclosure",
+          "title",
+          "claims"
+        ],
+        "type": "object"
+      },
+      "PreliminarySummaryPreviewResponseDto": {
+        "properties": {
+          "digest": {
+            "type": "string"
+          },
+          "edition": {
+            "$ref": "#/components/schemas/PreliminarySummaryPreviewEditionDto"
+          },
+          "kind": {
+            "enum": [
+              "preliminary_preview"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "digest",
+          "edition"
+        ],
+        "type": "object"
+      },
+      "PreliminarySummarySupportingLinkDto": {
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "url"
+        ],
+        "type": "object"
+      },
       "RankedFeedItemDto": {
         "properties": {
           "authorHandle": {
@@ -10702,6 +11080,13 @@
         ],
         "type": "object"
       }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "bearerFormat": "JWT",
+        "scheme": "bearer",
+        "type": "http"
+      }
     }
   },
   "info": {
@@ -13322,6 +13707,372 @@
         "summary": "Create or update the interest-level summary preference overlay for one user.",
         "tags": [
           "user-summary-preferences"
+        ]
+      }
+    },
+    "/preliminary-publication-days": {
+      "get": {
+        "operationId": "PreliminaryPublicationDayController_read",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "timezone",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "localDay",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "interestId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-workspace-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreliminaryPublicationResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Read a published preliminary editorial edition for an exact local day.",
+        "tags": [
+          "reader-summaries"
+        ]
+      }
+    },
+    "/preliminary-publication-requests": {
+      "post": {
+        "operationId": "PreliminaryPublicationWriteController_create",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-workspace-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreliminaryPublicationRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreliminaryPublicationWriteResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Publish a reviewed preliminary edition, or report an unknown outcome.",
+        "tags": [
+          "reader-summaries"
+        ]
+      }
+    },
+    "/preliminary-publication-requests/reconcile": {
+      "post": {
+        "operationId": "PreliminaryPublicationWriteController_reconcile",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-workspace-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreliminaryPublicationRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreliminaryPublicationReconcileResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Reconcile an uncertain preliminary publication without retrying it.",
+        "tags": [
+          "reader-summaries"
+        ]
+      }
+    },
+    "/preliminary-publications/{publicationId}": {
+      "get": {
+        "operationId": "PreliminaryPublicationController_read",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "publicationId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "interestId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-workspace-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreliminaryPublicationResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Read a published preliminary editorial edition.",
+        "tags": [
+          "reader-summaries"
+        ]
+      }
+    },
+    "/preliminary-publications/{publicationId}/withdraw": {
+      "post": {
+        "operationId": "PreliminaryPublicationWithdrawController_withdraw",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "publicationId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "interestId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-workspace-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreliminaryPublicationWithdrawalResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Withdraw a preliminary edition and erase its content; repeating the request is safe.",
+        "tags": [
+          "reader-summaries"
+        ]
+      }
+    },
+    "/preliminary-summary-previews": {
+      "post": {
+        "operationId": "PreliminarySummaryPreviewController_create",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-workspace-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreliminarySummaryPreviewRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreliminarySummaryPreviewResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Preview a preliminary edition; does not publish it.",
+        "tags": [
+          "reader-summaries"
         ]
       }
     },

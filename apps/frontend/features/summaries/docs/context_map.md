@@ -24,6 +24,12 @@
 
 ## Integration Rules
 
+- Preliminary reads use the addressed publication API and current user session.
+  Infrastructure verifies the returned scope, address and known provenance
+  before mapping content. Each refresh drops old text while the server checks
+  source revisions and access again; no persistent or canonical summary cache
+  is populated, and reading does not request model work.
+
 - Browser storage is not an upstream context: it holds only the Top Posts Sort
   Order code behind `TopPostsSortPreferenceStore` (ADR 398).
 

@@ -14,6 +14,13 @@ import '../models/list_reader_summaries_response_dto.dart';
 import '../models/list_reader_summary_periods_response_dto.dart';
 import '../models/list_reader_summary_topic_recommendations_response_dto.dart';
 import '../models/order.dart';
+import '../models/preliminary_publication_reconcile_response_dto.dart';
+import '../models/preliminary_publication_request_dto.dart';
+import '../models/preliminary_publication_response_dto.dart';
+import '../models/preliminary_publication_withdrawal_response_dto.dart';
+import '../models/preliminary_publication_write_response_dto.dart';
+import '../models/preliminary_summary_preview_request_dto.dart';
+import '../models/preliminary_summary_preview_response_dto.dart';
 import '../models/reader_posts_page_dto.dart';
 import '../models/reader_summary_job_status_response_dto.dart';
 import '../models/reader_summary_quality_rejection_response_dto.dart';
@@ -29,6 +36,72 @@ part 'reader_summaries_client.g.dart';
 abstract class ReaderSummariesClient {
   factory ReaderSummariesClient(Dio dio, {String? baseUrl}) =
       _ReaderSummariesClient;
+
+  /// Read a published preliminary editorial edition for an exact local day.
+  @GET('/preliminary-publication-days')
+  Future<PreliminaryPublicationResponseDto>
+  preliminaryPublicationDayControllerRead({
+    @Query('timezone') required String timezone,
+    @Query('localDay') required String localDay,
+    @Query('interestId') required String interestId,
+    @Header('x-workspace-id') required String xWorkspaceId,
+    @Header('x-tenant-id') required String xTenantId,
+  });
+
+  /// Publish a reviewed preliminary edition, or report an unknown outcome.
+  ///
+  /// [body] - Name not received - field will be skipped.
+  @POST('/preliminary-publication-requests')
+  Future<PreliminaryPublicationWriteResponseDto>
+  preliminaryPublicationWriteControllerCreate({
+    @Header('idempotency-key') required String idempotencyKey,
+    @Header('x-workspace-id') required String xWorkspaceId,
+    @Header('x-tenant-id') required String xTenantId,
+    @Body() required PreliminaryPublicationRequestDto body,
+  });
+
+  /// Reconcile an uncertain preliminary publication without retrying it.
+  ///
+  /// [body] - Name not received - field will be skipped.
+  @POST('/preliminary-publication-requests/reconcile')
+  Future<PreliminaryPublicationReconcileResponseDto>
+  preliminaryPublicationWriteControllerReconcile({
+    @Header('idempotency-key') required String idempotencyKey,
+    @Header('x-workspace-id') required String xWorkspaceId,
+    @Header('x-tenant-id') required String xTenantId,
+    @Body() required PreliminaryPublicationRequestDto body,
+  });
+
+  /// Read a published preliminary editorial edition.
+  @GET('/preliminary-publications/{publicationId}')
+  Future<PreliminaryPublicationResponseDto>
+  preliminaryPublicationControllerRead({
+    @Path('publicationId') required String publicationId,
+    @Query('interestId') required String interestId,
+    @Header('x-workspace-id') required String xWorkspaceId,
+    @Header('x-tenant-id') required String xTenantId,
+  });
+
+  /// Withdraw a preliminary edition and erase its content; repeating the request is safe.
+  @POST('/preliminary-publications/{publicationId}/withdraw')
+  Future<PreliminaryPublicationWithdrawalResponseDto>
+  preliminaryPublicationWithdrawControllerWithdraw({
+    @Path('publicationId') required String publicationId,
+    @Query('interestId') required String interestId,
+    @Header('x-workspace-id') required String xWorkspaceId,
+    @Header('x-tenant-id') required String xTenantId,
+  });
+
+  /// Preview a preliminary edition; does not publish it.
+  ///
+  /// [body] - Name not received - field will be skipped.
+  @POST('/preliminary-summary-previews')
+  Future<PreliminarySummaryPreviewResponseDto>
+  preliminarySummaryPreviewControllerCreate({
+    @Header('x-workspace-id') required String xWorkspaceId,
+    @Header('x-tenant-id') required String xTenantId,
+    @Body() required PreliminarySummaryPreviewRequestDto body,
+  });
 
   /// Browse all collected posts in a period using saved assessments; no model calls.
   ///

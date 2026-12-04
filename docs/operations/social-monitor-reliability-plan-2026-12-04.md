@@ -10,12 +10,14 @@ and recover without duplicate effects. Reuse existing provider, cursor, job,
 outbox and release boundaries. Integrate useful parts of #819, #820, #821,
 #830, #833, #817 and #816 into one reviewed PR.
 
-Seven-day publication #826 is a separate outcome within the handoff. Previous
-WIP and private drafts are absent here and have been requested. Recover that
-work before adding an independently qualified addressed-import path. Existing
-generation requests cannot import the reviewed text. Do not turn this collection
-repair into a speculative publisher, and never mark real days published from
-tests or invented content.
+Seven-day publication #826 remains a separate outcome within this delivery.
+The owner supplied the original WIP and all seven drafts in [#835](https://github.com/777genius/social-monitor/pull/835).
+Its transfer archive and all payload hashes were verified before recovery.
+The useful edition/preview/UI contracts are reused; the unfinished journal and
+callback scaffolding is replaced by the bounded implementation below. Existing
+generation requests do not import reviewed text. Real publication still needs
+current authorized source identities/revisions, exact release qualification and
+readback; synthetic content never establishes that outcome.
 
 ## Baseline assessment
 
@@ -43,7 +45,7 @@ not measured availability or performance:
 | Telegram #817/#824 | Current source/binding/interest identity at durable admission; explicit linearization, no DB locks across HTTP. Test retarget/edit/revoke and stale result with exact model-call counts. | 150–350 |
 | Outbox #816 | Existing same-key reconciliation, terminal dispatch and execution fences. Test concurrent same key, broker outage/restart, crash/lost ACK, no duplicate model call. No global-capacity subsystem. | 150–350 |
 | Migration #831 | Forward compatibility migration preserving CHECK/history. Test old/new clients, metadata-bearing concurrent transitions; app rollback retains compatible schema. | 100–250 |
-| Publication #826 | Scoped preliminary edition, atomic receipt/audit, addressed read, existing lifecycle integration, interest/local-day UI. Test scope/revision, concurrency, lost ACK/readback, timezone/DST and preliminary/incomplete/not-Jev labels. Inspect transferred WIP first if available. | 1200–2100 if reconstructed |
+| Publication #826 | Reuse #835 edition/preview/UI contracts. Two tables, fixed SQL capabilities, existing audit and cleanup cadence; owner/admin publish/withdraw and scoped read by id/day. Test source/ACL races, replay, lost ACK, erasure, local day and honest labels. | Recovered slice plus focused repairs; no independent publisher platform |
 
 Target complexity 4/10 (lower is better); changed-code reliability at least
 8/10 after checks. Initial confidence: collection 7/10, durable summary/release
@@ -86,8 +88,8 @@ Target complexity 4/10 (lower is better); changed-code reliability at least
 
 Audits confirmed RSS suffix loss, X partial mismatch, Telegram identity gap
 and old-writer metadata incompatibility. The plan passed independent scope and
-acceptance reviews before implementation. #834 WIP/private index paths were
-checked for existence only and are absent.
+acceptance reviews before implementation. The originating host paths were absent
+here; that missing-input observation was superseded by the verified #835 transfer.
 
 Implementation branches were independently cross-reviewed. Review found and
 repaired loss of RSS incomplete evidence after 304, edited-GUID continuation,
@@ -145,14 +147,85 @@ required CI. Native PostgreSQL/RabbitMQ gates and full old/new deployment-image
 qualification remain pending. No queued, cancelled, skipped or scope-exempt
 check is a runtime PASS. The seven real publications remain unverified.
 
-## Publication boundary after critical review
+An additional native PostgreSQL 18.7 standalone SQL check executed the current
+Prisma DDL and both exact metadata migrations. It reproduced the pre-repair
+legacy UPDATE failure and verified repaired transitions plus CHECK preservation.
+The server could not create its owned Unix socket in this executor, so the
+limited standalone run supplies no actual repository/Prisma, client concurrency,
+authenticated role/RLS, RabbitMQ or deployment-image proof. The
+[compatibility evidence](scan-attempt-metadata-compatibility.md#local-sql-supplement--4-december-2026)
+records exact source/schema/migration identities and the remaining boundary.
 
-The current generated publisher requires model/job/publication evidence; it is
-not a safe shortcut for editorial imports. A future minimal import needs a
-separate preliminary edition, exact scope/day/timezone, citation revisions,
-atomic receipt, current ACL on write/read/replay, and bounded withdrawal/erasure.
-A short lock-and-fresh-read SQL operation needs its own reviewed capability and
-real PostgreSQL race tests; existing historical pins cannot supply that authority.
-Use existing period/auth/URL/error infrastructure. Avoid a second scheduler,
-generation job, model call or generic review/retention platform. API client
-generation and a real isolated UI path remain required before calling it ready.
+## Publication implementation after critical review
+
+The generated publisher still requires its own model/job/publication evidence.
+Editorial imports use separate preliminary storage and never manufacture that
+evidence or replace certified slots. The concrete scope is:
+
+- Two tables: an edition/receipt row and bounded citation references. Existing
+  `public_api_audit_events` records accepted publication/withdrawal in the same
+  transaction. The server records the accepting actor and time separately from
+  the edition's declared review time; that declaration is not independent review.
+- Fixed database functions perform bounded locking followed by a fresh admission
+  statement under Read Committed. Scope, durable ACL, enabled interest/bindings,
+  source identity/content revision and all relevant sibling visibility are
+  rechecked. Runtime roles receive only the fixed capabilities. PostgreSQL role,
+  RLS, old-writer ordering and concurrent source-change tests remain release gates.
+- JWT owner/admin actions publish or withdraw; reading remains available to
+  authorized workspace readers. Preview, publish, reconciliation and by-id/day
+  reads use explicit contracts. No receipt after a lost acknowledgement means
+  unknown, never permission to retry blindly. A withdrawn key cannot resurrect
+  content. Different input under an existing key conflicts.
+- Withdrawal physically clears the payload and retains a minimal receipt.
+  Source/scope invalidation is checked on read/replay and in a bounded cleanup
+  pass on the existing worker's minute cadence, including import-only scopes.
+  Its failure is isolated from assessment cleanup. No second scheduler, generic
+  retention service or one-minute completion promise is introduced.
+- `/summaries/preliminary` accepts an explicit interest, local day, timezone and
+  optional publication id; tenant/workspace come from the current session. The
+  page labels preliminary, incomplete and not-Jev-assessed content, shows link
+  hosts and discards stale content on refresh, access denial or workspace change.
+  OpenAPI security uses the existing bearer transport without an explicit
+  authorization argument that could shadow the session interceptor.
+
+Transferred source: `6da90a9e48af044c61fde32d4e2babd8208f6508`; archive SHA-256
+`4a8684667e033c3a20691670cc1d749519ab15a0ebb6beaf3447a7adf9a0cebb`. All 95
+payload entries matched their manifest hashes and sizes, including seven daily
+drafts and the index. No production IDs, source revisions, private review
+snapshots or credentials were supplied by that archive. Unrelated GitHub Archive
+changes were excluded from the recovered delivery.
+
+### Current execution evidence
+
+- The six focused HTTP/policy suites passed 54 tests; three additional HTTP
+  authorization and cleanup/composition suites passed 20 tests. Token verification
+  and storage ports in the HTTP fixture are synthetic; this proves transport and
+  policy wiring, not production token issuance or database admission.
+- Flutter 3.41.9 / Dart 3.11.5 match the repository pin, and locked frontend
+  dependencies resolved. The initial Flutter invocation was stopped by automatic
+  review because SDK environment detection attempted a link-local metadata
+  request. Inspection of the exact SDK source established its supported `CI=true`
+  short circuit and `FLUTTER_SUPPRESS_ANALYTICS=true` no-op analytics path. The
+  version/dependency commands and pinned client generation then passed with both
+  settings, without accessing metadata. OpenAPI and the 98-operation mobile
+  contract match the generated clients. Full frontend analysis passed with no
+  issues; 18 feature tests, one loopback HTTP test and 27 app/routing/architecture
+  tests passed. The HTTP fixture uses synthetic responses, not production data.
+  Final session-change regressions and debug visual qualification remain pending.
+- The integrated TypeScript 7 typecheck passed with bounded compiler memory and
+  parallelism (`GOMEMLIMIT=512MiB`, `GOMAXPROCS=2`); neither checked paths nor
+  strictness changed. Typed ESLint passed all 75 changed code paths. Earlier
+  memory-exhausted compiler attempts are not PASS. Backend preliminary suites
+  passed 42 tests; the exact pool/factory inventory passed 78 tests without
+  raising connection budgets. Native PostgreSQL execution remains a CI gate.
+- On collection head `1373b868`, auxiliary image, TypeScript 7 and subscription
+  reproducibility workflows passed. The native outbox gate exposed a PostgreSQL
+  P2002 shape with a hidden key under RLS. The repair recognizes only the exact
+  redacted Prisma/driver shape, then requires a visible matching key in a fresh
+  transaction before replay. It never treats the redacted constraint as proof
+  of an idempotency collision. All 25 focused tests passed and independent review
+  approved the repair; a fresh exact-head native run is still required.
+- Candidate diagnostics: 216 release tests passed in a physical `/tmp` checkout;
+  one existing root-only ownership test was skipped. The initial shared-workspace
+  path failed its existing trust check because `/workspace` is writable by other
+  users. Neither trust validation nor permissions were changed to make it pass.

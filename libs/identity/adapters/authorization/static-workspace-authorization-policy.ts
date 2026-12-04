@@ -16,6 +16,8 @@ const allowedRolesByAction: Record<WorkspaceAction, readonly WorkspaceRole[]> = 
   'reader_summary_requests.create': ['owner', 'admin', 'member'],
   'reader_summary_topic_recommendations.decide': ['owner', 'admin'],
   'reader-summaries.read': ['owner', 'admin', 'member', 'viewer'],
+  'preliminary_publications.publish': ['owner', 'admin'],
+  'preliminary_publications.withdraw': ['owner', 'admin'],
   'delivery_attempts.read': ['owner', 'admin', 'member', 'viewer'],
   'delivery_attempts.retry': ['owner', 'admin', 'member'],
   'digest_schedules.create': ['owner', 'admin', 'member'],

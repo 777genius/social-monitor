@@ -55,6 +55,8 @@ export const POSTGRES_RUNTIME_CONNECTION_FACTORIES = {
     'libs/subscriptions/adapters/persistence/prisma/prisma-subscriptions-connection.ts',
   summary:
     'libs/summary/adapters/persistence/prisma/prisma-summary-connection.ts',
+  summaryRequest:
+    'libs/summary/adapters/composition/prisma-reader-summary-request-unit-of-work.ts',
   usage: 'libs/usage/adapters/persistence/prisma/prisma-usage-connection.ts',
 } as const;
 export type PostgresRuntimeConnectionFactoryId =
@@ -86,6 +88,7 @@ export const PRODUCTION_POSTGRES_RUNTIME_INVENTORY: readonly ProductionPostgresR
         'relevance',
         'subscriptions',
         'summary',
+        'summaryRequest',
         'delivery',
         'identity',
         'usage',
@@ -117,6 +120,7 @@ export const PRODUCTION_POSTGRES_RUNTIME_INVENTORY: readonly ProductionPostgresR
       auxiliaryConnections: 0,
       connectionFactories: [
         'summary',
+        'summaryRequest',
         'relevance', 'readerValue',
         'feed',
         'monitoring',

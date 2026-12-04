@@ -6,6 +6,7 @@ export const BOUNDED_POSTGRES_TEST_ONLY_FILES = new Set([
   'scripts/lib/reader-summary-first-publication-pg18-crash.spec-support.ts',
   'scripts/lib/reader-summary-first-publication-pg18.spec-support.ts',
   'scripts/lib/reader-summary-v3-migration-integration.spec.ts',
+  'scripts/lib/preliminary-publication-postgres-fixture.ts',
   'scripts/lib/reader-value-postgres-fixture.ts',
   'scripts/check-reader-summary-daily-execution-cursor-postgres.ts',
   'scripts/check-reader-summary-daily-delivery-c1-postgres.ts',
@@ -31,6 +32,7 @@ export const BOUNDED_POSTGRES_TEST_POOL_MAXIMUMS = new Map<
     [4],
   ],
   ['scripts/lib/reader-value-postgres-fixture.ts', [1, 2, 2]],
+  ['scripts/lib/preliminary-publication-postgres-fixture.ts', [2, 2]],
   ['scripts/lib/reader-summary-first-publication-pg18-crash.spec-support.ts', [1]],
   ['scripts/lib/reader-summary-first-publication-pg18.spec-support.ts', [4]],
   [
@@ -143,6 +145,8 @@ export const POSTGRES_DIRECT_CONSTRUCTION_INVENTORY = `
       scripts/import-rss-sep24-verified.ts:Pool
       scripts/lib/github-trending-durable-snapshot-reuse-postgres-fixture.ts:Pool
       scripts/lib/github-trending-durable-snapshot-reuse-postgres-fixture.ts:Pool
+      scripts/lib/preliminary-publication-postgres-fixture.ts:Pool
+      scripts/lib/preliminary-publication-postgres-fixture.ts:Pool
       scripts/lib/reader-summary-daily-canonical-recovery-v4-delivery-c1.ts:Pool
       scripts/lib/reader-summary-daily-canonical-recovery-v4-delivery-c1.ts:Pool
       scripts/lib/reader-summary-daily-canonical-recovery-v4-scan-terminal-repair-cli.ts:Pool

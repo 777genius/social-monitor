@@ -1,4 +1,11 @@
 import { ReaderPostsController } from "./reader-posts.controller";
+import { PreliminarySummaryPreviewController } from "./preliminary-summary-preview.controller";
+import { preliminarySummaryPreviewProviders } from "./preliminary-summary-preview.providers";
+import { preliminaryPublicationProviders } from "./preliminary-publication.providers";
+import { PreliminaryPublicationController } from "./preliminary-publication.controller";
+import { PreliminaryPublicationDayController } from "./preliminary-publication-day.controller";
+import { PreliminaryPublicationWriteController } from "./preliminary-publication-write.controller";
+import { PreliminaryPublicationWithdrawController } from "./preliminary-publication-withdraw.controller";
 import { readerPostsProviders } from "./reader-posts.providers";
 import { Module } from "@nestjs/common";
 import { runWithTenantDatabaseAccess } from "@social-monitor/platform-persistence";
@@ -126,6 +133,11 @@ import { SummaryController } from "./summary.controller";
     RelevanceRestModule,
   ],
   controllers: [
+    PreliminarySummaryPreviewController,
+    PreliminaryPublicationController,
+    PreliminaryPublicationDayController,
+    PreliminaryPublicationWriteController,
+    PreliminaryPublicationWithdrawController,
     ReaderPostsController,
     ReaderSummaryWeeklyProjectionController,
     ReaderSummaryController,
@@ -139,6 +151,8 @@ import { SummaryController } from "./summary.controller";
     SummaryRequestController,
   ],
   providers: [
+    ...preliminarySummaryPreviewProviders,
+    ...preliminaryPublicationProviders,
     ...readerPostsProviders,
     summaryPersistenceModeProvider,
     summaryJobQueueModeProvider,

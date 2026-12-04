@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 
 import { Pool, type PoolClient } from "pg";
 
+import { checkPreliminaryPublications } from "./lib/preliminary-publication-postgres-checks";
+
 import {
   applyOrderedReaderSummaryMigrations,
   assertReaderSummaryMigrationDatabaseMatchesSchema,
@@ -99,6 +101,8 @@ async function main(): Promise<void> {
     );
     assertReaderSummaryMigrationDatabaseMatchesSchema(targetDatabaseUrl);
     await assertRlsContract();
+    await checkPreliminaryPublications({ adminDatabaseUrl: targetDatabaseUrl, runtimeDatabaseUrl: runtimeUrl,
+      systemRuntimeDatabaseUrl: systemRuntimeUrl });
   } finally {
     removeReaderSummaryPublicationMigrationWorkspace(workspace);
     await dropPublicationFixtureDatabaseAndRoles({

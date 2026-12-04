@@ -1098,6 +1098,47 @@ model ReaderSummaryNewInputRefreshReconciliationCounters {
   @@map("reader_summary_new_input_refresh_reconciliation_counters")
 }
 
+// Editorial imports deliberately do not relate to generated summary jobs/artifacts.
+model ReaderPreliminaryPublication {
+  id              String    @id @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  workspaceId     String    @map("workspace_id") @db.Uuid
+  interestId      String    @map("interest_id") @db.Uuid
+  actorId         String    @map("actor_id") @db.Uuid
+  localDay        DateTime  @map("local_day") @db.Date
+  timezone        String
+  periodStartedAt DateTime  @map("period_started_at") @db.Timestamptz(6)
+  periodEndedAt   DateTime  @map("period_ended_at") @db.Timestamptz(6)
+  idempotencyKey  String    @map("idempotency_key")
+  editionDigest   String    @map("edition_digest") @db.Char(64)
+  edition         Json?
+  acceptedAt      DateTime  @default(dbgenerated("clock_timestamp()")) @map("accepted_at") @db.Timestamptz(6)
+  status          String    @default("active")
+  withdrawnAt     DateTime? @map("withdrawn_at") @db.Timestamptz(6)
+  withdrawalReason String?  @map("withdrawal_reason")
+  auditId         String    @unique @map("audit_id") @db.Uuid
+  sources         ReaderPreliminaryPublicationSource[]
+
+  @@unique([tenantId, workspaceId, id], map: "reader_preliminary_publications_scope_key")
+  @@unique([tenantId, workspaceId, interestId, actorId, idempotencyKey], map: "reader_preliminary_publications_idempotency_key")
+  @@map("reader_preliminary_publications")
+}
+
+model ReaderPreliminaryPublicationSource {
+  tenantId             String @map("tenant_id") @db.Uuid
+  workspaceId          String @map("workspace_id") @db.Uuid
+  publicationId        String @map("publication_id") @db.Uuid
+  feedItemId           String @map("feed_item_id") @db.Uuid
+  sourceItemId         String @map("source_item_id") @db.Uuid
+  sourceBindingId      String @map("source_binding_id") @db.Uuid
+  sourceRevisionSha256 String @map("source_revision_sha256") @db.Char(64)
+  publication ReaderPreliminaryPublication @relation(fields: [tenantId, workspaceId, publicationId], references: [tenantId, workspaceId, id], onDelete: Cascade, onUpdate: NoAction, map: "reader_preliminary_sources_publication_fkey")
+
+  @@id([tenantId, workspaceId, publicationId, feedItemId])
+  @@index([tenantId, workspaceId, sourceItemId], map: "reader_preliminary_sources_source")
+  @@map("reader_preliminary_publication_sources")
+}
+
 model ReaderSummaryPublication {
   id                      String                        @id @db.Uuid
   tenantId                String                        @map("tenant_id") @db.Uuid

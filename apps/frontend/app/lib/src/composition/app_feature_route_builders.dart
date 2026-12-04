@@ -8,6 +8,8 @@ import 'package:social_monitor_sources/social_monitor_sources.dart';
 import 'package:social_monitor_summaries/social_monitor_summaries.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../routing/app_shell_page.dart';
+import '../routing/preliminary_summary_route.dart';
 import 'app_demo_feature_builders.dart';
 import 'app_runtime.dart';
 import 'app_theme_mode_controller.dart';
@@ -206,7 +208,9 @@ AppRouteWidgetBuilder summariesFeatureBuilder({
   required AppRuntimeController runtimeController,
 }) {
   if (useDemoRoutes) {
-    return (context, uri) => SummariesFeatureRoute();
+    return (context, uri) => uri.path == PreliminarySummaryRoute.contract.path
+        ? const RuntimeUnavailableFeaturePage(title: 'Preliminary summaries')
+        : SummariesFeatureRoute();
   }
 
   return (context, uri) {
@@ -215,6 +219,28 @@ AppRouteWidgetBuilder summariesFeatureBuilder({
     final generatedApiRuntime = runtime.generatedApiRuntime;
     final capability = runtime.capabilities.capability('summaries');
     if (scope != null && generatedApiRuntime != null && capability.isEnabled) {
+      if (uri.path == PreliminarySummaryRoute.contract.path) {
+        final address = PreliminarySummaryRoute.tryParse(uri);
+        if (address == null) {
+          return const UnknownRoutePage(location: '/summaries/preliminary');
+        }
+        return PreliminarySummariesFeatureRoute.generatedApi(
+          key: ValueKey((
+            runtime.session.userId,
+            runtime.session.userRole,
+            runtime.workspace.workspaceRole,
+          )),
+          generatedApiRuntime: generatedApiRuntime,
+          scope: scope,
+          interestId: address.interestId,
+          localDay: address.localDay,
+          timezone: address.timezone,
+          publicationId: address.publicationId,
+          onOpenReaderSource: (uri) async {
+            await _openFeedSource(uri);
+          },
+        );
+      }
       if (runtime.isGuest) {
         final summaryId = uri.pathSegments.length > 1
             ? uri.pathSegments.last.trim()

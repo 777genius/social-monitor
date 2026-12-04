@@ -17,6 +17,12 @@ const conflict = {
   code: 'P2002',
   meta: { modelName: 'ReaderSummaryJob', target: ['tenant_id', 'idempotency_key'] },
 };
+const redactedConflict = {
+  code: 'P2002',
+  meta: { modelName: 'ReaderSummaryJob', driverAdapterError: {
+    cause: { originalCode: '23505', kind: 'UniqueConstraintViolation', constraint: undefined },
+  } },
+};
 const replay = { ok: true, value: { created: false, readerSummaryJobId: 'TEST-winner' } };
 const fixture = (strategy: 'legacy_v2' | 'jev_primary_v3' = 'jev_primary_v3') => {
   const execute = jest.fn();
@@ -40,7 +46,8 @@ const scopedFixture = (initialStrategy: ReaderSummarySelectionStrategy = 'jev_pr
     execute: operation => operation({ jobs, queue, quota }),
     close: async () => undefined,
   };
-  return { jobs, save, queue, quota,
+  const execute = jest.spyOn(unitOfWork, 'execute');
+  return { jobs, save, queue, quota, execute,
     setStrategy: (value: ReaderSummarySelectionStrategy) => { strategy = value; },
     request: new TransactionalReaderSummaryRequest(unitOfWork,
       { generate: () => 'TEST-accepted' }, new FixedClock(new Date('2026-12-04T00:00:00Z')),
@@ -75,10 +82,49 @@ describe('transactional reader summary reconciliation', () => {
   });
 
   it.each([
+    { changed: {}, replayed: true },
+    { changed: { workspaceId: workspaceId('TEST-other-workspace') }, replayed: false },
+    { changed: { scope: { type: 'interest' as const, interestId: 'TEST-other-interest' } }, replayed: false },
+    { changed: { userId: 'TEST-other-user' }, replayed: false },
+  ])('checks the scoped key and exact request after redacted PG uniqueness: %j', async ({ changed, replayed }) => {
+    const f = scopedFixture();
+    await f.request.execute(command);
+    f.execute.mockClear(); f.save.mockClear(); f.queue.enqueue.mockClear();
+    f.queue.canAccept.mockClear(); f.quota.reserveSummaryJob.mockClear();
+    const find = jest.spyOn(f.jobs, 'findByIdempotencyKey');
+    f.execute.mockRejectedValueOnce(redactedConflict);
+    const result = await f.request.execute({ ...command, ...changed });
+    expect(find).toHaveBeenCalledWith({ tenantId: command.tenantId,
+      workspaceId: changed.workspaceId ?? command.workspaceId, idempotencyKey: command.idempotencyKey });
+    expect(result).toMatchObject(replayed
+      ? { ok: true, value: { created: false, readerSummaryJobId: 'TEST-accepted' } }
+      : { ok: false, error: { code: 'operation.conflict' } });
+    if (!replayed) expect(JSON.stringify(result)).not.toContain('TEST-accepted');
+    expect(f.execute).toHaveBeenCalledTimes(2);
+    expect(f.save).not.toHaveBeenCalled();
+    expect(f.quota.reserveSummaryJob).not.toHaveBeenCalled();
+    expect(f.queue.canAccept).not.toHaveBeenCalled();
+    expect(f.queue.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('does not create a replacement after a redacted uniqueness error without a visible scoped key', async () => {
+    const f = scopedFixture();
+    f.execute.mockRejectedValueOnce(redactedConflict);
+    await expect(f.request.execute(command)).resolves.toMatchObject({
+      ok: false, error: { code: 'operation.conflict' },
+    });
+    expect(f.save).not.toHaveBeenCalled();
+    expect(f.quota.reserveSummaryJob).not.toHaveBeenCalled();
+    expect(f.queue.enqueue).not.toHaveBeenCalled();
+  });
+
+  it.each([
     new Error('TEST lost commit acknowledgement'),
     { code: 'P2002', meta: { modelName: 'ReaderSummaryJob', target: ['id'] } },
     { code: 'P2002', meta: { modelName: 'UsageQuotaBucket', target: ['bucket_key'] } },
     { code: 'P2002', meta: { target: ['unknown'] } },
+    { code: 'P2002', meta: { modelName: 'ReaderSummaryJob' } },
+    { ...redactedConflict, meta: { ...redactedConflict.meta, modelName: 'UsageQuotaBucket' } },
   ])('does not retry an uncertain acknowledgement or unrelated constraint', async (error) => {
     const f = fixture();
     f.execute.mockRejectedValue(error);
