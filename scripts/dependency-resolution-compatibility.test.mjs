@@ -185,7 +185,7 @@ test('TypeScript ESLint default-project matching includes dotfiles and excludes 
   );
 });
 
-test('Istanbul retains legacy glob and brace matching in synchronous and asynchronous discovery', async (t) => {
+test('Istanbul retains glob and brace matching in synchronous and asynchronous discovery', async (t) => {
   const directory = await createFixture(t);
   await writeFiles(directory, {
     'src/alpha.js': 'module.exports = 1;\n',
@@ -217,8 +217,8 @@ test('Istanbul retains legacy glob and brace matching in synchronous and asynchr
   assert.deepEqual(normalize(await exclude.glob()), expected);
 
   const globRequire = createRequire(excludeRequire.resolve('glob'));
-  const minimatchRequire = createRequire(globRequire.resolve('minimatch'));
-  assert.equal(excludeRequire('glob/package.json').version, '7.2.3');
-  assert.match(globRequire('minimatch/package.json').version, /^3\./);
-  assert.equal(minimatchRequire('brace-expansion/package.json').version, '1.1.22');
+  assert.equal(instrumentationRequire('test-exclude/package.json').version, '7.0.2');
+  assert.equal(excludeRequire('glob/package.json').version, '14.0.7');
+  assert.match(excludeRequire('minimatch/package.json').version, /^11\./);
+  assert.match(globRequire('minimatch/package.json').version, /^11\./);
 });
