@@ -163,8 +163,10 @@ describe("RssSourceProvider", () => {
       JSON.stringify({
         etag: '"fixture-rss-etag"',
         lastModified: "Fri, 05 Jun 2026 10:02:00 GMT",
+        coverageUnknown: true,
       }),
     );
+    expect(result.collection).toEqual({ complete: false, backfillPending: false });
     expect(result.warnings).toEqual([
       "Some RSS items had no GUID; canonical URL fallback was used.",
     ]);
@@ -209,8 +211,10 @@ describe("RssSourceProvider", () => {
       JSON.stringify({
         etag: '"fixture-rss-etag"',
         lastModified: "Fri, 05 Jun 2026 10:02:00 GMT",
+        coverageUnknown: true,
       }),
     );
+    expect(result.collection).toEqual({ complete: false, backfillPending: false });
   });
 
   it("uses source config maxItems to cap feed reads", async () => {

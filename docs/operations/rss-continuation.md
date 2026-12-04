@@ -11,16 +11,16 @@ next request is unconditional and skips those revisions before selecting its
 next page. Deduplication still uses publication identity, so conflicting duplicate
 GUIDs cannot spend multiple page slots. An edit to an already consumed GUID is
 delivered before the new document validator is committed. Undated/unusable
-entries cannot trap the scan on the same prefix. A global multi-feed limit marks only returned or deliberately
-filtered entries consumed. Feeds without HTTP validators retain their consumed
-identities while another feed still has pending work.
+entries cannot trap the scan on the same prefix. A global multi-feed limit marks
+only returned or deliberately filtered entries consumed. Feeds without HTTP
+validators retain their consumed revisions while another feed still has pending work.
 
 The age cutoff is calculated from full documents before slicing and retained
-across pending passes. Reordering is safe because continuation uses identities,
-not offsets. Feed insertion, removal or content revision during continuation keeps coverage
-unknown, including later 304 responses. Parser rejections and unusable entries
-also retain incomplete evidence in both pending and drained cursors. The code cannot retrieve entries an upstream
-publisher has removed. A drained response does not prove historical upstream
+across pending passes. Reordering is safe because continuation uses publication
+revisions, not offsets. Feed insertion, removal or content revision during
+continuation keeps coverage unknown, including later 304 responses. Parser
+rejections and unusable entries also retain incomplete evidence in both pending
+and drained cursors. The code cannot retrieve entries an upstream publisher has removed. A drained response does not prove historical upstream
 completeness.
 
 Resources are bounded by the existing 5 MiB HTTP response limit and 100-item
