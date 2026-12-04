@@ -184,11 +184,15 @@ export async function run(o: Options): Promise<Row> {
       timeout: Math.min(timeout, deadline - Date.now()), maxBuffer: 4_000_000 });
     if ((r.error || (!allowed && r.status !== 0)) && !commandFailureRecorded) {
       commandFailureRecorded = true;
-      // This isolated TEST has synthetic data only. Retain bounded stderr in
-      // its private directory, without recording arguments, env or SQL input.
-      writeFileSync(path.join(root, 'command-failure.json'), JSON.stringify({ program,
-        status: r.status, signal: r.signal, error: r.error?.name ?? null,
-        stderr: (r.stderr ?? '').slice(0, 2000) }) + '\n', { flag: 'wx', mode: 0o600 });
+      try {
+        // This isolated TEST has synthetic data only. Retain bounded stderr in
+        // its private directory, without recording arguments, env or SQL input.
+        writeFileSync(path.join(root, 'command-failure.json'), JSON.stringify({ program,
+          status: r.status, signal: r.signal, error: r.error?.name ?? null,
+          stderr: (r.stderr ?? '').slice(0, 2000) }) + '\n', { flag: 'wx', mode: 0o600 });
+      } catch {
+        // A diagnostic write cannot replace the command failure below.
+      }
     }
     need(!r.error && (allowed || r.status === 0), 'test-command-failed');
     return { code: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
@@ -385,22 +389,28 @@ export async function run(o: Options): Promise<Row> {
     const imageBinding = (m: OldManifest): Row => 'provenance' in m
       ? { sha: m.sha, source_tree: m.source_tree, provenance: m.provenance, image_id: m.image_id }
       : { sha: m.sha, ci_run_id: m.ci_run_id, image_id: m.image_id };
-    const observed = execute('python3', ['-I', '-B', helper], JSON.stringify({ docker_host: host, daemon_id: daemonId,
-      nonce, network: { id: network.id, name: network.name }, postgres: { id: pg.id, name: pg.name, image_id: pg.image },
-      system_id: systemId, old: imageBinding(old), target: imageBinding(target), workers, environment: workerEnvironment,
-      test_code: { source_sha: code.source_sha, files: code.files } }), true, 300_000);
-    const workerFailure = observed.stderr.match(/^image-worker-TEST: ([a-z-]{1,64})\n$/)?.[1];
-    if (observed.code !== 0) for (const [index, w] of workers.entries()) {
-      const ownedWorker = resources.find(r => r.id === w.id);
-      need(ownedWorker, 'worker-container-binding'); inspect(ownedWorker);
-      const logs = docker(['logs', '--tail', '100', String(w.id)], '', true);
-      // Preserve only these owned synthetic workers' bounded streams before
-      // cleanup, without changing the production observer's strict failure.
-      writeFileSync(path.join(root, `worker-${index}-failure.json`), JSON.stringify({
-        status: logs.code, stdout: logs.stdout.slice(-3000), stderr: logs.stderr.slice(-3000),
-      }) + '\n', { flag: 'wx', mode: 0o600 });
+    let observed: Result;
+    try {
+      observed = execute('python3', ['-I', '-B', helper], JSON.stringify({ docker_host: host, daemon_id: daemonId,
+        nonce, network: { id: network.id, name: network.name }, postgres: { id: pg.id, name: pg.name, image_id: pg.image },
+        system_id: systemId, old: imageBinding(old), target: imageBinding(target), workers, environment: workerEnvironment,
+        test_code: { source_sha: code.source_sha, files: code.files } }), true, 300_000);
+      const workerFailure = observed.stderr.match(/^image-worker-TEST: ([a-z-]{1,64})\n$/)?.[1];
+      need(observed.code === 0, workerFailure ?? 'worker-native-observation');
+    } catch (original) {
+      for (const [index, w] of workers.entries()) try {
+        const ownedWorker = resources.find(r => r.id === w.id);
+        need(ownedWorker, 'worker-container-binding'); inspect(ownedWorker);
+        const logs = docker(['logs', '--tail', '100', String(w.id)], '', true);
+        // Retain only owned synthetic workers' bounded streams before cleanup.
+        writeFileSync(path.join(root, `worker-${index}-failure.json`), JSON.stringify({
+          status: logs.code, stdout: logs.stdout.slice(-3000), stderr: logs.stderr.slice(-3000),
+        }) + '\n', { flag: 'wx', mode: 0o600 });
+      } catch {
+        // Best-effort diagnostics preserve the original failure and cleanup budget.
+      }
+      throw original;
     }
-    need(observed.code === 0, workerFailure ?? 'worker-native-observation');
     worker = JSON.parse(observed.stdout);
     need(same(workerProof(worker, old, target, code), workers.map(w => w.id)), 'worker-container-binding');
     need(historyNow(target) === after, 'worker-schema-changed'); passed.push(cases[6]);
