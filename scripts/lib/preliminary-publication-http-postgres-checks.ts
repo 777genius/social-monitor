@@ -37,6 +37,7 @@ export async function checkPreliminaryPublicationHttp(f: PreliminaryNativeFixtur
   // Same process owner and registry: one more lease, never a second API pool.
   const identity = await PrismaIdentityConnection.create(defaultPostgresRuntimePoolConfig(runtimeDatabaseUrl, "api-gateway"));
   let app: INestApplication | undefined;
+  const failures: unknown[] = [];
   try {
     assert.deepEqual(getPostgresRuntimePoolDiagnostics(), { ...baseline, activeConnectionLeases: baseline.activeConnectionLeases + 1 });
     const verifier: UserAccessTokenVerifierPort = { verify: async token => {
@@ -62,12 +63,16 @@ export async function checkPreliminaryPublicationHttp(f: PreliminaryNativeFixtur
     app.useGlobalFilters(new DomainErrorFilter());
     await app.init();
     await lifecycle(app, f, source);
-  } finally {
-    const results = await Promise.allSettled([app?.close(), identity.close()]);
-    const failures = results.filter(result => result.status === "rejected").map(result => result.reason);
-    if (failures.length) throw new AggregateError(failures, "Preliminary HTTP fixture cleanup failed");
+  } catch (error) { failures.push(error); }
+  const results = await Promise.allSettled([
+    Promise.resolve().then(() => app?.close()), Promise.resolve().then(() => identity.close()),
+  ]);
+  for (const result of results) if (result.status === "rejected") failures.push(result.reason);
+  try {
     assert.deepEqual(getPostgresRuntimePoolDiagnostics(), baseline, "HTTP smoke releases its lease without closing the shared API pool");
-  }
+  } catch (error) { failures.push(error); }
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures, "Preliminary HTTP fixture and cleanup failed");
   console.log("Preliminary publication HTTP/native PostgreSQL capture, preview, replay, reconciliation, read and withdrawal OK");
 }
 
