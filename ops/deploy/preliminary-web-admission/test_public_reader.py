@@ -34,6 +34,13 @@ server {
 
 
 class PublicReaderTransformTests(unittest.TestCase):
+    def test_comment_only_bearer_and_backup_checksum_bait_are_not_effective(self):
+        bearer = b'proxy_set_header Authorization "Bearer synthetic-public-reader";'
+        with self.assertRaisesRegex(Refusal, 'public-reader-existing-bearer'):
+            transform(FIXTURE.replace(bearer, b'# ' + bearer))
+        backup = (f'test "$(sha256sum /etc/nginx/conf.d/default.conf.backup)" = {"a" * 64} # $(sha256sum /etc/nginx/conf.d/default.conf)\n').encode()
+        self.assertEqual(retarget_config_guard(backup, 'a' * 64, 'c' * 64), backup)
+
     def test_public_bearer_cloned_admin_and_old_reader_bytes_unchanged(self):
         changed = transform(FIXTURE)
         a, b = server_span(FIXTURE.decode(), 'admin.social-monitor.app')

@@ -140,3 +140,32 @@ package nginx=1.24.0-2ubuntu7.21 amd64, SHA256
 Production currently reports nginx1.29.8. Separate native private-Docker QA checks
 normal Compose same-image/runtime/three-root recreation; neither test replaces
 live interface verification.
+
+### Recovery of an interrupted pre-effect source write
+
+An owned `write_fd` interruption can leave a managed source truncated. Ordinary
+read-only reconciliation and post-effect restoration still reject unknown bytes.
+A separate explicit `recover.py --restore-pre-effect-sources --manifest … --output …`
+repairs only this pre-effect case: the original durable prepare intent and pinned
+original/candidate backups must exist; no activation, restoration or earlier
+source-repair intent may exist. The same original frontend process and original
+active Basic bytes must remain. Root custody, modes and exact original inodes are
+rechecked. Only exact retained bytes or a prefix of the retained original or
+candidate write is recognized; unrelated content refuses. Original fragments are
+backed up privately before the source-only intent and writes. Completion requires
+`nginx -t`, unchanged runtime and original active credentials. No reload or
+recreation is issued. A failed/interrupted source repair remains explicit
+reconciliation; it is never replayed automatically.
+
+A failed restoration preparation may be retried explicitly only after its
+compensation record proves the exact previous sources, frontend and active Basic
+state were restored and validated. Each attempt retains a separate numbered
+intent/audit, with at most ten preparation attempts. Once `restore-intent.json`
+exists, no preparation or recreation retry is allowed. Successful restoration
+uses the same bounded read-only readiness observer, recognizing the retained
+candidate Basic digest while waiting for the original digest; hard drift refuses.
+
+After an owned Compose timeout, cleanup keeps the existing release flock until
+the issuer is actually reaped, including after a final wait timeout or interrupted
+cleanup. Timeout/interruption remains unknown and never becomes a successful
+availability effect merely because the issuer later exits.

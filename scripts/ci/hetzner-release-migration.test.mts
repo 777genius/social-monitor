@@ -63,6 +63,35 @@ test('activation continuation is observed without retry; terminal proof uses exi
   assert.equal(checked,true);
 });
 
+test('both activation and rollback distinguish explicit continuation from validated terminal receipts', async () => {
+  for (const action of ['migration-activate', 'migration-rollback'] as const) {
+    for (const phase of ['draining', 'starting']) {
+      let calls = 0;
+      const raw = { phase, sha, ci_run_id: run };
+      const receipt = await M.executeMigration(async () => {
+        calls++; return { code: 0, stdout: Buffer.from(JSON.stringify(raw)) };
+      }, action, sha, run, async () => {}, terminal);
+      assert.deepEqual(receipt, raw);
+      assert.deepEqual(M.migrationObservation(action, sha, run, receipt), {
+        phase: 'migration-continuation-required', action, sha, ci_run_id: run,
+        next_action: action, continuation: 'explicit-same-action-same-sha-same-run',
+      });
+      assert.equal(calls, 1);
+    }
+    const outcome = action === 'migration-activate' ? 'activated' : 'rolled-back';
+    let validated = 0;
+    const receipt = await M.executeMigration(async () => ({ code: 0, stdout: Buffer.from(JSON.stringify({
+      schema: 'social-monitor-cohort-release-receipt-v1', sha, ci_run_id: run, outcome,
+    })) }), action, sha, run, async () => {}, (_raw, actual) => { assert.equal(actual, outcome); validated++; });
+    assert.equal(validated, 1);
+    assert.equal(M.migrationObservation(action, sha, run, receipt).phase, 'migration-terminal');
+    let calls = 0;
+    await assert.rejects(M.executeMigration(async () => { calls++; throw Error('lost'); },
+      action, sha, run, async () => {}, terminal), /migration-reconciliation-required/);
+    assert.equal(calls, 1);
+  }
+});
+
 test('migration recovery transport allows only original journal recovery effects and no payload', async () => {
   const calls: string[] = [];
   const transport = M.migrationRecoveryTransport(sha, run, async wire => { calls.push(wire); return {code:0,stdout:Buffer.from('{}')}; });
@@ -76,7 +105,7 @@ test('migration recovery transport allows only original journal recovery effects
 });
 
 test('actual recovery CLI uses retained pair with no CI/artifact requests, candidate receive or auth lease', async () => {
-  const { mkdtemp, mkdir, writeFile, rm } = await import('node:fs/promises');
+  const { mkdtemp, mkdir, writeFile, readFile, rm } = await import('node:fs/promises');
   const { realpathSync } = await import('node:fs');
   const { homedir } = await import('node:os');
   const { join } = await import('node:path');
@@ -87,6 +116,8 @@ test('actual recovery CLI uses retained pair with no CI/artifact requests, candi
   const original = cp.spawn;
   const root = await mkdtemp(join(realpathSync(homedir()), '.TEST-sm-migration-recovery-'));
   const calls: string[] = [];
+  let rollbackReply = 'migrated-unstarted';
+  const oldOutput = process.env.GITHUB_OUTPUT, oldSummary = process.env.GITHUB_STEP_SUMMARY;
   try {
     cp.spawn = ((program: string, args: readonly string[]) => {
       assert.equal(program, '/usr/bin/ssh', 'no GitHub CI, artifact downloader or other subprocess may run');
@@ -96,26 +127,52 @@ test('actual recovery CLI uses retained pair with no CI/artifact requests, candi
       Object.assign(child, { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill() { throw Error('unexpected kill'); } });
       setImmediate(() => {
         const phase = wire.startsWith('cohort-migration-recover ') ? 'migrated'
-          : wire.startsWith('cohort-migration-cancel ') ? 'cancelled' : 'migrated-unstarted';
-        child.stdout!.emit('data', Buffer.from(JSON.stringify({phase}))); child.emit('close', 0);
+          : wire.startsWith('cohort-migration-cancel ') ? 'cancelled' : rollbackReply;
+        child.stdout!.emit('data', Buffer.from(JSON.stringify(['draining', 'starting'].includes(phase)
+          ? {phase,sha,ci_run_id:run} : {phase}))); child.emit('close', phase === 'unknown' ? 255 : 0);
       });
       return child;
     }) as typeof original;
     syncBuiltinESMExports();
-    for (const action of ['migration-recover', 'migration-cancel', 'migration-rollback']) {
-      const runRoot = join(root, action); await mkdir(runRoot, {mode:0o700});
+    for (const [index, action] of ['migration-recover', 'migration-cancel', 'migration-rollback',
+      'migration-rollback', 'migration-rollback', 'migration-rollback'].entries()) {
+      rollbackReply = index === 3 ? 'draining' : index === 4 ? 'starting' : index === 5 ? 'unknown' : 'migrated-unstarted';
+      const runRoot = join(root, `${action}-${index}`); await mkdir(runRoot, {mode:0o700});
       const privatePath = join(runRoot, 'hetzner-private-test'); await mkdir(privatePath, {mode:0o700});
       const eventPath = join(runRoot, 'event.json');
+      process.env.GITHUB_OUTPUT = join(runRoot, 'output.txt');
+      process.env.GITHUB_STEP_SUMMARY = join(runRoot, 'summary.txt');
+      await writeFile(process.env.GITHUB_OUTPUT, ''); await writeFile(process.env.GITHUB_STEP_SUMMARY, '');
       await writeFile(eventPath, JSON.stringify({repository:{full_name:A.REPOSITORY},inputs:{action,ci_run_id:run,rollback_sha:sha}}));
-      await O.main(['recover'], {GITHUB_JOB:'recover',GITHUB_EVENT_PATH:eventPath,GITHUB_EVENT_NAME:'workflow_dispatch',
+      const invoke = () => O.main(['recover'], {GITHUB_JOB:'recover',GITHUB_EVENT_PATH:eventPath,GITHUB_EVENT_NAME:'workflow_dispatch',
         GITHUB_ACTOR:'777genius',GITHUB_REPOSITORY:A.REPOSITORY,GITHUB_REF:'refs/heads/main',
         HETZNER_RELEASE_MODE:'manual',TRUSTED_MAIN:'b'.repeat(40),RUNNER_TEMP:runRoot,
         HETZNER_PRIVATE_DIRECTORY:privatePath,HETZNER_HOST:'fixture.invalid',HETZNER_PORT:'22',
         HETZNER_PRIVATE_KEY:'synthetic-test-fixture',HETZNER_KNOWN_HOSTS:'synthetic-test-fixture'});
+      if (index === 5) await assert.rejects(invoke(), /migration-reconciliation-required/);
+      else await invoke();
+      const journal = (await readFile(join(runRoot, 'hetzner-receipts-recover', 'receipt.jsonl'), 'utf8'))
+        .trim().split('\n').map(line => JSON.parse(line));
+      if (index === 3 || index === 4) {
+        assert.equal(journal.at(-1).phase, 'migration-continuation-required');
+        assert.equal(journal.at(-1).next_action, action);
+        assert.equal(journal.at(-1).sha, sha); assert.equal(journal.at(-1).ci_run_id, run);
+        const output = await readFile(process.env.GITHUB_OUTPUT!, 'utf8');
+        assert.match(output, /^phase=migration-continuation-required$/mu);
+        assert.match(output, /^next_action=migration-rollback$/mu);
+        assert.match(output, new RegExp(`^sha=${sha}$`, 'mu'));
+        assert.match(output, new RegExp(`^ci_run_id=${run}$`, 'mu'));
+        assert.match(await readFile(process.env.GITHUB_STEP_SUMMARY!, 'utf8'), /explicitly dispatch the same action.*no automatic retry/u);
+      }
+      if (index === 5) assert.equal(journal.at(-1).phase, 'migration-unknown');
     }
-    assert.deepEqual(calls, ['recover','cancel','rollback'].map(verb=>`cohort-migration-${verb} ${sha} ${run}`));
+    assert.deepEqual(calls, ['recover','cancel','rollback','rollback','rollback','rollback']
+      .map(verb=>`cohort-migration-${verb} ${sha} ${run}`));
   } finally {
-    cp.spawn=original; syncBuiltinESMExports(); await rm(root,{recursive:true,force:true});
+    cp.spawn=original; syncBuiltinESMExports();
+    if (oldOutput === undefined) delete process.env.GITHUB_OUTPUT; else process.env.GITHUB_OUTPUT = oldOutput;
+    if (oldSummary === undefined) delete process.env.GITHUB_STEP_SUMMARY; else process.env.GITHUB_STEP_SUMMARY = oldSummary;
+    await rm(root,{recursive:true,force:true});
   }
 });
 

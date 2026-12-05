@@ -1,9 +1,9 @@
 """Retarget exact retained bootstrap digest comparisons; preserve all other bytes."""
 import re
-from admission import require
+from admission import ACTIVE_BASIC_FILE, require
 
 BASIC_SOURCE = '/run/secrets/admin.htpasswd'
-BASIC_ACTIVE = '/etc/nginx/auth/admin.htpasswd'
+BASIC_ACTIVE = ACTIVE_BASIC_FILE
 CONFIG_ACTIVE = '/etc/nginx/conf.d/default.conf'
 
 
@@ -20,6 +20,12 @@ def logical_records(text):
     require(not pending, 'bootstrap-incomplete-continuation')
 
 
+def checksum_operand(body, reference):
+    operand = re.escape(reference)
+    quoted = '(?:"' + operand + '"|\'' + operand + '\'|' + operand + ')'
+    return re.search(r'^\s*test\s+"\$\(\s*(?:/usr/bin/)?sha256sum\s+(?:--\s+)?' + quoted + r'(?=\s*(?:[|);]|$))', body) is not None
+
+
 def retarget(original, basic_before, basic_after, config_before, config_after):
     text = original.decode('utf-8')
     records = list(logical_records(text))
@@ -33,7 +39,7 @@ def retarget(original, basic_before, basic_after, config_before, config_after):
     for reference, before, after, required in ((BASIC_SOURCE, basic_before, basic_after, True),
                                               (CONFIG_ACTIVE, config_before, config_after, False)):
         guards = [(a, b, body) for a, b, body in records if not body.lstrip().startswith('#')
-                  and 'sha256sum ' in body and reference in body]
+                  and checksum_operand(body, reference)]
         require(len(guards) == 1 if required else len(guards) <= 1, 'bootstrap-digest-guard-count')
         for a, b, body in guards:
             require('test ' in body and ' = ' in body, 'bootstrap-digest-comparison')

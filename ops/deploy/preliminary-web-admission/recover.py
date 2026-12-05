@@ -61,6 +61,84 @@ def issuer_closed(output, phase):
     require(frontend.process_start(issuer['pid']) != issuer['startTicks'], 'recovery-original-issuer-still-present')
 
 
+def source_hashes(contents):
+    return {name: digest(data) for name, data in contents.items()}
+
+
+def restore_preparation(output, current, observed, active):
+    """Only a fully compensated previous preparation permits an explicit retry."""
+    for attempt in range(1, 11):
+        stem = 'restore-prepare' if attempt == 1 else f'restore-prepare-{attempt}'
+        intent = output / (stem + '-intent.json')
+        if not intent.exists():
+            exclusive(intent, json.dumps({'status': 'restore-retained-sources-before-validation',
+                                          'sources': source_hashes(current)}).encode())
+            return stem
+        require((output / (stem + '-compensated.json')).exists(), 'restore-preparation-not-compensated-reconcile-only')
+        expected = {'intentSha256': digest(private_bytes(intent)), 'sources': source_hashes(current),
+                    'frontend': observed, 'activeBasic': active, 'status': 'compensation-completed-no-availability-effect'}
+        require(json.loads(private_bytes(output / (stem + '-compensated.json'))) == expected,
+                'restore-preparation-not-compensated-reconcile-only')
+    raise Refusal('restore-preparation-retry-limit')
+
+
+def open_source_fragment(spec):
+    """The ordinary managed-file custody, without trusting its interrupted bytes."""
+    path = Path(spec['path']); private_ancestry(path.parent)
+    fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info, named = os.fstat(fd), path.lstat()
+        require(stat.S_ISREG(info.st_mode) and stat.S_ISREG(named.st_mode)
+                and info.st_uid == 0 and info.st_nlink == 1
+                and stat.S_IMODE(info.st_mode) == spec['mode'] and not info.st_mode & 0o022
+                and [info.st_dev, info.st_ino] == spec['identity']
+                and (named.st_dev, named.st_ino) == (info.st_dev, info.st_ino), 'source-restore-file-custody')
+        data = os.read(fd, 1048577)
+        require(len(data) <= 1048576, 'source-restore-file-size')
+        return fd, data
+    except BaseException:
+        os.close(fd); raise
+
+
+def restore_pre_effect_sources(manifest, output):
+    """Explicit source-only repair of a proven interrupted pre-effect write."""
+    check_target(manifest); private_ancestry(output)
+    old, new = retained(manifest, output)
+    lock, _ = open_pinned(manifest['lock'])
+    descriptors, fragments = {}, {}
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        require(json.loads(private_bytes(output / 'prepare-intent.json')) ==
+                {'status': 'write-candidate-sources-before-nginx-validation'}, 'source-restore-prepare-intent')
+        require(not any((output / name).exists() for name in
+                ('activate-intent.json', 'restore-intent.json', 'restore-prepare-intent.json', 'source-restore-intent.json')),
+                'source-restore-pre-effect-only')
+        observed = check_runtime(manifest, same_process=True)
+        frontend.check_baseline(observed, manifest['frontend'], same_process=True)
+        check_active_basic(manifest, digest(old['basic']))
+        for name in FILES:
+            fd, data = open_source_fragment(manifest[name])
+            descriptors[name], fragments[name] = fd, data
+            require(data in (old[name], new[name]) or old[name].startswith(data) or new[name].startswith(data),
+                    'source-restore-unrecognized-fragment')
+        recheck_names(manifest, descriptors, fragments)
+        require(check_runtime(manifest, same_process=True) == observed, 'source-restore-frontend-changed')
+        check_active_basic(manifest, digest(old['basic']))
+        for name, data in fragments.items():exclusive(output / ('interrupted-source.' + name), data)
+        exclusive(output / 'source-restore-intent.json', json.dumps({'status':'restore-original-sources-only',
+                  'fragments':source_hashes(fragments),'frontend':observed}).encode())
+        write_files(descriptors, old)
+        run(['docker', 'exec', manifest['container'], 'nginx', '-t'])
+        recheck_names(manifest, descriptors, old)
+        require(check_runtime(manifest, same_process=True) == observed, 'source-restore-frontend-changed')
+        check_active_basic(manifest, digest(old['basic']))
+        result = {'status':'pre-effect-original-sources-restored-no-availability-effect', 'sources':source_hashes(old)}
+        exclusive(output / 'source-restore-receipt.json', json.dumps(result).encode())
+        return result
+    finally:
+        for fd in [*descriptors.values(), lock]:os.close(fd)
+
+
 def recover(manifest, output, restore=False, expected_current_id=None):
     check_target(manifest)
     private_ancestry(output)
@@ -96,6 +174,7 @@ def recover(manifest, output, restore=False, expected_current_id=None):
             return state
         require(observed is not None and active is not None, 'recovery-readonly-unrecognized-frontend-or-active-users')
         require(not (output / 'restore-intent.json').exists(), 'restore-already-requested-reconcile-only')
+        require(not (output / 'restore-receipt.json').exists(), 'restore-completed-reconcile-only')
         if requested:
             issuer_closed(output, 'activate')
             require(observed['id'] == expected_current_id, 'recovery-explicit-current-identity')
@@ -106,7 +185,7 @@ def recover(manifest, output, restore=False, expected_current_id=None):
             require(active_state == 'original', 'preavailability-active-basic-changed')
         prefix = frontend.compose_prefix(manifest, observed, run)
         recheck_names(manifest, descriptors, current)
-        exclusive(output / 'restore-prepare-intent.json', b'{"status":"restore-retained-sources-before-validation"}\n')
+        preparation = restore_preparation(output, current, observed, active)
         nginx = ['docker', 'exec', manifest['container'], 'nginx']
         try:
             write_files(descriptors, old)
@@ -118,13 +197,26 @@ def recover(manifest, output, restore=False, expected_current_id=None):
         except BaseException:
             write_files(descriptors, current)
             run(nginx + ['-t'])
+            recheck_names(manifest, descriptors, current)
+            require(check_runtime(manifest, same_process=False) == observed, 'restore-compensation-frontend-changed')
+            require(active_basic_metadata(manifest) == active, 'restore-compensation-active-basic-changed')
+            frontend.compose_prefix(manifest, observed, run)
+            intent = output / (preparation + '-intent.json')
+            exclusive(output / (preparation + '-compensated.json'), json.dumps({
+                'intentSha256': digest(private_bytes(intent)), 'sources': source_hashes(current),
+                'frontend': observed, 'activeBasic': active,
+                'status': 'compensation-completed-no-availability-effect'}).encode())
             raise
         if requested:
             frontend.force_once(manifest, output, prefix, observed, phase='restore')
-            after = check_runtime(manifest, same_process=False)
-            require(after['id'] != observed['id'], 'restore-recreate-identity-not-changed')
-            run(nginx + ['-t'])
-            check_active_basic(manifest, digest(old['basic']))
+            from readiness import observe_recreated
+            try:
+                after, observation = observe_recreated(manifest, observed, digest(old['basic']),
+                                                       transient_basic_digest=digest(new['basic']))
+            except Refusal as error:
+                exclusive(output / 'restore-observation.json', json.dumps(error.observation).encode())
+                raise
+            exclusive(output / 'restore-observation.json', json.dumps(observation).encode())
         else:
             after = observed
         exclusive(output / 'restore-receipt.json', b'{"status":"original-sources-restored-awaiting-normal-origin-verification"}\n')
@@ -138,12 +230,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--manifest', required=True)
     parser.add_argument('--output', required=True)
-    parser.add_argument('--restore-originals', action='store_true')
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument('--restore-originals', action='store_true')
+    actions.add_argument('--restore-pre-effect-sources', action='store_true')
     parser.add_argument('--expected-current-id')
     args = parser.parse_args()
     try:
         path = Path(args.manifest)
-        print(json.dumps(recover(json.loads(private_bytes(path)), Path(args.output), args.restore_originals, args.expected_current_id)))
+        manifest, output = json.loads(private_bytes(path)), Path(args.output)
+        result = restore_pre_effect_sources(manifest, output) if args.restore_pre_effect_sources else recover(
+            manifest, output, args.restore_originals, args.expected_current_id)
+        print(json.dumps(result))
     except Refusal as error:
         print(str(error))
         raise SystemExit(1)

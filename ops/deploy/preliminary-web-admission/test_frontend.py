@@ -106,3 +106,62 @@ class FrontendTests(unittest.TestCase):
 
     def test_timeout_is_unknown_and_original_issuer_is_reaped(self):
         self.exercise('timeout')
+
+    def test_final_reap_timeout_never_returns_while_owned_issuer_is_alive(self):
+        class Child:
+            pid = 4242
+            returncode = None
+            stdout = stderr = None
+            waits = 0
+            def communicate(self, timeout):
+                raise subprocess.TimeoutExpired('owned-fixture', timeout)
+            def wait(self, timeout):
+                self.waits += 1
+                if self.waits < 3:
+                    raise subprocess.TimeoutExpired('owned-fixture', timeout)
+                self.returncode = -9
+        child = Child()
+        with patch('frontend.os.killpg') as kill:
+            stop_owned_issuer(child)
+        self.assertEqual(child.waits, 3)
+        self.assertEqual(child.returncode, -9)
+        kill.assert_called_once_with(4242, signal.SIGKILL)
+
+    def test_interrupted_cleanup_also_reaps_before_return(self):
+        class Child:
+            pid = 4242
+            returncode = None
+            stdout = stderr = None
+            def communicate(self, timeout):raise KeyboardInterrupt()
+            def wait(self, timeout):self.returncode = -9
+        child = Child()
+        with patch('frontend.os.killpg'):
+            try:stop_owned_issuer(child)
+            except KeyboardInterrupt:pass
+        self.assertEqual(child.returncode, -9)
+
+    def test_interrupted_group_kill_reaps_under_the_callers_existing_flock(self):
+        import fcntl
+        for error in (InterruptedError(), KeyboardInterrupt()):
+            with self.subTest(error=type(error).__name__), tempfile.TemporaryDirectory() as directory:
+                lock_path = Path(directory) / 'release.lock'
+                with lock_path.open('w+b') as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    testcase = self
+                    class Child:
+                        pid = 4242
+                        returncode = None
+                        waits = 0
+                        def communicate(self, timeout):raise AssertionError('kill interruption precedes communicate')
+                        def wait(self, timeout):
+                            self.waits += 1
+                            with lock_path.open('r+b') as competing:
+                                with testcase.assertRaises(BlockingIOError):
+                                    fcntl.flock(competing, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            if self.waits == 1:raise subprocess.TimeoutExpired('owned-fixture', timeout)
+                            self.returncode = -9
+                    child = Child()
+                    with patch('frontend.os.killpg', side_effect=error):
+                        with self.assertRaises(type(error)):stop_owned_issuer(child)
+                    self.assertEqual(child.returncode, -9)
+                    self.assertEqual(child.waits, 2)

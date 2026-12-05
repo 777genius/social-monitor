@@ -59,6 +59,7 @@ class RecoveryTests(unittest.TestCase):
                     patch.object(recover, 'check_runtime', side_effect=runtime), \
                     patch.object(recover, 'active_basic_metadata', return_value={'sha256': digest(b'active-only-user') if mode == 'active-diverged' else digest(old['basic']), 'stat': 'synthetic-stat'}), \
                     patch.object(recover, 'check_active_basic'), \
+                    patch('readiness.observe_recreated', return_value=({'id':'restored'}, {'outcome':'ready'})), \
                     patch.object(recover, 'recheck_names'), patch.object(recover, 'open_pinned', side_effect=open_fixture), \
                     patch.object(recover.frontend, 'compose_prefix', return_value=['docker', 'compose']), \
                     patch.object(recover.frontend, 'check_baseline'), patch.object(recover.frontend, 'process_start', return_value=None), \
@@ -85,8 +86,18 @@ class RecoveryTests(unittest.TestCase):
                         recover.recover(manifest, output, True, 'current')
                     self.assertFalse(calls); command.assert_not_called()
                     self.assertFalse((output / 'restore-prepare-intent.json').exists()); return
+                if mode == 'prepare-retry':
+                    command.side_effect = [Refusal('synthetic-validation'), None]
+                    with self.assertRaisesRegex(Refusal, 'synthetic-validation'):
+                        recover.recover(manifest, output, True, 'current')
+                    self.assertFalse(calls)
+                    self.assertFalse((output / 'restore-intent.json').exists())
+                    command.side_effect = None
                 state = recover.recover(manifest, output, True, 'current')
                 self.assertTrue(state['restored'])
+                if mode == 'prepare-retry':
+                    self.assertTrue((output / 'restore-prepare-compensated.json').exists())
+                    self.assertTrue((output / 'restore-prepare-2-intent.json').exists())
                 for name, contents in old.items():self.assertEqual((root / name).read_bytes(), contents)
                 self.assertEqual(len(calls), 0 if mode == 'preavailability' else 1)
                 with self.assertRaises((Refusal, FileExistsError)):
@@ -95,6 +106,9 @@ class RecoveryTests(unittest.TestCase):
 
     def test_mixed_state_explicit_restore_requires_terminal_and_fresh_identity(self):
         self.exercise('terminal')
+
+    def test_completed_prepare_compensation_allows_explicit_guarded_retry(self):
+        self.exercise('prepare-retry')
 
     def test_preavailability_restore_uses_no_recreation(self):
         self.exercise('preavailability')

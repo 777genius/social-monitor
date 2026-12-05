@@ -41,7 +41,7 @@ class NginxTests(unittest.TestCase):
         cls.existing_auth = 'Basic ' + base64.b64encode(('existing_test:' + password).encode()).decode()
         (cls.root / 'static').mkdir()
         (cls.root / 'static' / 'index.html').write_text('synthetic-static-fallback')
-        body = transform(FIXTURE).replace(b'/fixture/users', str(cls.root / 'users').encode())
+        body = transform(FIXTURE).replace(BASIC_ACTIVE.encode(), str(cls.root / 'users').encode())
         body = body.replace(b'/fixture/static', str(cls.root / 'static').encode())
         temp_paths = ''.join(f'{kind}_temp_path {cls.root}/{kind};\n'
                              for kind in ('client_body', 'proxy', 'fastcgi', 'scgi', 'uwsgi'))
@@ -181,6 +181,21 @@ class NginxTests(unittest.TestCase):
                 self.assertEqual(status, 200)
                 self.assertEqual(body, ('POST:' + path + ':Bearer synthetic-fixture-only').encode())
                 self.assertEqual(self.request('POST', path, auth=None)[0], 401)
+
+    def test_canonical_queries_and_both_uuid_hex_cases_remain_supported(self):
+        paths = [*PATHS, '/preliminary-publications/ABCDEF12-3456-4ABC-8DEF-123456ABCDEF/withdraw']
+        for path in paths:
+            for suffix in ('', '?interestId=synthetic%2Fquery'):
+                status, body = self.request('POST', path + suffix)
+                self.assertEqual(status, 200)
+                self.assertEqual(body, ('POST:' + path + suffix + ':Bearer synthetic-fixture-only').encode())
+
+    def test_noncanonical_raw_paths_and_malformed_withdrawal_ids_are_refused(self):
+        for path in ('/preliminary-summary-%70reviews', '/x/../preliminary-summary-previews', '//preliminary-summary-previews'):
+            self.assertEqual(self.request('POST', path)[0], 405)
+        ids = ('-' * 36, '0' * 36, '00000000-0000-0000-8000-000000000001', '00000000-0000-4000-7000-000000000001')
+        for publication in ids:
+            self.assertEqual(self.request('POST', '/preliminary-publications/' + publication + '/withdraw')[0], 405)
 
     def test_public_and_unrelated_writes_stay_closed(self):
         for path in (*PATHS, '/anything', '/api/preliminary-publication-requests'):

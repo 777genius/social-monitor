@@ -98,18 +98,26 @@ def process_start(pid):
 
 
 def stop_owned_issuer(child):
-    # docker may wait on its Compose plugin; terminate only this owned session.
     try:
-        os.killpg(child.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    try:
-        child.communicate(timeout=10)
-    except subprocess.TimeoutExpired:
-        for pipe in (child.stdout, child.stderr):
-            if pipe is not None:
-                pipe.close()
-        child.wait(timeout=10)
+        # docker may wait on its Compose plugin; terminate only this owned session.
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            child.communicate(timeout=10)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt, InterruptedError):
+            for pipe in (child.stdout, child.stderr):
+                if pipe is not None:
+                    pipe.close()
+    finally:
+        # Keep the caller's release flock held until the owned issuer really
+        # exits. A cleanup observation timeout is not process termination.
+        while child.returncode is None:
+            try:
+                child.wait(timeout=10)
+            except (subprocess.TimeoutExpired, KeyboardInterrupt, InterruptedError):
+                continue
 
 
 def force_once(manifest, output, prefix, before, phase='activate'):

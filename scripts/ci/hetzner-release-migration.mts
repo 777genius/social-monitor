@@ -45,6 +45,16 @@ export async function executeMigration(transport: Transport, action: MigrationAc
   }
 }
 
+/** Classify an already validated host reply without changing its wire protocol. */
+export function migrationObservation(action: MigrationAction, sha: string, run: string,
+  receipt: Record<string, unknown>): Record<string, string> {
+  const continuation = ['draining', 'starting'].includes(receipt.phase as string);
+  return { phase: continuation ? 'migration-continuation-required'
+    : receipt.schema === 'social-monitor-cohort-release-receipt-v1' ? 'migration-terminal' : 'migration-observed',
+    action, sha, ci_run_id: run, ...(continuation ? { next_action: action,
+      continuation: 'explicit-same-action-same-sha-same-run' } : {}) };
+}
+
 export type MigrationRecoveryAction = 'migration-recover' | 'migration-cancel' | 'migration-rollback';
 export function migrationRecoveryAction(value: unknown): MigrationRecoveryAction {
   A.requireValue(['migration-recover', 'migration-cancel', 'migration-rollback'].includes(value as string), 'migration-recovery-action');

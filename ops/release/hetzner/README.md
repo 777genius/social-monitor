@@ -314,3 +314,12 @@ Compose is available. Tests use the integration-provisioned PyYAML 6.0.3 venv;
 `check.sh` requires its `bin` directory first in PATH.
 Real Docker deployment/export/load, SSH/PG18/adapter/GitHub qualification remain main/operator gates;
 no synthetic green result implies production readiness.
+
+A validated `draining` or `starting` reply is reported as
+`migration-continuation-required` in the journal, outputs and step summary.
+Explicitly dispatch the **same action**, **same SHA** and **same CI run** to
+continue; the client never loops or retries automatically. A validated terminal
+receipt reports `migration-terminal`. `prepared`, `migrated`, `cancelled` and
+`migrated-unstarted` report only the observed action, not application activation.
+An unknown/lost/malformed reply remains `migration-reconciliation-required`: inspect
+the retained same-pair host journal before any explicit recovery or continuation.

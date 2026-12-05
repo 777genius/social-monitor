@@ -1,5 +1,5 @@
 import unittest
-from admission import GUARD, MARKER, Refusal, append_basic, server_span, transform
+from admission import GUARD, MARKER, Refusal, append_basic, server_span, transform, validate_admin_basic
 from install import mounted_readonly
 
 FIXTURE = b'''map "$request_method:$http_sec_fetch_mode:$http_accept" $admin_api_request {
@@ -19,7 +19,7 @@ server {
   server_name admin.social-monitor.app;
   if ($request_method !~ "^(GET|HEAD|OPTIONS)$") { return 405; }
   auth_basic "Synthetic TEST only";
-  auth_basic_user_file /fixture/users;
+  auth_basic_user_file /etc/nginx/auth/admin.htpasswd;
   root /fixture/static;
   error_page 418 = @admin_api;
   location / {
@@ -34,11 +34,39 @@ server {
 server {
   listen 8081;
   server_name fixture-upstream;
-  location / { return 200 "$request_method:$uri:$http_authorization"; }
+  location / { return 200 "$request_method:$request_uri:$http_authorization"; }
 }
 '''
 
 class AdmissionTests(unittest.TestCase):
+    def test_decoded_off_and_api_override_refuse_but_ordinary_realms_pass(self):
+        realm = b'auth_basic "Synthetic TEST only";'
+        for replacement in (b'auth_basic off;', b'auth_basic "off";', b"auth_basic 'off';"):
+            with self.assertRaises(Refusal):transform(FIXTURE.replace(realm, replacement))
+        with self.assertRaises(Refusal):
+            transform(FIXTURE.replace(b'location @admin_api {', b'location @admin_api {\n    auth_basic "off";'))
+        transform(FIXTURE.replace(realm, b'auth_basic "Synthetic # literal; realm";'))
+
+    def test_only_effective_named_api_bearer_satisfies_boundary(self):
+        bearer = b'proxy_set_header Authorization "Bearer synthetic-fixture-only";'
+        for replacement in (b'# ' + bearer, b'set $fixture \'' + bearer + b'\';'):
+            with self.assertRaises(Refusal):transform(FIXTURE.replace(bearer, replacement))
+        misplaced = FIXTURE.replace(bearer, b'# ' + bearer).replace(b'root /fixture/static;', b'root /fixture/static;\n  ' + bearer)
+        with self.assertRaises(Refusal):transform(misplaced)
+        nested = FIXTURE.replace(b'location @admin_api {', b'location @admin_api {\n    if ($request_method = POST) { proxy_set_header Host $host; }')
+        with self.assertRaises(Refusal):transform(nested)
+
+    def test_shared_active_file_validator_ignores_comment_and_decodes_path(self):
+        path = b'auth_basic_user_file /etc/nginx/auth/admin.htpasswd;'
+        validate_admin_basic(FIXTURE.replace(path, b'auth_basic_user_file "/etc/nginx/auth/admin.htpasswd";'))
+        with self.assertRaisesRegex(Refusal, 'basic-active-reference-changed'):
+            validate_admin_basic(FIXTURE.replace(path, b'# ' + path + b'\n  auth_basic_user_file /other/file;'))
+
+    def test_append_preserves_valid_comments_and_blank_lines(self):
+        original = b'# synthetic comment without colon\n# new_test_user:comment-not-user\n\nexisting:opaque-synthetic-hash\n'
+        hashed = b'new_test_user:$2y$12$' + b'.' * 53 + b'\n'
+        self.assertEqual(append_basic(original, 'new_test_user', hashed), original + hashed)
+
     def test_public_and_private_auth_bytes_preserved(self):
         changed = transform(FIXTURE).decode()
         start, end = server_span(FIXTURE.decode(), 'social-monitor.app')

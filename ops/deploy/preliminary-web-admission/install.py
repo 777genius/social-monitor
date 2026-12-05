@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from admission import ADMIN, Refusal, append_basic, require, server_span, transform
+from admission import Refusal, append_basic, require, transform, validate_admin_basic
 from bootstrap import BASIC_ACTIVE, BASIC_SOURCE, retarget
 import frontend
 
@@ -84,7 +84,7 @@ def private_ancestry(path):
 def open_pinned(spec):
     path = Path(spec["path"])
     private_ancestry(path.parent)
-    fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
+    fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         info = os.fstat(fd)
         require(stat.S_ISREG(info.st_mode) and info.st_uid == 0
@@ -217,9 +217,7 @@ def install(manifest, output):
             fd, data = open_pinned(manifest[name])
             descriptors[name], original[name] = fd, data
         check_active_basic(manifest, digest(original['basic']))
-        start, end = server_span(original['config'].decode(), ADMIN)
-        files = re.findall(r"\bauth_basic_user_file\s+([^;]+);", original['config'].decode()[start:end])
-        require(files == [BASIC_ACTIVE], 'basic-active-reference-changed')
+        validate_admin_basic(original['config'])
         candidate = {'config': transform(original['config'])}
         password = secrets.token_urlsafe(36).encode()
         username = manifest["username"]

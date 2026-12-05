@@ -9,8 +9,8 @@ import sys
 from urllib.parse import urlsplit, urlunsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from admission import ADMIN, PUBLIC, Refusal, _masked, require, server_span
-from bootstrap import CONFIG_ACTIVE, logical_records
+from admission import ADMIN, PUBLIC, Refusal, _masked, require, require_literal_bearer, server_span
+from bootstrap import CONFIG_ACTIVE, checksum_operand, logical_records
 from install import MACHINE_ID, digest, exclusive, open_pinned, private_ancestry, recheck_names, run, write_files
 from preflight import pin
 
@@ -42,7 +42,7 @@ def transform(original):
     url = urlsplit(passes[0])
     require(url.scheme == 'http' and url.hostname and url.path == '/reader-summaries' and not
             (url.username or url.password or url.query or url.fragment or '$' in passes[0]), 'public-reader-upstream-shape')
-    require(len(re.findall(r'proxy_set_header\s+Authorization\s+"Bearer [^"\r\n]+";', template)) == 1, 'public-reader-existing-bearer')
+    require_literal_bearer(template, 'public-reader-existing-bearer')
     base = urlunsplit((url.scheme, url.netloc, '', '', ''))
     indent = match.group(1)
     blocks = []
@@ -59,7 +59,7 @@ def transform(original):
 def retarget_config_guard(original, before, after):
     text = original.decode();guards = []
     for a, b, body in logical_records(text):
-        if not body.lstrip().startswith('#') and 'sha256sum ' in body and re.search(r'(?<![\w/.-])' + re.escape(CONFIG_ACTIVE) + r'(?![\w/.-])', body):
+        if not body.lstrip().startswith('#') and checksum_operand(body, CONFIG_ACTIVE):
             require('test ' in body and ' = ' in body and re.findall(r'\b[0-9a-f]{64}\b', body) == [before], 'public-reader-config-guard-pin')
             guards.append((a, b))
     require(len(guards) <= 1, 'public-reader-config-guard-count')

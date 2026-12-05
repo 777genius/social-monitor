@@ -783,7 +783,9 @@ function expectedFrontend(frontend: FrontendAuthority, env: NodeJS.ProcessEnv): 
 async function summary(phase: string, lane: string): Promise<void> {
   if (!process.env.GITHUB_STEP_SUMMARY) return;
   const handle = await open(process.env.GITHUB_STEP_SUMMARY, F.O_WRONLY | F.O_APPEND | F.O_NOFOLLOW);
-  try { await handle.writeFile(`Hetzner release: ${phase}; phase ${lane}.\n`); }
+  try { await handle.writeFile(`Hetzner release: ${phase}; phase ${lane}.\n`
+    + (phase === 'migration-continuation-required'
+      ? 'Continuation required: explicitly dispatch the same action with the same SHA and CI run from the outputs; no automatic retry.\n' : '')); }
   finally { await handle.close(); }
 }
 async function runRecovery(env: NodeJS.ProcessEnv): Promise<void> {
@@ -808,9 +810,10 @@ async function runRecovery(env: NodeJS.ProcessEnv): Promise<void> {
       const receipt = await M.executeMigration(transport, M.migrationRecoveryAction(inputAction), request.sha, request.run,
         value => append(join(receipts, 'receipt.jsonl'), value),
         (value, outcome) => cohortReceipt(value, request.sha, request.run, outcome));
-      await append(join(receipts, 'receipt.jsonl'), { phase: 'migration-observed', action: inputAction, receipt });
-      await outputs({ phase: 'migration-observed', lane: 'recover' });
-      await summary('migration-observed', 'recover'); return;
+      const observed = M.migrationObservation(M.migrationRecoveryAction(inputAction), request.sha, request.run, receipt);
+      await append(join(receipts, 'receipt.jsonl'), { ...observed, receipt });
+      await outputs({ ...observed, lane: 'recover' });
+      await summary(observed.phase!, 'recover'); return;
     }
     const config = await provisionRunner(scratch, env);
     const transport = sshTransport(config);
@@ -923,9 +926,10 @@ export async function main(args: readonly string[], env: NodeJS.ProcessEnv): Pro
       const receipt = await M.executeMigration(guardedTransport(get, authority, transport, frontend),
         verb, authority.sha, authority.run, value => append(join(publicDirectory!, 'receipt.jsonl'), value),
         (value, outcome) => cohortReceipt(value, authority.sha, authority.run, outcome));
-      await append(join(publicDirectory, 'receipt.jsonl'), { phase: 'migration-observed', action: verb, receipt });
-      await summary('migration-observed', 'migration');
-      await outputs({ phase: 'migration-observed', lane: 'migration' }); return;
+      const observed = M.migrationObservation(verb, authority.sha, authority.run, receipt);
+      await append(join(publicDirectory, 'receipt.jsonl'), { ...observed, receipt });
+      await summary(observed.phase!, 'migration');
+      await outputs({ ...observed, lane: 'migration' }); return;
     }
     step = 'backend-receive';
     await sendBackendCandidate(authority, data, get, transport);

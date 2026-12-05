@@ -10,7 +10,7 @@ import stat
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from admission import Refusal, require, transform
+from admission import Refusal, require, transform, validate_admin_basic
 from bootstrap import retarget
 import frontend
 from install import (MACHINE_ID, active_basic_metadata, check_runtime, check_target, digest,
@@ -25,7 +25,7 @@ PATHS = {'config': '/etc/platform/projects/social-monitor/secrets/nginx-default-
 def pin(path):
     path = Path(path)
     private_ancestry(path.parent)
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         info = os.fstat(fd)
         require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
@@ -55,6 +55,7 @@ def capture(username):
         for name in ('config', 'basic', 'entrypoint'):
             manifest[name], contents[name] = pin(PATHS[name])
         require(not any(line.startswith(username.encode() + b':') for line in contents['basic'].splitlines()), 'basic-user-exists')
+        validate_admin_basic(contents['config'])
         transform(contents['config'])
         require(retarget(contents['entrypoint'], digest(contents['basic']), digest(contents['basic']),
                          digest(contents['config']), digest(contents['config'])) == contents['entrypoint'], 'bootstrap-current-guards')

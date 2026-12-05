@@ -5,7 +5,7 @@ import install as maintenance
 
 
 def observe_recreated(manifest, before, expected_basic_digest, *, timeout_seconds=30,
-                      interval=.2, clock=time.monotonic, sleep=time.sleep):
+                      interval=.2, clock=time.monotonic, sleep=time.sleep, transient_basic_digest=None):
     started = clock()
     deadline = started + timeout_seconds
     attempts = 0
@@ -33,8 +33,9 @@ def observe_recreated(manifest, before, expected_basic_digest, *, timeout_second
             command(['docker', 'exec', manifest['container'], 'nginx', '-t'])
             stage = 'post-recreate-active-basic'
             actual = maintenance.active_basic_metadata(manifest, run_command=command)
-            if actual['sha256'] == manifest['basic']['sha256'] and actual['sha256'] != expected_basic_digest:
-                raise Refusal('active-basic-copy-still-original')
+            transient = manifest['basic']['sha256'] if transient_basic_digest is None else transient_basic_digest
+            if actual['sha256'] == transient and actual['sha256'] != expected_basic_digest:
+                raise Refusal('active-basic-copy-still-original' if transient == manifest['basic']['sha256'] else 'active-basic-copy-still-candidate')
             require(actual['sha256'] == expected_basic_digest, 'active-basic-source-diverged')
             require(actual['stat'] == manifest['activeBasicStat'], 'active-basic-stat-changed')
             stage = 'post-recreate-runtime-closure'
@@ -49,7 +50,7 @@ def observe_recreated(manifest, before, expected_basic_digest, *, timeout_second
             first = safe if first is None else first
             last = safe
             transient = isinstance(error, maintenance.CommandFailure) or str(error) in (
-                'frontend-not-running-terminal', 'active-basic-copy-still-original')
+                'frontend-not-running-terminal', 'active-basic-copy-still-original', 'active-basic-copy-still-candidate')
             if not transient:
                 error.observation = report('refused', str(error))
                 raise

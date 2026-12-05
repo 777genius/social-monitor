@@ -98,6 +98,14 @@ class CaddyRuntimeTests(unittest.TestCase):
             self.assertEqual(body, ('synthetic-upstream:POST:' + path).encode())
             self.assertEqual(self.request('POST', path, authenticated=False)[0], 401)
 
+    def test_withdrawal_grouped_hex_cases_and_queries(self):
+        for publication in ('abcdef12-3456-4abc-8def-123456abcdef', 'ABCDEF12-3456-4ABC-8DEF-123456ABCDEF'):
+            for query in ('', '?interestId=synthetic%2Fquery'):
+                path = '/preliminary-publications/' + publication + '/withdraw' + query
+                self.assertEqual(self.request('POST', path), (200, ('synthetic-upstream:POST:' + path).encode()))
+        for publication in ('-' * 36, '0' * 36, '00000000-0000-0000-8000-000000000001', '00000000-0000-4000-7000-000000000001'):
+            self.assertEqual(self.request('POST', '/preliminary-publications/' + publication + '/withdraw')[0], 405)
+
     def test_public_unknown_methods_alias_and_invalid_uuid_stay_closed(self):
         for path in (*PATHS, '/unknown'):
             self.assertEqual(self.request('POST', path, host='social-monitor.app')[0], 405)

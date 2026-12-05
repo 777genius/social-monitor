@@ -454,6 +454,13 @@
     "multer": "2.5.0",
     "mysql2": "3.24.2",
     "socket.io-parser": "4.2.7",
+    "babel-plugin-istanbul": {
+      "test-exclude": {
+        ".": "7.0.2",
+        "glob@^10": "14.0.7",
+        "minimatch": "11.0.10"
+      }
+    },
     "@jest/reporters": {
       "glob@^10": "14.0.7"
     },

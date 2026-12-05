@@ -90,6 +90,28 @@ class ReadinessTests(unittest.TestCase):
                                    {'id': 'old'}, 'b' * 64)
 
 
+    def test_restore_accepts_only_retained_candidate_as_transient_until_original_copy(self):
+        clock = Clock()
+        with patch.object(install, 'check_runtime', return_value={'id': 'restored'}), patch.object(install, 'run'), \
+                patch.object(install, 'active_basic_metadata', side_effect=[
+                    {'sha256':'b'*64,'stat':'synthetic'}, {'sha256':'a'*64,'stat':'synthetic'}]):
+            _, result = observe_recreated({'container':'fixture','basic':{'sha256':'a'*64},'activeBasicStat':'synthetic'},
+                {'id':'before'}, 'a'*64, transient_basic_digest='b'*64, clock=clock.read, sleep=clock.sleep)
+        self.assertEqual(result['outcome'],'ready')
+        self.assertEqual(result['attempts'],2)
+
+
+    def test_restore_copy_wait_never_hides_hard_runtime_drift(self):
+        clock = Clock()
+        with patch.object(install, 'check_runtime', side_effect=[{'id':'new'}, Refusal('frontend-baseline-changed')]), \
+                patch.object(install, 'run'), patch.object(install, 'active_basic_metadata', return_value={'sha256':'b'*64,'stat':'synthetic'}):
+            with self.assertRaisesRegex(Refusal, 'frontend-baseline-changed') as caught:
+                observe_recreated({'container':'fixture','basic':{'sha256':'a'*64}}, {'id':'before'}, 'a'*64,
+                    transient_basic_digest='b'*64, clock=clock.read, sleep=clock.sleep)
+        self.assertEqual(caught.exception.observation['attempts'],2)
+        self.assertEqual(clock.sleeps,[.2])
+
+
 class SafeCommandDiagnosticsTests(unittest.TestCase):
     def test_safe_outcomes_never_include_arguments_or_stderr(self):
         args = ['docker', 'exec', 'synthetic-private-marker', 'nginx', '-t']

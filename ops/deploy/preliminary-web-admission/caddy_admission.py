@@ -10,7 +10,7 @@ import sys
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from admission import ADMIN, PATHS, Refusal, _masked, require
+from admission import ADMIN, PATHS, WITHDRAW_PATH, Refusal, _masked, require
 from install import MACHINE_ID, exclusive, open_pinned, private_ancestry, recheck_names, run, write_fd
 from preflight import pin
 
@@ -19,7 +19,7 @@ MAIN = '/etc/caddy/Caddyfile'
 BINARY = '/usr/bin/caddy'
 MARKER = '# preliminary-caddy-admin-admission-v1'
 GUARD = re.compile(r'(?m)^([ \t]*)@non_read\s*\{\n[ \t]*not method GET HEAD OPTIONS[ \t]*\n[ \t]*\}')
-WRITE_PATH = '^(' + '|'.join(PATHS) + r'|/preliminary-publications/[0-9a-fA-F-]{36}/withdraw)$'
+WRITE_PATH = '^(' + '|'.join(PATHS) + '|' + WITHDRAW_PATH + ')$'
 JSON_HEADER = r'(?i)^application/json(?:;\s*charset=utf-8)?$'
 
 
