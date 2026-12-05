@@ -1,6 +1,4 @@
 """Optional actual captured-source checks; never collect, deploy or call providers."""
-import ast
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -55,6 +53,17 @@ class ActualSourcePlannerTests(unittest.TestCase):
     def test_scheduled_entrypoints_enqueue_before_lock_or_extra_skip(self):
         router=self.output[planner.ROUTER].decode();tg=self.output[planner.TG].decode()
         extra=self.output[planner.EXTRA].decode()
+        router_tokens = (
+            'coordination_enqueue "$coordination_source"', 'acquire_lock "$mode" "$@"',
+            'if [[ $mode == current-slot ]]; then\n  [[ $(date',
+            'prewrite_receipt=$(/usr/local/sbin/social-monitor-posts-prewrite-backup)',
+            'coordination_claim main',
+        )
+        for text, tokens in ((router, router_tokens),
+                             (extra, ('coordination_command enqueue-extra', 'for channel in')),
+                             (tg, ('coordination_bind "$telegram_channel"', '"$fence" open-attempt'))):
+            for token in tokens:
+                self.assertIn(token, text)
         self.assertLess(router.index('coordination_enqueue "$coordination_source"'),router.index('acquire_lock "$mode" "$@"'))
         self.assertLess(router.index('prewrite_receipt=$(/usr/local/sbin/social-monitor-posts-prewrite-backup)',
                                      router.index('if [[ $mode == current-slot ]]; then\n  [[ $(date')),

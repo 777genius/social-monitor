@@ -1,18 +1,12 @@
 import hashlib
-import json
-from pathlib import Path
 import unittest
 
 from native_guard import read_ticket, verify
-from policy import canonical, Refusal
-import test_ledger as support
+from policy import Refusal
+import ledger_test_support as support
 
 
-class NativeGuardTests(unittest.TestCase):
-    setUp=support.QueueTests.setUp
-    tearDown=support.QueueTests.tearDown
-    tick=support.QueueTests.tick
-    claimed=support.QueueTests.claimed
+class NativeGuardTests(support.LedgerFixture, unittest.TestCase):
 
     def fixture(self):
         now=support.NOW;tick,claim=self.claimed()

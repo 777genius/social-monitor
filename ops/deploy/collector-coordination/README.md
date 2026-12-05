@@ -71,8 +71,11 @@ in the original four-hour UTC slot; later ticks do not force that old slot.
 ## Durable transitions and exact linkage
 
 QUEUED → CLAIMED → LAUNCH_INTENT → RUNNING → COMPLETED/PARTIAL/DEFERRED.
-Queued cancellation/expiry is NO_EFFECTS. CLAIMED may return to QUEUED only after
-exact dead-owner proof and because the protocol forbids native effects before
+`SAFELY_DEFERRED` is an audit event for an unlaunched request that remains
+`QUEUED`; it is distinct from the native terminal outcome `DEFERRED`.
+Queued cancellation/expiry is NO_EFFECTS. Before LAUNCH_INTENT, CLAIMED may
+return to QUEUED when its live executor lacks the full remaining phase budget,
+or after exact dead-owner proof. The protocol forbids native effects before
 LAUNCH_INTENT. Once intent exists, crash/cancel/timeout/missing or contradictory
 proof becomes UNKNOWN, regardless of elapsed lease or closed role. UNKNOWN
 blocks new claims. The finite reconciliation adapter runs after unchanged native

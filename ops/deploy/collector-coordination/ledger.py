@@ -102,7 +102,7 @@ class Ledger:
             self._event(tick.identity, state, now, {'reason': reason})
             return self.get(tick.identity)
 
-    def claim(self, owner, source, now, native_lock, required_seconds, release_sha256):
+    def claim(self, owner, source, now, native_lock, required_seconds, release_sha256, *, clock=None):
         import re
         need(type(release_sha256) is str and re.fullmatch(r'[0-9a-f]{64}', release_sha256), 'claim-release-shape')
         validate_owner(owner);need(native_lock() is True, 'native-lock-not-verified')
@@ -111,7 +111,9 @@ class Ledger:
                    'social-monitor-telegram-channel.service': ('hiaimediaen',),
                    'social-monitor-telegram-extra.service': ('machinelearningresearchnews', 'tldrtech')}
         need(source in allowed[owner['unit']], 'executor-source-isolation')
+        need(native_lock() is True, 'native-lock-not-verified')
         with self.transaction():
+            if clock is not None:now = clock()
             if self.db.execute("SELECT id FROM tickets WHERE state IN ('CLAIMED','LAUNCH_INTENT','RUNNING','UNKNOWN') LIMIT 1").fetchone():
                 return None
             expired = self.db.execute("SELECT id FROM tickets WHERE state='QUEUED' AND deadline<=?", (now,)).fetchall()
@@ -134,25 +136,35 @@ class Ledger:
             if now + required_seconds > row['deadline']:reason = 'request-deadline'
             if reason:
                 self.db.execute('UPDATE tickets SET reason=? WHERE id=?', (reason, row['id']))
-                self._event(row['id'], 'SAFELY_DEFERRED', now, {'reason': reason})
+                self._event(row['id'], 'SAFELY_DEFERRED', now, {'reason': reason, 'state': 'QUEUED'})
                 return None
             claim = sha({'ticket': row['id'], 'owner': owner})
             self.db.execute("UPDATE tickets SET state='CLAIMED',owner=?,claim=?,reason=NULL WHERE id=?", (canonical(owner), claim, row['id']))
             if source != 'main':
                 self.db.execute("INSERT INTO metadata(key,value) VALUES('last-telegram-source',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (source,))
             self._event(row['id'], 'CLAIMED', now, {'claim': claim})
-            need(native_lock() is True, 'native-lock-not-verified')
             return self.get(row['id'])
 
-    def launch_intent(self, ticket, claim, owner, now, native_lock):
+    def launch_intent(self, ticket, claim, owner, now, native_lock, *, required_seconds=0,
+                      admission_deadline=None, clock=None):
         validate_owner(owner);need(native_lock() is True, 'native-lock-not-verified')
+        need(type(required_seconds) is int and required_seconds >= 0, 'native-phase-budget')
+        bound = owner['deadline'] if admission_deadline is None else admission_deadline
+        need(type(bound) is int and bound > 0, 'executor-admission-deadline')
+        need(native_lock() is True, 'native-lock-not-verified')
         with self.transaction():
+            if clock is not None:now = clock()
             row = self.get(ticket)
-            need(row['state'] == 'CLAIMED' and row['claim'] == claim and row['owner'] == canonical(owner)
-                 and now < min(row['deadline'], owner['deadline']), 'launch-claim-not-current')
+            need(row['state'] == 'CLAIMED' and row['claim'] == claim and row['owner'] == canonical(owner), 'launch-claim-not-current')
+            end = min(row['deadline'], owner['deadline'], bound)
+            if now >= end or now + required_seconds > end:
+                reason = 'request-deadline' if row['deadline'] <= min(owner['deadline'], bound) else 'executor-deadline'
+                self.db.execute("UPDATE tickets SET state='QUEUED',owner=NULL,claim=NULL,reason=? WHERE id=?", (reason,ticket))
+                self._event(ticket, 'SAFELY_DEFERRED', now, {'reason': reason, 'state': 'QUEUED', 'claim': claim})
+                return False
             self.db.execute("UPDATE tickets SET state='LAUNCH_INTENT' WHERE id=?", (ticket,))
             self._event(ticket, 'LAUNCH_INTENT', now, {'claim': claim})
-            need(native_lock() is True, 'native-lock-not-verified')
+            return True
 
     def cancel(self, ticket, now):
         with self.transaction():
@@ -164,15 +176,16 @@ class Ledger:
 
     def recover_owner(self, ticket, now, exact_owner_dead, native_lock):
         need(native_lock() is True, 'native-lock-not-verified')
+        row = self.get(ticket)
+        need(row['state'] in ('CLAIMED', 'LAUNCH_INTENT', 'RUNNING', 'UNKNOWN') and row['owner'] is not None,
+             'recovery-state')
+        need(exact_owner_dead(json.loads(row['owner'])) is True, 'owner-not-proven-dead')
+        need(native_lock() is True, 'native-lock-not-verified')
         with self.transaction():
-            row = self.get(ticket)
-            need(row['state'] in ('CLAIMED', 'LAUNCH_INTENT', 'RUNNING', 'UNKNOWN') and row['owner'] is not None,
-                 'recovery-state')
-            need(exact_owner_dead(json.loads(row['owner'])) is True, 'owner-not-proven-dead')
+            need(self.get(ticket) == row, 'recovery-retained-row-changed')
             state = ('QUEUED' if now < row['deadline'] else 'NO_EFFECTS') if row['state'] == 'CLAIMED' else 'UNKNOWN'
             self.db.execute('UPDATE tickets SET state=?,reason=? WHERE id=?', (state, 'dead-owner-observed', ticket))
             self._event(ticket, state, now, {'claim': row['claim']})
-            need(native_lock() is True, 'native-lock-not-verified')
             return state
 
     def defer(self, ticket, now, reason):
@@ -181,46 +194,57 @@ class Ledger:
             row = self.get(ticket)
             need(row['state'] == 'QUEUED', 'deferral-after-claim')
             self.db.execute('UPDATE tickets SET reason=? WHERE id=?', (reason, ticket))
-            self._event(ticket, 'SAFELY_DEFERRED', now, {'reason': reason})
+            self._event(ticket, 'SAFELY_DEFERRED', now, {'reason': reason, 'state': 'QUEUED'})
 
     def bind_attempt(self, ticket, claim, owner, attempt, started_sha256, artifact, now, native_lock):
         from binding import attempt_binding
         validate_owner(owner);need(native_lock() is True, 'native-lock-not-verified')
+        row = self.get(ticket)
+        need(row['state'] == 'LAUNCH_INTENT' and row['claim'] == claim and row['owner'] == canonical(owner)
+             and now < min(row['deadline'], owner['deadline']), 'attempt-claim-not-current')
+        bound = attempt_binding(row, attempt, started_sha256, artifact)
+        need(native_lock() is True, 'native-lock-not-verified')
         with self.transaction():
-            row = self.get(ticket)
-            need(row['state'] == 'LAUNCH_INTENT' and row['claim'] == claim and row['owner'] == canonical(owner)
-                 and now < min(row['deadline'], owner['deadline']), 'attempt-claim-not-current')
+            need(self.get(ticket) == row, 'attempt-retained-row-changed')
             need(not self.db.execute('SELECT id FROM tickets WHERE attempt=?', (attempt,)).fetchone(), 'attempt-already-bound')
-            bound = attempt_binding(row, attempt, started_sha256, artifact)
             self.db.execute("UPDATE tickets SET state='RUNNING',attempt=?,binding=? WHERE id=?", (attempt, canonical(bound), ticket))
             self._event(ticket, 'RUNNING', now, {'binding_sha256': sha(bound)})
-            need(native_lock() is True, 'native-lock-not-verified')
             return bound
 
     def verify_open(self, binding, now, native_lock):
         need(native_lock() is True, 'native-lock-not-verified')
-        with self.transaction():
-            row = self.get(binding['ticket'])
-            need(row['state'] == 'RUNNING' and row['binding'] == canonical(binding)
-                 and now < min(row['deadline'], json.loads(row['owner'])['deadline']), 'native-open-binding-not-current')
-            need(native_lock() is True, 'native-lock-not-verified')
-            return True
+        row = self.get(binding['ticket'])
+        need(row['state'] == 'RUNNING' and row['binding'] == canonical(binding)
+             and now < min(row['deadline'], json.loads(row['owner'])['deadline']), 'native-open-binding-not-current')
+        need(native_lock() is True, 'native-lock-not-verified')
+        need(self.get(binding['ticket']) == row, 'native-open-retained-row-changed')
+        return True
+
+    def _terminal_status(self, row, receipt, now):
+        from binding import terminal
+        state = terminal(json.loads(row['binding']), receipt, now)
+        owner = json.loads(row['owner'])
+        need(row['scheduled'] <= receipt['completed_at'] <= row['deadline']
+             and receipt['completed_at'] < owner['deadline'], 'terminal-outside-claim-deadline')
+        return state
 
     def finish(self, ticket, claim, receipt, now, native_terminal_verified):
-        from binding import terminal
+        row = self.get(ticket)
+        need(row['state'] == 'RUNNING' and row['claim'] == claim, 'terminal-claim-not-current')
+        try:
+            state = self._terminal_status(row, receipt, now)
+            binding = json.loads(row['binding'])
+            # Both callbacks make fresh native observations. Neither owns a
+            # SQLite write transaction; scheduled enqueue must remain available.
+            need(native_terminal_verified(binding, receipt) is True, 'native-terminal-not-verified')
+            need(native_terminal_verified(binding, receipt) is True, 'native-terminal-not-verified')
+        except Exception:
+            state = 'UNKNOWN'
+        try:receipt_hash = sha(receipt)
+        except (TypeError, ValueError):receipt_hash = None
+        retained = receipt if state != 'UNKNOWN' else {'unverified_receipt_sha256': receipt_hash}
         with self.transaction():
-            row = self.get(ticket)
-            need(row['state'] == 'RUNNING' and row['claim'] == claim, 'terminal-claim-not-current')
-            try:
-                state = terminal(json.loads(row['binding']), receipt, now)
-                need(row['scheduled'] <= receipt['completed_at'] <= row['deadline'], 'terminal-outside-tick-deadline')
-                need(native_terminal_verified(json.loads(row['binding']), receipt) is True, 'native-terminal-not-verified')
-                need(native_terminal_verified(json.loads(row['binding']), receipt) is True, 'native-terminal-not-verified')
-            except Exception:
-                state = 'UNKNOWN'
-            try:receipt_hash = sha(receipt)
-            except (TypeError, ValueError):receipt_hash = None
-            retained = receipt if state != 'UNKNOWN' else {'unverified_receipt_sha256': receipt_hash}
+            need(self.get(ticket) == row, 'terminal-retained-row-changed')
             self.db.execute('UPDATE tickets SET state=?,receipt=?,reason=? WHERE id=?',
                             (state, canonical(retained), 'terminal-unverified' if state == 'UNKNOWN' else None, ticket))
             self._event(ticket, state, now, {'receipt_sha256': receipt_hash})
@@ -228,13 +252,19 @@ class Ledger:
 
     def legacy_unknown(self, tick, evidence_sha256, now):
         import re
-        need(isinstance(tick, Tick) and re.fullmatch(r'[0-9a-f]{64}', evidence_sha256), 'legacy-evidence-shape')
-        self.enqueue(tick, now)
+        need(isinstance(tick, Tick) and tick.scheduled_at <= now
+             and re.fullmatch(r'[0-9a-f]{64}', evidence_sha256), 'legacy-evidence-shape')
         with self.transaction():
             row = self.db.execute('SELECT id FROM tickets WHERE invocation=? AND source=?',
                                   (tick.invocation, tick.source)).fetchone()
-            self.db.execute("UPDATE tickets SET state='UNKNOWN',reason='legacy-unknown-no-replay' WHERE id=?", (row['id'],))
-            self._event(row['id'], 'UNKNOWN', now, {'retained_evidence_sha256': evidence_sha256})
+            ticket = row['id'] if row else tick.identity
+            if row:
+                self.db.execute("UPDATE tickets SET state='UNKNOWN',reason='legacy-unknown-no-replay' WHERE id=?", (ticket,))
+            else:
+                self.db.execute('INSERT INTO tickets(id,invocation,source,scheduled,deadline,release,state,reason) VALUES(?,?,?,?,?,?,?,?)',
+                                (ticket, tick.invocation, tick.source, tick.scheduled_at, tick.deadline,
+                                 tick.release_sha256, 'UNKNOWN', 'legacy-unknown-no-replay'))
+            self._event(ticket, 'UNKNOWN', now, {'retained_evidence_sha256': evidence_sha256})
 
     def reconcile_terminal(self, ticket, receipt, now, exact_owner_dead, native_lock, native_terminal_verified):
         """Close retained exact native evidence, never launch/requeue an intent.
@@ -243,22 +273,20 @@ class Ledger:
         must supply real closure/file validators under fd9. Legacy UNKNOWN with
         no immutable scheduler binding is deliberately outside this operation.
         """
-        from binding import terminal
         need(native_lock() is True, 'native-lock-not-verified')
+        row = self.get(ticket)
+        need(row['state'] in ('RUNNING', 'UNKNOWN') and row['binding'] is not None
+             and row['owner'] is not None and row['attempt'] is not None, 'reconcile-retained-binding-required')
+        need(row['reason'] in (None, 'cancelled', 'dead-owner-observed', 'terminal-unverified'),
+             'reconcile-legacy-or-contradictory-unknown')
+        owner = json.loads(row['owner']);binding = json.loads(row['binding'])
+        need(exact_owner_dead(owner) is True, 'owner-not-proven-dead')
+        state = self._terminal_status(row, receipt, now)
+        need(native_terminal_verified(binding, receipt) is True
+             and native_terminal_verified(binding, receipt) is True, 'native-terminal-not-verified')
+        need(native_lock() is True and exact_owner_dead(owner) is True, 'reconcile-owner-lock-changed')
         with self.transaction():
-            row = self.get(ticket)
-            need(row['state'] in ('RUNNING', 'UNKNOWN') and row['binding'] is not None
-                 and row['owner'] is not None and row['attempt'] is not None, 'reconcile-retained-binding-required')
-            need(row['reason'] in (None, 'cancelled', 'dead-owner-observed', 'terminal-unverified'),
-                 'reconcile-legacy-or-contradictory-unknown')
-            owner = json.loads(row['owner']);binding = json.loads(row['binding'])
-            need(exact_owner_dead(owner) is True, 'owner-not-proven-dead')
-            state = terminal(binding, receipt, now)
-            need(row['scheduled'] <= receipt['completed_at'] < min(row['deadline'], owner['deadline']),
-                 'reconciled-terminal-outside-deadline')
-            need(native_terminal_verified(binding, receipt) is True
-                 and native_terminal_verified(binding, receipt) is True, 'native-terminal-not-verified')
-            need(native_lock() is True and exact_owner_dead(owner) is True, 'reconcile-owner-lock-changed')
+            need(self.get(ticket) == row, 'reconcile-retained-row-changed')
             self.db.execute('UPDATE tickets SET state=?,receipt=?,reason=? WHERE id=?',
                             (state, canonical(receipt), 'exact-native-terminal-reconciled', ticket))
             self._event(ticket, state, now, {'receipt_sha256': sha(receipt), 'reconciled': True})

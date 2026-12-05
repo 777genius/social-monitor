@@ -8,7 +8,7 @@ import unittest
 
 from ledger import Ledger
 from policy import Tick
-from test_ledger import NOW, OWNER
+from ledger_test_support import NOW, OWNER
 
 HERE=Path(__file__).resolve().parent
 

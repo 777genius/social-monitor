@@ -1,14 +1,11 @@
 """Source isolation, fair turns and budgets against the actual durable ledger."""
 import unittest
-import test_ledger as support
-from test_ledger import NOW, OWNER, NATIVE
+import ledger_test_support as support
+from ledger_test_support import NOW, OWNER, NATIVE
 from policy import Refusal, Tick
 
 
-class SchedulingTests(unittest.TestCase):
-    setUp = support.QueueTests.setUp
-    tearDown = support.QueueTests.tearDown
-    tick = support.QueueTests.tick
+class SchedulingTests(support.LedgerFixture, unittest.TestCase):
     def terminalize_unlaunched(self, tick, owner, at):
         claim = self.queue.claim(owner, tick.source, at, NATIVE, 1, 'b'*64)
         self.assertIsNotNone(claim)

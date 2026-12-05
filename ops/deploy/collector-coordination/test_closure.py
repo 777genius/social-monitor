@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 from closure import verified
 from policy import Refusal
-from test_ledger import ATTEMPT
+ATTEMPT = '20261205T040000Z-11111111-1111-4111-8111-111111111111'
 
 
 class ClosureTests(unittest.TestCase):

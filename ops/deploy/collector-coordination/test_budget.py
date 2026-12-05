@@ -34,4 +34,5 @@ class BudgetTests(unittest.TestCase):
     def test_unknown_service_and_nonmonotonic_observation_refuse(self):
         for unit, start, now in (('other.service', 1, 2),
                                  ('social-monitor-telegram-channel.service', 2, 1)):
-            with self.assertRaises(Refusal):deadline(unit, start, now, 100)
+            with self.assertRaises(Refusal):
+                deadline(unit, start, now, 100)

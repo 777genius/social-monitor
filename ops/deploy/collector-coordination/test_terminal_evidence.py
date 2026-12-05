@@ -1,4 +1,3 @@
-import hashlib
 import json
 import unittest
 from terminal_evidence import digest, main_proof, telegram_proof

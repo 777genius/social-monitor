@@ -13,18 +13,32 @@ PROPERTIES = ('InvocationID', 'MainPID', 'ControlPID', 'InactiveExitTimestampMon
               'TimeoutStopUSec')
 
 
-def process(pid):
-    """Only scheduler identity, never /proc environ or command arguments."""
+def process_birth(pid):
+    """Kernel birth metadata only; replacement UIDs are not LIVE admission."""
     path = Path('/proc') / str(pid)
     raw = (path / 'stat').read_text()
     tail = raw[raw.rfind(')') + 2:].split()
-    need(len(tail) >= 20, 'executor-process-stat')
+    need(len(tail) >= 20 and re.fullmatch(r'[0-9]+', tail[1])
+         and re.fullmatch(r'[1-9][0-9]*', tail[19]), 'executor-process-stat')
+    return {'pid': pid, 'ppid': int(tail[1]), 'start_ticks': tail[19]}
+
+
+def process(pid):
+    """LIVE admission retains root ownership and exact service cgroup."""
+    birth = process_birth(pid)
+    path = Path('/proc') / str(pid)
     status = (path / 'status').read_text()
     uid = re.search(r'^Uid:\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$', status, re.M)
     need(uid is not None and all(value == '0' for value in uid.groups()), 'executor-process-owner')
     cgroup = (path / 'cgroup').read_text()
     need(len(cgroup) <= 16384 and cgroup.count('\n') == 1 and cgroup.startswith('0::/'), 'executor-cgroup')
-    return {'pid': pid, 'ppid': int(tail[1]), 'start_ticks': tail[19], 'cgroup': cgroup.strip()[3:]}
+    return dict(birth, cgroup=cgroup.strip()[3:])
+
+
+def manager_number(properties, key):
+    value = properties.get(key)
+    need(type(value) is str and re.fullmatch(r'[0-9]{1,20}', value), 'executor-manager-shape')
+    return int(value)
 
 
 def observe_snapshot(unit, properties, chain, boot_id, now_monotonic_us, now_epoch):
@@ -34,7 +48,7 @@ def observe_snapshot(unit, properties, chain, boot_id, now_monotonic_us, now_epo
     need(re.fullmatch(r'[0-9a-f]{32}', invocation or '') and int(invocation, 16) != 0, 'executor-invocation')
     need(1 <= len(chain) <= 12 and properties['ActiveState'] in ('active', 'activating'), 'executor-active')
     leader_key = 'ControlPID' if unit == 'social-monitor-posts-auto-current.service' else 'MainPID'
-    leader = int(properties[leader_key])
+    leader = manager_number(properties, leader_key)
     need(leader > 1 and chain[-1]['pid'] == leader and chain[-1]['ppid'] == 1, 'executor-service-leader')
     need(all(p['cgroup'] == '/system.slice/' + unit for p in chain), 'executor-service-cgroup')
     expected_argv={'social-monitor-posts-auto-current.service':
@@ -57,7 +71,7 @@ def observe_snapshot(unit, properties, chain, boot_id, now_monotonic_us, now_epo
         expected = '35min' if unit == 'social-monitor-telegram-channel.service' else '1h 15min'
         need(properties['SubState'] == 'running' and properties['RuntimeMaxUSec'] == expected
              and properties['TimeoutStopUSec'] == '45s', 'executor-telegram-budget')
-    started = int(properties['InactiveExitTimestampMonotonic'])
+    started = manager_number(properties, 'InactiveExitTimestampMonotonic')
     # Native main's oneshot process is ControlPID, and its existing owner guard
     # binds the pid= field in ExecStart (not an assumed nonzero ExecMainPID).
     need(re.search(r' ; pid='+str(leader)+r' ; ',properties['ExecStart']) is not None
@@ -86,7 +100,7 @@ def observe(caller_pid,require_router=True):
     rows = result.stdout.decode('ascii').splitlines()
     need(all('=' in row for row in rows), 'executor-manager-shape')
     props = dict(row.split('=', 1) for row in rows)
-    leader = int(props.get('ControlPID' if unit.endswith('posts-auto-current.service') else 'MainPID', '0'))
+    leader = manager_number(props, 'ControlPID' if unit.endswith('posts-auto-current.service') else 'MainPID')
     chain = [initial]
     while chain[-1]['pid'] != leader and len(chain) < 12:
         need(chain[-1]['ppid'] > 1, 'executor-not-service-descendant')
@@ -147,6 +161,6 @@ def exact_owner_dead(owner):
     validate_owner(owner)
     boot=Path('/proc/sys/kernel/random/boot_id').read_text().strip()
     if boot!=owner['boot_id']:return True
-    try:actual=process(owner['pid'])
+    try:actual=process_birth(owner['pid'])
     except FileNotFoundError:return True
     return actual['start_ticks']!=owner['start_ticks']

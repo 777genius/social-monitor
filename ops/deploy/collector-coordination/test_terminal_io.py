@@ -1,5 +1,4 @@
 """Real separate native/sidecar trees; native unopened directory stays exact."""
-import hashlib
 import json
 import os
 from pathlib import Path

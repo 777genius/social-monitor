@@ -1,15 +1,9 @@
 import unittest
-import test_ledger as support
+import ledger_test_support as support
 from policy import Refusal
 
 
-class ReconcileTests(unittest.TestCase):
-    setUp=support.QueueTests.setUp
-    tearDown=support.QueueTests.tearDown
-    tick=support.QueueTests.tick
-    claimed=support.QueueTests.claimed
-    running=support.QueueTests.running
-    receipt=support.QueueTests.receipt
+class ReconcileTests(support.LedgerFixture, unittest.TestCase):
 
     def test_exact_retained_terminal_closes_unknown_without_requeue_or_new_attempt(self):
         tick,claim,binding=self.running();receipt=self.receipt(binding,'PARTIAL')

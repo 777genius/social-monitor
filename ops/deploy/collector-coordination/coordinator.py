@@ -51,11 +51,12 @@ def release(source):
     finally:os.close(fd)
 
 
-def current_owner(row,caller):
+def current_owner(row,caller,*,with_deadline=False):
     retained=json.loads(row['owner']);actual=observe(caller)
+    deadline=min(retained['deadline'],actual['deadline'])
     need(all(retained[k]==actual[k] for k in ('boot_id','pid','start_ticks','invocation','unit'))
-         and int(time.time())<min(retained['deadline'],actual['deadline']),'queue-owner-not-current')
-    return retained
+         and int(time.time())<deadline,'queue-owner-not-current')
+    return (retained,deadline) if with_deadline else retained
 
 
 def enqueue(queue,source,owner,now):
@@ -96,6 +97,21 @@ def observe_dead(queue,now):
     for previous in abandoned:
         if previous['owner'] is not None and exact_owner_dead(json.loads(previous['owner'])):
             queue.recover_owner(previous['id'],now,exact_owner_dead,native_lock)
+
+
+def claim_ready(queue,source,caller):
+    observe_dead(queue,int(time.time()))
+    fingerprint=release(source)
+    owner=observe(caller)
+    return queue.claim(owner,source,int(time.time()),native_lock,PHASE_SECONDS[source],fingerprint,
+                       clock=lambda:int(time.time()))
+
+
+def start_intent(queue,row,caller):
+    retained,deadline=current_owner(row,caller,with_deadline=True)
+    return queue.launch_intent(row['id'],row['claim'],retained,int(time.time()),native_lock,
+                               required_seconds=PHASE_SECONDS[row['source']],
+                               admission_deadline=deadline,clock=lambda:int(time.time()))
 
 
 def main():
@@ -152,13 +168,13 @@ def main():
             need(args.source is not None,'queue-source-required')
             # Only CLAIMED can become queued again. Anything after durable
             # intent becomes UNKNOWN and remains blocked, with no effect replay.
-            observe_dead(queue,now)
-            row=queue.claim(owner,args.source,now,native_lock,PHASE_SECONDS[args.source],release(args.source))
+            row=claim_ready(queue,args.source,args.caller_pid)
             if row is None:return 75
             print(row['id']);return 0
         need(args.ticket is not None,'queue-ticket-required')
-        row=queue.get(args.ticket);retained=current_owner(row,args.caller_pid)
-        if args.action=='intent':queue.launch_intent(row['id'],row['claim'],retained,now,native_lock);return 0
+        row=queue.get(args.ticket)
+        if args.action=='intent':return 0 if start_intent(queue,row,args.caller_pid) else 75
+        retained=current_owner(row,args.caller_pid)
         import re
         need(type(args.attempt) is str and re.fullmatch(ATTEMPT,args.attempt),'attempt-shape')
         record=Record(STATE/'posts-once'/args.attempt)
@@ -173,7 +189,7 @@ def main():
             if args.action=='bind':
                 sidecar.freeze_started(row['source'],args.started_sha256,record)
                 bound=queue.bind_attempt(row['id'],row['claim'],retained,args.attempt,args.started_sha256,
-                                         args.artifact,now,native_lock)
+                                         args.artifact,int(time.time()),native_lock)
                 sidecar.write_binding(bound);return 0
             bound=sidecar.read_binding()
             try:proof=terminal_receipt(record,sidecar,bound,now)
