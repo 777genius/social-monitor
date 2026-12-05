@@ -1,4 +1,4 @@
-"""Finite D5 -> 6f38 application release; rollback retains the expanded schema.
+"""Finite D5 -> 697b86 application release; rollback retains the expanded schema.
 
 Historical November migration policy is deliberately not modified. These pins
 identify inputs, not a claim that the source review or native TEST has passed.
@@ -9,22 +9,22 @@ from operator_config import decode, match, private_bytes, sha_bytes
 import evidence as policies
 
 BASE = 'd5e94b4264112583235b42fe2fd9fa1450b2af50'
-TARGET = '6f38b03e160b354ebc3421923c4b24f9b2d52381'
-CI_RUN = '47370116513'
+TARGET = '697b86f55a2763362ec7de9653d8e65f960461f6'
+CI_RUN = '47480215737'
 CI_ATTEMPT = 1
-ARTIFACT_ID = '15859712533'
-DELTA = 'sha256:72e75e2bc901e70a3200d52b47bff7e209ca70c62baaf7575c0c79838f3f10cb'
-DELTA_PATH_COUNT = 441
-PATHS_SHA256 = 'sha256:71ac29e7435f51c268cf9ed5a056516237e967a6a1aed9798f978425e59c09aa'
+ARTIFACT_ID = '15915727560'
+DELTA = 'sha256:b7001b812be1e0533f7267f4716ddd861575f80af3b52f3470a66f229622eadc'
+DELTA_PATH_COUNT = 491
+PATHS_SHA256 = 'sha256:8c8016df02456c4fb3145e2946598b882cdba7624f216572ecbcfa6edb9d6740'
 OLD_IMAGE = 'sha256:f4a44bf2d51cd6a241b4df9d2b6062a453c0e3b1c4fb89431a232bb6d7a5da59'
 OLD_ARCHIVE = 'sha256:0a08e4f96d619b288267e54bd391921b322532a56d36b4821f16c1a42a0ad0bc'
 OLD_TREE = 'c1f3419d12202d67287204b474bd50bd19d256f6'
 TARGET_BINDING = {
     'sha': TARGET, 'ci_run_id': CI_RUN,
-    'image_id': 'sha256:f4665fa8b34774d7c983f2c910d2d83998816724c0bc9fdc6f097b3358036c27',
-    'archive_sha256': 'sha256:e726af8f9f4890f12bebfa95c0021ce98284a855d6c01b2b1127594208dc957f',
+    'image_id': 'sha256:1ff8c31914dcedb0d01b24355fecf5f73b9755fb9970994151470084c29d2a34',
+    'archive_sha256': 'sha256:0db9cafda398586b8265ba9fff7ef1690cd2ee4edd9320792cdab92c86104051',
 }
-MANIFEST_SHA256 = 'sha256:47834bfbd41fac4e5abcb14bb01d79a135972da0c681ff342f19c5aa6af5a6a3'
+MANIFEST_SHA256 = 'sha256:7e984cca9b8627dc6760d2b2c892a3d5dbf78d415e143c13837da36bb271c7ea'
 HISTORY_BEFORE = 'sha256:e42e58f5ec2e97c48cef7aa60f97bb5e6d4bbc49b7a2c67a9b41b7036a2689ec'
 HISTORY_AFTER = 'sha256:aa831df9f2a96698b4257ae18c1579a48ce72b0ec963eb190555cc1fa6dbed7a'
 ROLLBACK_MODE = 'application-retain-117-schema'
@@ -40,8 +40,8 @@ SUFFIX = [
 ]
 
 # Filled only from the actual reviewed evidence, never a caller flag or CI label.
-SOURCE_REVIEW = '/etc/social-monitor/release/d5-target-compatibility-review.json'
-SOURCE_REVIEW_SHA256 = 'sha256:0dbcf2fa4abfa6298e861113878edd360b71bfc264ad6f88a9ffcb0a408c639a'
+SOURCE_REVIEW = '/etc/social-monitor/release/d5-target-697b86f55-compatibility-review.json'
+SOURCE_REVIEW_SHA256 = 'sha256:c1c6469cbe3fe023843490386f7a3df3f2aa3a98a237cdd83d7f35d6480c109b'
 
 
 def selected(item):

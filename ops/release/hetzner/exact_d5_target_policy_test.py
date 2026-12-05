@@ -20,7 +20,7 @@ from exact_transition_profiles import select
 from exact_d5_target_test_support import delta, jobs, migrations
 
 PATHS = sorted(['prisma/migrations/fixture/migration.sql', 'libs/fixture.ts', 'package.json'] +
-               ['docs/fixture-%04d.md' % i for i in range(438)])
+               ['docs/fixture-%04d.md' % i for i in range(488)])
 
 
 def item():
@@ -106,7 +106,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_finite_review_uses_its_own_fixed_path_without_changing_historical_review(self):
         import operator_config
-        path = '/etc/social-monitor/release/d5-target-compatibility-review.json'
+        path = '/etc/social-monitor/release/d5-target-697b86f55-compatibility-review.json'
         raw = canonical({'version': 1, 'base': policy.BASE, 'head': policy.TARGET,
             'delta_sha256': policy.DELTA, 'paths_sha256': policy.PATHS_SHA256,
             'independent_review': True, 'all_shared_dependencies_reviewed': True, 'compatible': True})

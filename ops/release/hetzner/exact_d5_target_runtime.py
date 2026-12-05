@@ -7,10 +7,10 @@ from contract import DIGEST, digest, require
 from operator_config import decode, exact, match, private_bytes, sha_bytes
 import exact_d5_target_policy as transition
 
-NATIVE_PROOF = '/etc/social-monitor/release/d5-target-image-schema-proof.json'
-# Populated from the completed real run before this operator can be qualified.
-NATIVE_PROOF_SHA256 = 'sha256:79a2804c28c1b07963b8d471d06bbeec9c8dcb477219d9a76bc87418d89555fa'
-TEST_SOURCE_SHA = 'ba1c7c062660df640c7c49f50fde8614963deb4d'
+NATIVE_PROOF = '/etc/social-monitor/release/d5-target-697b86f55-image-schema-proof.json'
+# Pinned from the completed real M native TEST receipt.
+NATIVE_PROOF_SHA256 = 'sha256:7569c598e49823d8a0125ec7fa73badb9fda3810ca3b7c07d150840d3aac966b'
+TEST_SOURCE_SHA = '697b86f55a2763362ec7de9653d8e65f960461f6'
 TEST_DAEMON_ID = 'ae84be50-4949-484e-9f87-106b0129c52e'
 HELPERS = {'test_image_worker_qualification.py', 'image_test_profile.py', 'operator_probe.py',
            'worker_host.py', 'operator_adapter.py', 'operator_config.py', 'contract.py',
