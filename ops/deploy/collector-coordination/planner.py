@@ -24,6 +24,15 @@ PINS={ROUTER:'98b712fce8aa2eee036e9e0d2c0a96204436293a6f9c7bc0edb86a73372f0d1b',
       PHYSICAL:'72254a1b540247125a79026a3f407121bf0bc7edd477abba3a2da1a3e3fca281',
       LINEAGE:'a1956073ea045631e1e5613b895f21a8c397e2993102525b09a5fa8cf256ae4b',
       STAGE:'5c3bfc0db66a0688bab10ed3ff6c61cdc5b49cb68f445ebc1c11c12a8e16568e'}
+M697_PINS={**PINS,
+    ROUTER:'5bdfef1620814db1e19a1f460fbe706f68e3b51210a55e540f2222ee9809c0f0',
+    PROFILE:'6af59e3eb83909018f11aefbf28f23236025ba48f8ddf9ae7a5c299308ad85b6',
+    PHYSICAL:'aa3559735a071d4908ee6c2dbad23cdfa54df56fcbd699826cce3a83a0b74e53',
+    STAGE:'4af127256b659c26255621c206ea2150ee2b4cc52fc450b8b2c7c279b8060b34'}
+# Whole observed source profiles only: individual old/new files cannot be mixed.
+PROFILES=(PINS,M697_PINS)
+NATIVE_MODES={ROUTER:'0755',TG:'0644',EXTRA:'0755',PROFILE:'0600',
+              PHYSICAL:'0644',LINEAGE:'0600',STAGE:'0755'}
 MODULES=('policy','budget','binding','executor','ledger','records','terminal_evidence','closure','coordinator')
 NATIVE={'policy':'current_collector_coordination_policy','budget':'current_collector_coordination_budget',
         'terminal_evidence':'current_collector_coordination_terminal_evidence',
@@ -37,8 +46,16 @@ def once(raw,old,new):
     need(raw.count(old)==1,'exact-patch-anchor');return raw.replace(old,new,1)
 
 
+def select_profile(inputs):
+    need(set(inputs)==set(PINS),'native-preimage-drift')
+    actual={name:digest(inputs[name]) for name in PINS}
+    matches=[pins for pins in PROFILES if actual==pins]
+    need(len(matches)==1,'native-preimage-drift')
+    return matches[0]
+
+
 def transform(inputs,sources):
-    for name,expected in PINS.items():need(digest(inputs[name])==expected,'native-preimage-drift')
+    pins=select_profile(inputs)
     result={name:raw.decode() for name,raw in inputs.items()}
     additions={LIB+name+'.py':sources[name+'.py'] for name in MODULES}
     native={}
@@ -100,22 +117,22 @@ def transform(inputs,sources):
     anchor='    telegram.open_claim(r, path, original, attempt_id)\n'
     need(result[PROFILE].count(anchor)==2,'both-native-open-checkpoints')
     result[PROFILE]=result[PROFILE].replace(anchor,anchor+import_hook)
-    previous="COORDINATION_PREVIOUS_OWNER_PAIR = {'router': '"+PINS[ROUTER]+"', 'fence': 'a1c49b8fe3e3daf4de49be4ca9d8dcae6beaa3f202b87a03343680f25960b8f2'}\n\n"
+    previous="COORDINATION_PREVIOUS_OWNER_PAIR = {'router': '"+pins[ROUTER]+"', 'fence': 'a1c49b8fe3e3daf4de49be4ca9d8dcae6beaa3f202b87a03343680f25960b8f2'}\n\n"
     result[LINEAGE]=once(result[LINEAGE],'def sources(c, data):',previous+'def sources(c, data):')
     result[LINEAGE]=once(result[LINEAGE],'pair == HISTORICAL or pair == REDDIT_LANE2_PREVIOUS_PAIR',
                          'pair == HISTORICAL or pair == COORDINATION_PREVIOUS_OWNER_PAIR or pair == REDDIT_LANE2_PREVIOUS_PAIR')
-    for path in (ROUTER,PHYSICAL):result[path]=result[path].replace(PINS[TG],digest(result[TG].encode()))
+    for path in (ROUTER,PHYSICAL):result[path]=result[path].replace(pins[TG],digest(result[TG].encode()))
     for path in (ROUTER,PROFILE,LINEAGE):
         if path!=ROUTER:
             old=digest(inputs[path]);new=digest(result[path].encode())
             result[PHYSICAL]=result[PHYSICAL].replace(old,new)
             result[STAGE]=result[STAGE].replace(old,new)
-    result[PHYSICAL]=once(result[PHYSICAL],PINS[ROUTER],digest(result[ROUTER].encode()))
+    result[PHYSICAL]=once(result[PHYSICAL],pins[ROUTER],digest(result[ROUTER].encode()))
     pinlines=''.join(f"    LIB / '{name}.py': '{digest(raw)}',\n" for name,raw in sorted(native.items()))
     result[PHYSICAL]=once(result[PHYSICAL],'PINS = {\n','PINS = {\n'+pinlines)
     stagepins=''.join(f"    '{name}': '{digest(raw)}',\n" for name,raw in sorted(native.items()))
     result[STAGE]=once(result[STAGE],'SOURCES = {\n','SOURCES = {\n'+stagepins)
-    result[STAGE]=once(result[STAGE],PINS[PHYSICAL],digest(result[PHYSICAL].encode()))
+    result[STAGE]=once(result[STAGE],pins[PHYSICAL],digest(result[PHYSICAL].encode()))
     output={**{path:raw.encode() for path,raw in result.items()},**additions}
     for path,raw in output.items():
         if path.endswith('.py') or path==STAGE:ast.parse(raw,filename=path)
@@ -143,7 +160,7 @@ def main():
         fd=os.open(target,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
         with os.fdopen(fd,'wb') as stream:stream.write(raw)
         rows.append({'path':path,'before_sha256':digest(inputs[path]) if path in inputs else None,
-                     'after_sha256':digest(raw),'mode':'0755' if path==ROUTER or path==EXTRA else '0644'})
+                     'after_sha256':digest(raw),'mode':NATIVE_MODES.get(path,'0644')})
     fd=os.open(args.output/'manifest.json',os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
     with os.fdopen(fd,'w') as stream:
         stream.write(json.dumps({'sourceOnly':True,'changes':rows},indent=2)+'\n')

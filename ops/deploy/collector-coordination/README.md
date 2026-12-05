@@ -145,9 +145,17 @@ change is supplied. Run focused scratch checks with:
 python3 -B -m unittest discover -s ops/deploy/collector-coordination -p 'test_*.py'
 ```
 
-Set `COLLECTOR_NATIVE_CAPTURE_ROOTS` to the two private inventory roots separated
-by the platform path separator for five actual-source checks; otherwise they
-skip. Captures and generated plans are private evidence, not product files.
+Set `COLLECTOR_NATIVE_CAPTURE_ROOTS` to the private inventory roots separated
+by the platform path separator for seven actual-source checks; otherwise they
+skip. The planner accepts either the complete original source profile or the
+complete M697 forward-installed collector profile. Mixed profiles and unknown
+bytes refuse before creating output. M697 profile hashes are tied to the
+five-file transition from #831, not inferred from an image tag. Existing native
+file modes are retained in the proposed manifest: private profile/lineage 0600,
+executable router/extra/authority-stage 0755, other source modules 0644. New
+coordination modules remain 0644 as required by their runtime guards.
+Captures and generated plans are private evidence, not product files. This
+source-profile support does not install coordination or prove a natural canary.
 
 No installation or natural timer canary occurred. Reconciliation is wired after
 full unchanged native prior-history admission, under fd9 and exact dead-owner
