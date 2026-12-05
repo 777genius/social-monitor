@@ -1,0 +1,163 @@
+"""Narrow, compare-and-swap replacement of verified Scweet account sessions."""
+from __future__ import annotations
+
+import math
+import re
+import sqlite3
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+from .session_identity_verifier import refused
+
+
+@dataclass(frozen=True)
+class AccountSnapshot:
+    path_identity: tuple[int, int]
+    fields: dict[str, Any] = field(repr=False)
+
+
+@dataclass(frozen=True)
+class VerifiedSessionUpdate:
+    snapshot: AccountSnapshot
+    auth: dict[str, str] = field(repr=False)
+
+
+def database_identity(path: Path) -> tuple[int, int]:
+    info = path.lstat()
+    if path.is_symlink() or not path.is_file():
+        raise refused()
+    return info.st_dev, info.st_ino
+
+
+def has_existing_accounts(path: Path) -> bool:
+    """Startup metadata only: never read a candidate or perform auth HTTP."""
+    if path.is_symlink():
+        raise refused()
+    if not path.exists():
+        return False
+    identity = database_identity(path)
+    connection = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)
+    try:
+        connection.execute("PRAGMA query_only=ON")
+        connection.execute("PRAGMA trusted_schema=OFF")
+        connection.execute("BEGIN")
+        table = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='accounts'",
+        ).fetchone()
+        present = table is not None and connection.execute("SELECT 1 FROM accounts LIMIT 1").fetchone() is not None
+        if database_identity(path) != identity:
+            raise refused()
+        return present
+    finally:
+        try:
+            connection.rollback()
+        finally:
+            connection.close()
+
+
+def read_accounts(path: Path) -> list[AccountSnapshot]:
+    identity = database_identity(path)
+    connection = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA query_only=ON")
+        connection.execute("PRAGMA trusted_schema=OFF")
+        connection.execute("BEGIN")
+        if connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='accounts'",
+        ).fetchone() is None:
+            return []
+        rows = connection.execute("SELECT * FROM accounts LIMIT 1001").fetchall()
+    finally:
+        try:
+            connection.rollback()
+        finally:
+            connection.close()
+    if len(rows) > 1000 or database_identity(path) != identity:
+        raise refused()
+    return [AccountSnapshot(identity, dict(row)) for row in rows]
+
+
+def require_idle(fields: dict[str, Any]) -> None:
+    if fields.get("busy") not in (False, 0) or fields.get("lease_id") is not None:
+        raise refused()
+    if any(fields.get(name) is not None for name in (
+        "lease_run_id", "lease_worker_id", "lease_acquired_at", "lease_expires_at",
+    )):
+        raise refused()
+
+
+def auth_recovery(fields: dict[str, Any]) -> bool:
+    status, reason = fields.get("status"), fields.get("cooldown_reason")
+    if ((status == 423 or reason == "auth_failed")
+            and fields.get("last_error_code") not in (None, 401, 403, 423)):
+        raise refused()
+    if status == 423:
+        if reason != "locked":
+            raise refused()
+        return True
+    if reason == "auth_failed":
+        if status not in (1, 401, 403):
+            raise refused()
+        return True
+    if status != 1:
+        raise refused()
+    return False
+
+
+def replace_verified_sessions(
+    path: Path, updates: list[VerifiedSessionUpdate],
+    *, validate_custody: Callable[[], None] | None = None,
+) -> None:
+    if not updates:
+        return
+    identity = database_identity(path)
+    connection = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=1)
+    try:
+        connection.execute("PRAGMA trusted_schema=OFF")
+        connection.execute("BEGIN IMMEDIATE")
+        if database_identity(path) != identity:
+            raise refused()
+        if connection.execute(
+            "SELECT 1 FROM accounts WHERE busy IS NOT 0 OR lease_id IS NOT NULL "
+            "OR lease_run_id IS NOT NULL OR lease_worker_id IS NOT NULL "
+            "OR lease_acquired_at IS NOT NULL OR lease_expires_at IS NOT NULL LIMIT 1",
+        ).fetchone() is not None:
+            raise refused()
+        for update in updates:
+            old = update.snapshot.fields
+            if update.snapshot.path_identity != identity:
+                raise refused()
+            require_idle(old)
+            recover = auth_recovery(old)
+            fields = dict(update.auth)
+            if set(fields) != {"auth_token", "csrf", "bearer", "cookies_json"}:
+                raise refused()
+            if recover:
+                fields.update(status=1, available_til=None, cooldown_reason=None, last_error_code=None)
+            # Every observed field participates: changes to usage, lease, auth,
+            # status or identity while verification was in flight cause refusal.
+            if (not old or len(old) > 64 or "id" not in old or "username" not in old
+                    or any(not re.fullmatch(r"[a-z_]+", key) for key in old)):
+                raise refused()
+            if any(type(value) is float and not math.isfinite(value) for value in old.values()):
+                raise refused()
+            assignments = ",".join('"' + key + '"=?' for key in fields)
+            predicate = " AND ".join('"' + key + '" IS ?' for key in old)
+            cursor = connection.execute(
+                "UPDATE accounts SET " + assignments + " WHERE " + predicate,
+                (*fields.values(), *old.values()),
+            )
+            if cursor.rowcount != 1:
+                raise refused()
+        if database_identity(path) != identity:
+            raise refused()
+        if validate_custody is not None:
+            validate_custody()
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise refused() from None
+    finally:
+        connection.close()
