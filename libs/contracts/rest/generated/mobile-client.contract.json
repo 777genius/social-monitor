@@ -76,8 +76,8 @@
     "enumStrings": "preserve_raw_value_and_map_to_unknown_in_ui_layer",
     "additionalJsonProperties": "ignore_for_strong_models_preserve_in_raw_payload_when_available"
   },
-  "operationCount": 99,
-  "mobileReadyOperationCount": 99,
+  "operationCount": 100,
+  "mobileReadyOperationCount": 100,
   "devOnlyWorkspaceRoleOperations": [],
   "mobileReadyOperations": [
     "ApiKeysController_create",
@@ -116,6 +116,7 @@
     "PreliminarySourceReferencesController_read",
     "PreliminarySummaryPreviewController_create",
     "PublicApiAuditEventsController_list",
+    "ReaderPostsController_assessmentAudit",
     "ReaderPostsController_list",
     "ReaderSummaryController_get",
     "ReaderSummaryController_list",
@@ -1611,6 +1612,36 @@
       "requestBodySchemaRef": null,
       "successResponseSchemaRefs": [
         "#/components/schemas/ReaderPostsPageDto"
+      ]
+    },
+    {
+      "operationId": "ReaderPostsController_assessmentAudit",
+      "clientName": "ReaderPostsController_assessmentAudit",
+      "method": "GET",
+      "path": "/reader-posts/assessment-audit",
+      "tags": [
+        "reader-summaries"
+      ],
+      "summary": "Audit saved current assessment outcomes for one selected-interest window; read-only, no model calls or repairs.",
+      "pathParameters": [],
+      "queryParameters": [
+        "endedAt",
+        "interestId",
+        "startedAt"
+      ],
+      "requiredHeaders": [
+        "x-tenant-id",
+        "x-workspace-id"
+      ],
+      "optionalHeaders": [],
+      "requiresTenantWorkspace": true,
+      "supportsBearerApiKey": false,
+      "requiresBearerJwt": true,
+      "usesDevOnlyWorkspaceRoleHeader": false,
+      "devOnlyWorkspaceRoleRequired": false,
+      "requestBodySchemaRef": null,
+      "successResponseSchemaRefs": [
+        "#/components/schemas/ReaderPostAssessmentAuditDto"
       ]
     },
     {

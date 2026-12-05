@@ -1,4 +1,5 @@
 import type { JsonObject, TenantId, WorkspaceId } from "@social-monitor/shared-kernel";
+import type { ReaderPostAssessmentAuditConfiguration } from "../../domain/reader-post-assessment-audit";
 
 export type ReaderPostAssessmentSource = {
   readonly tenantId: TenantId; readonly workspaceId: WorkspaceId;
@@ -22,8 +23,16 @@ export type ReaderPostAssessmentIdentity = {
   matchesInputSha256(value: string): boolean;
 };
 
+export type ReaderPostAssessmentPreparation =
+  | { readonly kind: "ready"; readonly identity: ReaderPostAssessmentIdentity }
+  | { readonly kind: "unavailable"; readonly reason:
+      "unsupported_kind" | "incomplete_source" | "invalid_input" | "empty_input" | "configuration_invalid" };
+
 /** Pure preparation from the catalog's current transaction snapshot; no scoring or database access. */
 export interface ReaderPostAssessmentIdentityBuilder {
   readonly maxSourceBytes: number;
   prepare(source: ReaderPostAssessmentSource): ReaderPostAssessmentIdentity | undefined;
+  /** Optional for browse-only implementations; an audit must refuse if absent. */
+  readonly auditConfiguration?: ReaderPostAssessmentAuditConfiguration;
+  inspect?(source: ReaderPostAssessmentSource): ReaderPostAssessmentPreparation;
 }

@@ -7,6 +7,9 @@ import { DomainError } from "@social-monitor/shared-kernel";
 import type { JsonObject } from "@social-monitor/shared-kernel";
 import { READER_POST_CANDIDATE_BUDGET, type ReaderPost, type ReaderPostCatalog, type ReaderPostWindow } from "../../../application/contracts/reader-post-catalog";
 import { readerPromotionSourceForProviderKey } from "../../../domain/policies/reader-promotion-source-registry";
+import type { ReaderPostAssessmentAuditCatalog, ReaderPostAssessmentAuditWindow } from "../../../application/contracts/reader-post-assessment-audit";
+import { aggregateReaderPostAssessmentAudit, type ReaderPostAssessmentAuditEntry } from "../../../domain/reader-post-assessment-audit";
+import { readReaderPostAssessmentAudit } from "./reader-post-assessment-audit-query";
 
 export interface ReaderPostsSqlClient {
   $transaction<T>(operation: (tx: {
@@ -25,17 +28,34 @@ type PostRow = {
 };
 
 /** Read-only browse projection. It never queues assessments or publishes cards. */
-export class PrismaReaderPostCatalog implements ReaderPostCatalog {
+export class PrismaReaderPostCatalog implements ReaderPostCatalog, ReaderPostAssessmentAuditCatalog {
   constructor(private readonly client: ReaderPostsSqlClient,
     private readonly safety: SourceContentSafetyPolicy,
     private readonly assessment: ReaderPostAssessmentIdentityBuilder) {}
 
   async read(window: ReaderPostWindow): Promise<readonly ReaderPost[]> {
+    return (await this.readSnapshot(window)).posts;
+  }
+
+  async audit(window: ReaderPostAssessmentAuditWindow) {
+    if (this.assessment.inspect === undefined || this.assessment.auditConfiguration === undefined) {
+      throw new DomainError("external.dependency_unavailable", "Assessment audit is unavailable");
+    }
+    const snapshot = await this.readSnapshot(window, true);
+    return { ...aggregateReaderPostAssessmentAudit(snapshot.entries, this.assessment.auditConfiguration),
+      observedAt: snapshot.observedAt!, interestId: window.interestId,
+      startedAt: window.startedAt.toISOString(), endedAt: window.endedAt.toISOString() };
+  }
+
+  private async readSnapshot(window: ReaderPostWindow, audit = false) {
     return this.client.$transaction(async (tx) => {
       await tx.$executeRawUnsafe("SET TRANSACTION READ ONLY, DEFERRABLE");
       return runWithTenantDatabaseAccess(window, async () => {
       await tx.$executeRawUnsafe("SET LOCAL statement_timeout = '5000ms'");
       await tx.$executeRawUnsafe("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true),set_config('social_monitor.system_access','false',true)", window.tenantId, window.workspaceId);
+      const observedAt = audit ? (await tx.$queryRawUnsafe<{ observed_at: string }[]>(
+        `SELECT to_char(transaction_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS observed_at`))[0]?.observed_at : undefined;
+      if (audit && observedAt === undefined) throw new DomainError("operation.conflict", "Assessment audit clock unavailable");
       const rows = await tx.$queryRawUnsafe<PostRow[]>(`
         WITH visible AS MATERIALIZED (
         SELECT f.id::text AS id,s.id::text AS source_item_id,
@@ -65,8 +85,8 @@ export class PrismaReaderPostCatalog implements ReaderPostCatalog {
           AND COALESCE(f.provider_metadata->>'kind','') <> 'github_trending_page_repository'
           AND ($3::uuid IS NULL OR f.interest_id=$3::uuid)
           AND f.published_at >= $4::timestamptz AND f.published_at < $5::timestamptz
-          AND f.published_at <= clock_timestamp()
-          AND s.created_at+interval '180 days'>clock_timestamp()
+          AND f.published_at <= ${audit ? "transaction_timestamp()" : "clock_timestamp()"}
+          AND s.created_at+interval '180 days'>${audit ? "transaction_timestamp()" : "clock_timestamp()"}
           AND EXISTS (SELECT 1 FROM source_bindings b JOIN source_catalog_entries c
             ON c.id=b.source_catalog_entry_id AND c.provider_key=f.provider_key
             WHERE b.tenant_id=f.tenant_id AND b.workspace_id=f.workspace_id AND b.id=f.source_binding_id
@@ -101,6 +121,7 @@ export class PrismaReaderPostCatalog implements ReaderPostCatalog {
       }
       const answers = new Map<string, { usefulness: string; relevance: string }>();
       const capturedQuoteRows = new Set<string>();
+      const auditEntries = new Map<string, ReaderPostAssessmentAuditEntry>();
       // Rebuild in bounded batches; full request bodies never accumulate for the whole window.
       for (let offset = 0; offset < rows.length; offset += 100) {
         const prepared = new Map<string, ReaderPostAssessmentIdentity>();
@@ -110,7 +131,9 @@ export class PrismaReaderPostCatalog implements ReaderPostCatalog {
             interest: row.interest_query, contentHash: row.content_hash,
             sourceMetadata: row.source_metadata ?? {}, providerMetadata: row.provider_metadata ?? {},
             sourceBindingConfig: row.binding_config ?? {} };
-          const current = this.assessment.prepare(source);
+          const inspected = audit ? this.assessment.inspect!(source) : undefined;
+          const current = audit ? inspected?.kind === "ready" ? inspected.identity : undefined : this.assessment.prepare(source);
+          if (inspected?.kind === "unavailable") auditEntries.set(row.id, { providerKey: row.provider_key, reason: inspected.reason });
           if (current !== undefined) {
             prepared.set(row.id, current);
             if (current.quotedContextCaptured === true) capturedQuoteRows.add(row.id);
@@ -125,6 +148,15 @@ export class PrismaReaderPostCatalog implements ReaderPostCatalog {
           rubric_sha256: input.rubricSha256, input_builder_version: input.inputBuilderVersion,
           model_config_version: input.modelConfigVersion, request_sha256: input.requestSha256,
         }));
+        if (audit) {
+          const result = await readReaderPostAssessmentAudit(tx, window, batch, prepared);
+          for (const [id, outcome] of result.outcomes) {
+            const row = rows.slice(offset, offset + 100).find(candidate => candidate.id === id)!;
+            auditEntries.set(id, { providerKey: row.provider_key, ...outcome });
+          }
+          for (const [id, answer] of result.answers) answers.set(id, answer);
+          continue;
+        }
         const matched = await tx.$queryRawUnsafe<{ id: string; input_sha256: string; result: unknown }[]>(`
           SELECT p.id::text,r.input_sha256,r.result FROM jsonb_to_recordset($3::jsonb) AS p(
             id uuid,interest_id uuid,source_item_id uuid,source_revision_key text,source_snapshot_sha256 text,
@@ -165,10 +197,18 @@ export class PrismaReaderPostCatalog implements ReaderPostCatalog {
           ...(row.content_kind === "quote" && !capturedQuoteRows.has(row.id)
             ? { quotedContext: "not_captured" as const } : {}) }];
       });
+      // Audit denominator matches browse's safe unique-source projection in the
+      // selected interest/window, not raw feed rows or upstream completeness.
       // Select one projection per source only after current assessments match.
       const bySource = new Map<string, ReaderPost>();
       for (const post of posts.sort(bestAssessmentFirst)) if (!bySource.has(post.sourceItemId)) bySource.set(post.sourceItemId, post);
-      return [...bySource.values()];
+      const selected = [...bySource.values()];
+      const entries = audit ? selected.map(post => {
+        const entry = auditEntries.get(post.id);
+        if (entry === undefined) throw new DomainError("operation.conflict", "Incomplete assessment audit result");
+        return entry;
+      }) : [];
+      return { posts: selected, entries, observedAt };
       });
     }, { isolationLevel: "Serializable", timeout: 10000, maxWait: 5000 });
   }
