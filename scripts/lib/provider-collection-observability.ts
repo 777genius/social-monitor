@@ -48,6 +48,7 @@ export type ProviderCollectionObservation = {
 
 export const successfulProviderCollectionObservation = (params: {
   readonly telemetry: SourceFetchTelemetry | undefined;
+  readonly replayedWithoutTelemetry?: true;
   readonly fetched: number;
   readonly inserted: number;
   readonly storageDuplicates: number;
@@ -55,6 +56,8 @@ export const successfulProviderCollectionObservation = (params: {
   readonly maxFreshnessLagSeconds?: number;
 }): ProviderCollectionObservation => {
   assertProviderCollectionCompleteness(params.telemetry?.collectionComplete);
+  const collectionComplete = params.replayedWithoutTelemetry === true
+    ? false : params.telemetry?.collectionComplete;
   const targetItemCount = params.telemetry?.targetItemCount ?? params.fetched;
   const collectedItemCount =
     params.telemetry?.collectedItemCount ?? params.fetched;
@@ -81,9 +84,7 @@ export const successfulProviderCollectionObservation = (params: {
 
   return {
     acquisitionMode: "live_collection",
-    ...(params.telemetry?.collectionComplete === undefined ? {} : {
-      collectionComplete: params.telemetry.collectionComplete,
-    }),
+    ...(collectionComplete === undefined ? {} : { collectionComplete }),
     targetItemCount,
     collectedItemCount,
     acceptedItemCount,

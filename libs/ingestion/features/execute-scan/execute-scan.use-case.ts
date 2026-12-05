@@ -180,6 +180,17 @@ export class ExecuteScanUseCase {
             workspaceId: command.workspaceId,
             scanJobId: command.scanJobId,
             completedAt: existingAttempt!.toSnapshot().finishedAt!,
+            warnings: executionDecision.result.warnings,
+            // The saved attempt has counts, but no completeness or cursor evidence.
+            // Do not turn an interrupted partial result into a fresh complete scan.
+            collectionTelemetry: {
+              schemaVersion: 1,
+              status: 'succeeded',
+              providerKey: sourceBinding.providerKey,
+              collectionComplete: false,
+              backfillPending: false,
+              replayedWithoutTelemetry: true,
+            },
           }));
           if (!reported.ok) return err(reported.error);
           return ok(executionDecision.result);

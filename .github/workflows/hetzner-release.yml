@@ -15,7 +15,7 @@ on:
         required: true
         default: preflight
         type: choice
-        options: [preflight, activate, rollback-previous, recover-backend, recover-cohort]
+        options: [preflight, activate, rollback-previous, recover-backend, recover-cohort, migration-prepare, migration-run, migration-activate, migration-recover, migration-cancel, migration-rollback]
       rollback_sha:
         description: Full transaction SHA for backend recovery
         required: false
@@ -31,7 +31,7 @@ permissions: {}
 
 jobs:
   candidate:
-    if: (vars.HETZNER_RELEASE_MODE == 'preflight' || vars.HETZNER_RELEASE_MODE == 'manual' || vars.HETZNER_RELEASE_MODE == 'auto') && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)) && !(github.event_name == 'workflow_dispatch' && (inputs.action == 'recover-backend' || inputs.action == 'recover-cohort'))
+    if: (vars.HETZNER_RELEASE_MODE == 'preflight' || vars.HETZNER_RELEASE_MODE == 'manual' || vars.HETZNER_RELEASE_MODE == 'auto') && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)) && !(github.event_name == 'workflow_dispatch' && (inputs.action == 'recover-backend' || inputs.action == 'recover-cohort' || inputs.action == 'migration-recover' || inputs.action == 'migration-cancel' || inputs.action == 'migration-rollback'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -242,8 +242,64 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
+  migration:
+    needs: candidate
+    if: needs.candidate.outputs.phase == 'ready' && needs.candidate.outputs.lane == 'migration'
+    concurrency:
+      group: social-monitor-hetzner-production
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: production-hetzner
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - *mode
+      - *main
+      - *checkout
+      - *head
+      - *node
+      - *gate
+      - name: Run one explicit migration phase
+        if: steps.gate.outputs.phase == 'ready' && steps.gate.outputs.lane == 'migration'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_CONFIG_DIR: ${{ runner.temp }}/hetzner-gh-${{ github.job }}
+          HETZNER_RELEASE_MODE: ${{ vars.HETZNER_RELEASE_MODE }}
+          TRUSTED_MAIN: ${{ steps.main.outputs.sha }}
+          EXPECTED_SHA: ${{ needs.candidate.outputs.sha }}
+          EXPECTED_RUN: ${{ needs.candidate.outputs.run }}
+          EXPECTED_ARTIFACT: ${{ needs.candidate.outputs.artifact }}
+          EXPECTED_MANIFEST_HASH: ${{ needs.candidate.outputs.manifest_hash }}
+          EXPECTED_LANE: ${{ needs.candidate.outputs.lane }}
+          EXPECTED_FRONTEND_ARTIFACT: ${{ needs.candidate.outputs.frontend_artifact }}
+          EXPECTED_FRONTEND_MANIFEST_HASH: ${{ needs.candidate.outputs.frontend_manifest_hash }}
+          HETZNER_HOST: ${{ vars.HETZNER_HOST }}
+          HETZNER_PORT: ${{ vars.HETZNER_PORT }}
+          HETZNER_PRIVATE_KEY: ${{ secrets.HETZNER_PRIVATE_KEY }}
+          HETZNER_KNOWN_HOSTS: ${{ secrets.HETZNER_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          private="$(mktemp -d "$RUNNER_TEMP/hetzner-private-XXXXXXXX")"
+          trap 'timeout -k 2s 20s node --experimental-strip-types scripts/ci/hetzner-release-observe.mts auth-clear >/dev/null 2>&1 || true; rm -rf -- "$private"' EXIT
+          export HETZNER_PRIVATE_DIRECTORY="$private"
+          node --experimental-strip-types scripts/ci/hetzner-release-observe.mts migration
+      - name: Preserve finite migration receipt
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: hetzner-migration-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/hetzner-receipts-${{ github.job }}/receipt.jsonl
+            ${{ runner.temp }}/hetzner-receipts-${{ github.job }}/phases.jsonl
+          if-no-files-found: ignore
+          retention-days: 90
+
   recover:
-    if: github.event_name == 'workflow_dispatch' && (inputs.action == 'recover-backend' || inputs.action == 'recover-cohort') && (vars.HETZNER_RELEASE_MODE == 'manual' || vars.HETZNER_RELEASE_MODE == 'auto')
+    if: github.event_name == 'workflow_dispatch' && (inputs.action == 'recover-backend' || inputs.action == 'recover-cohort' || inputs.action == 'migration-recover' || inputs.action == 'migration-cancel' || inputs.action == 'migration-rollback') && (vars.HETZNER_RELEASE_MODE == 'manual' || vars.HETZNER_RELEASE_MODE == 'auto')
     concurrency:
       group: social-monitor-hetzner-production
       cancel-in-progress: false

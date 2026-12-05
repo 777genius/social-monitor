@@ -176,6 +176,22 @@ test('bounded TEST receipt rejects missing scenarios, fake restarts, unobserved 
   }
 });
 
+test('local old-image receipt remains explicitly distinct from CI evidence', () => {
+  const base = clone(old); delete base.ci_run_id;
+  const local = { ...base, provenance: 'hetzner-local', source_tree: 'e'.repeat(40) };
+  const receipt = evidence();
+  receipt.schema = 'social-monitor-image-schema-TEST-local-v1';
+  receipt.old = { sha: local.sha, source_tree: local.source_tree, provenance: local.provenance,
+    image_id: local.image_id, archive_sha256: local.archive_sha256 };
+  assert.deepEqual(complete(receipt, local, target, binding, testSourceSha), receipt);
+  for (const mutate of [v => { v.schema = 'social-monitor-image-schema-TEST-v2'; },
+    v => { v.old.ci_run_id = '123'; }, v => { v.old.source_tree = 'f'.repeat(40); },
+    v => { v.worker.workers[2].image_id = target.image_id; }]) {
+    const changed = clone(receipt); mutate(changed);
+    assert.throws(() => complete(changed, local, target, binding, testSourceSha));
+  }
+});
+
 test('portable in-image probe parses, and CLI failures emit no qualification receipt', () => {
   const checked = spawnSync(process.execPath, ['--check', path.join(source, 'scripts/ci/image-schema-compatibility-probe.mjs')], { encoding: 'utf8' });
   assert.ifError(checked.error); assert.equal(checked.status, 0, checked.stderr);

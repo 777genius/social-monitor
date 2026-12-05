@@ -32,7 +32,8 @@ export const decideScanAttemptExecution = (params: {
         inserted: snapshot.inserted,
         skippedDuplicates: snapshot.skippedDuplicates,
         projected: snapshot.projected,
-        warnings: [],
+        warnings: ['Scan result was replayed without collection telemetry; coverage is unknown.'],
+        replayedWithoutTelemetry: true,
       },
     };
   }
