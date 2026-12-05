@@ -70,7 +70,7 @@ describe("reader-summary optional preliminary discovery HTTP boundary", () => {
   });
 
   it("omits metadata and keeps existing API-key authorization when the query is absent", async () => {
-    const response = await get({ limit: 1 }, "smk_fixture").expect(200);
+    const response = await get({ limit: 1 }, "smk_test-secret").expect(200);
     expect(response.body).toEqual({ items: [], nextCursor: "normal-cursor" });
     expect(legacyAuth).toHaveBeenCalled();
     expect(verifyToken).not.toHaveBeenCalled();
@@ -81,7 +81,7 @@ describe("reader-summary optional preliminary discovery HTTP boundary", () => {
     "rejects %s without inventory access or a legacy auth fallback", async (condition) => {
       if (condition === "token-claim-only") membership.mockResolvedValue({ ...member(), source: "token_claim" });
       if (condition === "no-membership") membership.mockResolvedValue(null);
-      const token = condition === "api-key" ? "smk_fixture" : condition === "missing-token" ? null : "token-value";
+      const token = condition === "api-key" ? "smk_test-secret" : condition === "missing-token" ? null : "token-value";
       const response = await get(query, token, condition === "wrong-workspace" ? discoveryTestId(90) : undefined);
       expect(response.status).toBe(403);
       expect(candidates).not.toHaveBeenCalled();
