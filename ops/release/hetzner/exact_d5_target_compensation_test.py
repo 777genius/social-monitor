@@ -467,6 +467,54 @@ class CompensationTests(unittest.TestCase):
                     atomic(self.receipt_path, receipt)
                 self.denied(); self.assertEqual(self.commands(), ['stop'])
 
+    def test_post_stop_census_failure_resumes_the_same_persisted_fence(self):
+        for payload in (0, 1):
+            with self.subTest(payload=payload):
+                self.reset()
+                self.race = bool(payload)
+                peers = copy.deepcopy({s: v for s, v in self.values.items() if s != 'api'})
+                self.census_fault = Denied('database-evidence')
+                self.assertIs(self.denied(), self.census_fault)
+                before = read_json(self.path)
+                fence = copy.deepcopy(before['publication_fence'])
+                self.assertEqual(fence['mode'], 'stop-intent')
+                self.assertEqual(self.commands(), ['stop'])
+                self.assertFalse(self.values['api']['State']['Running'])
+                self.assertNotIn('publication_fence_aborts', before)
+
+                # An explicit later invocation reloads the durable intent; only
+                # census availability changes, not the API identity or fence.
+                self.tx = read_json(self.path)
+                self.census_fault = None
+                failed_snapshots = self.snapshots
+                if payload:
+                    error = self.denied()
+                    self.assertEqual(error.publication_diagnostic['kind'], 'publication-rollback-compensated')
+                else:
+                    self.prepare()
+                after = read_json(self.path)
+                resumed = after['publication_fence']
+                self.assertGreaterEqual(self.snapshots - failed_snapshots, 2)
+                self.assertEqual(self.commands(), ['stop', 'start'] if payload else ['stop'])
+                self.assertEqual(resumed['mode'], 'compensated' if payload else 'stopped')
+                for name, value in fence.items():
+                    if name != 'mode':
+                        self.assertEqual(resumed[name], value)
+                self.assertEqual(after['publication_fence_denials'][0], before['publication_fence_denials'][0])
+                if payload:
+                    self.assertEqual(resumed['rejected_census']['payloads'], 1)
+                    self.assertEqual(after['publication_fence_aborts'], [resumed])
+                else:
+                    self.assertNotIn('publication_fence_aborts', after)
+                self.assertEqual(self.values['api']['State']['Running'], bool(payload))
+                self.assertEqual(after['direction'], 'rollback')
+                self.assertEqual(after['phase'], 'restart-policy')
+                self.assertIsNone(after['outcome'])
+                for field in ('drain', 'drain_proof', 'signal_attempts', 'up_intents', 'created_ids', 'finished_at_ns'):
+                    self.assertNotIn(field, after)
+                self.assertEqual(peers, {s: v for s, v in self.values.items() if s != 'api'})
+                self.cohort.core.host.command.assert_not_called()
+
     def test_uncertain_stop_or_census_never_authorizes_start(self):
         for fault in ('137', 'oom', 'restart', 'unknown-census', 'sessions', 'prepared', 'hidden-counts'):
             with self.subTest(fault=fault):
