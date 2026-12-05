@@ -86,11 +86,11 @@ final class _PreliminarySummaryDaySectionState
                       ),
                       for (final edition in value) ...[
                         const SizedBox(height: AppSpacing.md),
-                        Text(
-                          edition.interestName,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
                         PublishedPreliminarySummarySection(
+                          key: ValueKey((
+                            edition.interestId,
+                            edition.summary.publicationId,
+                          )),
                           summary: edition.summary,
                           onOpenSource: (uri) => unawaited(
                             widget.store.openSource(

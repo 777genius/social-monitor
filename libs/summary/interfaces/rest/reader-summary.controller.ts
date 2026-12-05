@@ -1,4 +1,4 @@
-import { Controller, Get, Headers, Inject, Param, Query } from "@nestjs/common";
+import { Controller, Get, Header, Headers, Inject, Param, Query } from "@nestjs/common";
 import {
   ApiHeader,
   ApiOkResponse,
@@ -7,6 +7,7 @@ import {
   ApiTags,
 } from "@nestjs/swagger";
 import { WorkspaceRoleHeaderParser } from "@social-monitor/identity/interfaces/authorization/workspace-role-header.parser";
+import { UserWorkspaceRequestAuthorizer } from "@social-monitor/identity/interfaces/authorization/user-workspace-request.authorizer";
 import {
   ApiKeyRequestAuthorizer,
   hasBearerAuthorizationHeader,
@@ -28,6 +29,7 @@ import type { ReaderSummaryCadence, ReaderSummaryScope } from "../../domain";
 import { GetReaderSummaryUseCase } from "../../features/get-reader-summary/get-reader-summary.use-case";
 import { ListReaderSummaryPeriodsUseCase } from "../../features/list-reader-summary-periods/list-reader-summary-periods.use-case";
 import { ListReaderSummariesUseCase } from "../../features/list-reader-summaries/list-reader-summaries.use-case";
+import { DiscoverPreliminaryPublicationsUseCase } from "../../features/discover-preliminary-publications/discover-preliminary-publications.use-case";
 import {
   readerSummaryResponseFromReaderSummary,
   listReaderSummaryPeriodsResponseFromReaderSummaryPeriods,
@@ -50,9 +52,12 @@ export class ReaderSummaryController {
     @Inject(WORKSPACE_AUTHORIZATION_POLICY)
     private readonly workspaceAuthorization: WorkspaceAuthorizationPolicyPort,
     private readonly workspaceRoleHeaderParser: WorkspaceRoleHeaderParser,
+    private readonly userWorkspaceRequestAuthorizer: UserWorkspaceRequestAuthorizer,
+    private readonly discoverPreliminaryPublications: DiscoverPreliminaryPublicationsUseCase,
   ) {}
 
   @Get()
+  @Header("Cache-Control", "no-store")
   @ApiOperation({
     summary: "List tenant/workspace summaries with cursor pagination.",
   })
@@ -77,6 +82,8 @@ export class ReaderSummaryController {
   @ApiQuery({ name: "periodStartedAt", required: false, type: String })
   @ApiQuery({ name: "periodEndedAt", required: false, type: String })
   @ApiQuery({ name: "timezone", required: false, type: String })
+  @ApiQuery({ name: "preliminaryLocalDay", required: false, type: String, description:
+    "Exact YYYY-MM-DD for minimal published preliminary addresses. Requires explicit timezone, workspace scope and durable user authorization; API keys and development roles are insufficient." })
   @ApiQuery({ name: "providerKey", required: false, type: String })
   @ApiQuery({ name: "userId", required: false, type: String })
   @ApiQuery({ name: "subscriptionId", required: false, type: String })
@@ -111,17 +118,29 @@ export class ReaderSummaryController {
     @Query("memoryGuidanceApplied") memoryGuidanceApplied: string | undefined,
     @Query("limit") limitQuery: string | undefined,
     @Query("cursor") cursor: string | undefined,
+    @Query("preliminaryLocalDay") preliminaryLocalDay?: string,
   ): Promise<ListReaderSummariesResponseDto> {
     const scope = requireTenantScope({
       tenantIdHeader: tenantHeader,
       workspaceIdHeader: workspaceHeader,
     });
-    await this.authorizeReaderSummaryRead(
-      scope.tenantId,
-      scope.workspaceId,
-      workspaceRoleHeader,
-      authorizationHeader,
-    );
+    let preliminaryPublications: ListReaderSummariesResponseDto["preliminaryPublications"];
+    if (preliminaryLocalDay !== undefined) {
+      const principal = await this.userWorkspaceRequestAuthorizer.authorize({ authorizationHeader, ...scope,
+        operation: "reader-summaries.read" });
+      if (principal.membershipSource !== "durable") {
+        throw new DomainError("authorization.denied", "Preliminary publication is not authorized");
+      }
+      if ((scopeType !== undefined && scopeType !== "workspace") || interestId !== undefined) {
+        throw new DomainError("validation.failed", "Preliminary discovery requires workspace scope without interestId");
+      }
+      const discovery = await this.discoverPreliminaryPublications.execute({ actorId: principal.actorId,
+        scope, localDay: preliminaryLocalDay, timezone: timezone ?? "" });
+      if (!discovery.ok) throw discovery.error;
+      preliminaryPublications = discovery.value;
+    } else {
+      await this.authorizeReaderSummaryRead(scope.tenantId, scope.workspaceId, workspaceRoleHeader, authorizationHeader);
+    }
 
     const result = await this.listReaderSummaries.execute({
       tenantId: scope.tenantId,
@@ -156,7 +175,8 @@ export class ReaderSummaryController {
       throw result.error;
     }
 
-    return listReaderSummariesResponseFromReaderSummaries(result.value);
+    return { ...listReaderSummariesResponseFromReaderSummaries(result.value),
+      ...(preliminaryPublications === undefined ? {} : { preliminaryPublications }) };
   }
 
   @Get("periods")

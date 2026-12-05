@@ -8,7 +8,9 @@ Future<void> main() async {
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   final fixture = PreliminaryDiscoveryHttpFixture(server)..listen();
   stdout.writeln('SYNTHETIC_API_BASE_URL=${fixture.baseUrl}');
-  stdout.writeln('Controls: status 200|403|404; requests; q');
+  stdout.writeln(
+    'Controls: status 200|403|404; metadata empty|present; requests; q',
+  );
   await for (final command
       in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
     if (command == 'q') break;
@@ -22,9 +24,13 @@ Future<void> main() async {
               'query': request.uri.queryParameters,
               'tenantId': request.headers.value('x-tenant-id'),
               'workspaceId': request.headers.value('x-workspace-id'),
+              'responseStatus': request.response.statusCode,
             },
         ]),
       );
+    } else if (command == 'metadata empty' || command == 'metadata present') {
+      fixture.omitPublications = command == 'metadata empty';
+      stdout.writeln('SYNTHETIC_METADATA_EMPTY=${fixture.omitPublications}');
     } else if (command.startsWith('status ')) {
       final status = int.tryParse(command.substring(7));
       if ({200, 403, 404}.contains(status)) {

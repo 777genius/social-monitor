@@ -11,7 +11,7 @@ List<PreliminarySummaryDayEdition> preliminaryDayEditions({
   required String localDay,
 }) => [
   PreliminarySummaryDayEdition(
-    interestName: 'Synthetic topic',
+    interestId: 'synthetic-interest',
     summary: preliminarySummary(title: title, localDay: localDay),
   ),
 ];

@@ -81,6 +81,7 @@ export 'models/plan_interest_coverage_response_dto.dart';
 export 'models/post_rating_dto.dart';
 export 'models/post_rating_lookup_target_dto.dart';
 export 'models/post_rating_target_dto.dart';
+export 'models/preliminary_publication_address_dto.dart';
 export 'models/preliminary_publication_receipt_dto.dart';
 export 'models/preliminary_publication_reconcile_response_dto.dart';
 export 'models/preliminary_publication_request_dto.dart';

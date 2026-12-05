@@ -16,12 +16,34 @@ final class PreliminaryDiscoveryHttpFixture {
   final HttpServer server;
   final requests = <HttpRequest>[];
   int preliminaryStatus = HttpStatus.ok;
+  int metadataStatus = HttpStatus.ok;
+  bool omitPublications = false;
+  String metadataDigest = 'a' * 64;
   Completer<void>? preliminaryResponseGate;
+  final _publicationDays = <String, String>{};
 
   String get baseUrl => 'http://${server.address.address}:${server.port}';
 
   List<HttpRequest> get preliminaryRequests => requests
-      .where((request) => request.uri.path == '/preliminary-publication-days')
+      .where(
+        (request) =>
+            request.uri.queryParameters.containsKey('preliminaryLocalDay') ||
+            request.uri.path.startsWith('/preliminary-publications/'),
+      )
+      .toList(growable: false);
+
+  List<HttpRequest> get metadataRequests => requests
+      .where(
+        (request) =>
+            request.uri.path == '/reader-summaries' &&
+            request.uri.queryParameters.containsKey('preliminaryLocalDay'),
+      )
+      .toList(growable: false);
+
+  List<HttpRequest> get publicationRequests => requests
+      .where(
+        (request) => request.uri.path.startsWith('/preliminary-publications/'),
+      )
       .toList(growable: false);
 
   void listen() {
@@ -45,26 +67,38 @@ final class PreliminaryDiscoveryHttpFixture {
     }
     var status = HttpStatus.notFound;
     Object body = {'message': 'Synthetic endpoint unavailable'};
-    if (request.uri.path == '/interests') {
-      status = HttpStatus.ok;
+    final preliminaryDay = request.uri.queryParameters['preliminaryLocalDay'];
+    if (request.uri.path == '/reader-summaries' && preliminaryDay != null) {
+      final day = preliminaryDay;
+      status = metadataStatus;
+      final id = 'synthetic-main-publication-$day';
+      final hasPublication =
+          !omitPublications &&
+          request.uri.queryParameters['timezone'] == 'Europe/Kyiv';
+      if (hasPublication) _publicationDays[id] = day;
       body = {
-        'interests': [
-          _interest('synthetic-interest', 'Synthetic topic', 'active'),
-          _interest(
-            'synthetic-archived',
-            'Archived synthetic topic',
-            'archived',
-          ),
+        'items': <Object?>[],
+        'preliminaryPublications': [
+          if (hasPublication)
+            {
+              'interestId': 'synthetic-interest',
+              'publicationId': id,
+              'localDay': day,
+              'timezone': 'Europe/Kyiv',
+              'digest': metadataDigest,
+            },
         ],
       };
-    } else if (request.uri.path == '/preliminary-publication-days' &&
-        request.uri.queryParameters['timezone'] == 'Europe/Kyiv') {
+      final gate = preliminaryResponseGate;
+      if (gate != null) await gate.future;
+    } else if (request.uri.path.startsWith('/preliminary-publications/')) {
       status = preliminaryStatus;
       final gate = preliminaryResponseGate;
       if (gate != null) await gate.future;
-      if (status == HttpStatus.ok) {
-        body = _publication(request.uri.queryParameters['localDay']!);
-      }
+      final id = request.uri.pathSegments.last;
+      final day = _publicationDays[id];
+      if (day == null) status = HttpStatus.notFound;
+      if (status == HttpStatus.ok) body = _publication(day!, id);
     }
     request.response
       ..statusCode = status
@@ -73,22 +107,12 @@ final class PreliminaryDiscoveryHttpFixture {
     await request.response.close();
   }
 
-  Map<String, Object?> _interest(String id, String name, String status) => {
-    'id': id,
-    'name': name,
-    'query': 'synthetic query',
-    'status': status,
-    'tenantId': preliminaryDiscoveryScope.tenantId,
-    'workspaceId': preliminaryDiscoveryScope.workspaceId,
-    'createdAt': '2026-11-01T00:00:00.000Z',
-  };
-
-  Map<String, Object?> _publication(String day) {
+  Map<String, Object?> _publication(String day, String id) {
     final midnight = DateTime.parse('${day}T00:00:00Z');
     final startedAt = midnight.subtract(const Duration(hours: 2));
     return {
       'kind': 'published_preliminary',
-      'publicationId': 'synthetic-main-publication',
+      'publicationId': id,
       'digest': 'a' * 64,
       'edition': {
         'schemaVersion': 'preliminary-summary-edition-v1',

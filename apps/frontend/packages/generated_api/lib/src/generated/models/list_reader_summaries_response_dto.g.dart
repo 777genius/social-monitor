@@ -17,6 +17,13 @@ ListReaderSummariesResponseDto _$ListReaderSummariesResponseDtoFromJson(
       )
       .toList(),
   nextCursor: json['nextCursor'] as String?,
+  preliminaryPublications: (json['preliminaryPublications'] as List<dynamic>?)
+      ?.map(
+        (e) => PreliminaryPublicationAddressDto.fromJson(
+          e as Map<String, dynamic>,
+        ),
+      )
+      .toList(),
 );
 
 Map<String, dynamic> _$ListReaderSummariesResponseDtoToJson(
@@ -24,4 +31,5 @@ Map<String, dynamic> _$ListReaderSummariesResponseDtoToJson(
 ) => <String, dynamic>{
   'items': instance.items,
   'nextCursor': instance.nextCursor,
+  'preliminaryPublications': instance.preliminaryPublications,
 };

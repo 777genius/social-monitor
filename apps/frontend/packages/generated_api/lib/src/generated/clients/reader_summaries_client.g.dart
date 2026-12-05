@@ -352,6 +352,7 @@ class _ReaderSummariesClient implements ReaderSummariesClient {
   Future<ListReaderSummariesResponseDto> readerSummaryControllerList({
     required String xWorkspaceId,
     required String xTenantId,
+    String? preliminaryLocalDay,
     String? cursor,
     num? limit,
     bool? memoryGuidanceApplied,
@@ -370,6 +371,7 @@ class _ReaderSummariesClient implements ReaderSummariesClient {
   }) async {
     final _extra = <String, dynamic>{};
     final queryParameters = <String, dynamic>{
+      r'preliminaryLocalDay': preliminaryLocalDay,
       r'cursor': cursor,
       r'limit': limit,
       r'memoryGuidanceApplied': memoryGuidanceApplied,
