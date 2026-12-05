@@ -12,6 +12,7 @@ from cohort_controller import CohortRelease
 from cohort_host import TARGETS
 from contract import Denied, atomic, digest, read_json
 from frontend_host import MOUNTS
+from worker_host import SERVICE
 import exact_d5_target_policy as policy
 import exact_d5_target_publications as publications
 import exact_d5_target_rollback as rollback
@@ -77,6 +78,8 @@ class CompensationTests(unittest.TestCase):
         atomic(self.receipt_path, receipt, immutable=True); atomic(self.path, self.tx)
         self.cohort.observe = Mock(side_effect=lambda *a, **kw: ({}, copy.deepcopy(self.targets), copy.deepcopy(self.values)))
         self.cohort.seal = Mock()
+        self.cohort.host.worker.signal_ready = Mock(return_value=True)
+        self.cohort.capability = Mock(return_value=None)
         core.host.probe.return_value = True
         core.host.docker.side_effect = self.docker
         self.payload = 0; self.race = True; self.start_fault = None
@@ -365,6 +368,69 @@ class CompensationTests(unittest.TestCase):
                 self.assertEqual(read_json(self.path)['publication_fence']['mode'], 'restart-intent')
                 self.assertNotIn('publication_fence_aborts', read_json(self.path))
 
+
+    def test_new_fence_refuses_unready_worker_before_api_stop(self):
+        for fault in ('missing', 'exited', 'signal', 'capability'):
+            with self.subTest(fault=fault):
+                self.reset(); self.race = False
+                expected = 'worker-drain-bootstrap'
+                if fault == 'missing':
+                    del self.values[SERVICE]; del self.targets[SERVICE]
+                    expected = 'cohort-worker-missing'
+                elif fault == 'exited':
+                    self.values[SERVICE]['State'].update(Running=False, Status='exited', Pid=0)
+                    self.targets[SERVICE]['running'] = False
+                elif fault == 'signal':
+                    self.cohort.host.worker.signal_ready.return_value = False
+                else:
+                    expected = 'worker-drain-capability-missing'
+                    self.cohort.capability.side_effect = Denied(expected)
+                self.assertEqual(str(self.denied()), expected)
+                self.assertTrue(self.values['api']['State']['Running'])
+                self.assertEqual(self.commands(), [])
+                saved = read_json(self.path)
+                self.assertNotIn('publication_fence', saved)
+                self.assertNotIn('drain', saved)
+                self.assertEqual(saved['publication_fence_denials'][-1]['diagnostic']['host_code'], expected)
+                if fault != 'capability': self.cohort.capability.assert_not_called()
+
+    def test_new_fence_checks_worker_before_stopping_api(self):
+        self.race = False
+        order = []
+        self.cohort.host.worker.signal_ready.side_effect = lambda value: order.append('signal-ready') or True
+        self.cohort.capability.side_effect = lambda target: order.append('capability')
+        def docker(*args):
+            order.append(args[0])
+            return self.docker(*args)
+        self.cohort.core.host.docker.side_effect = docker
+        self.prepare()
+        self.assertEqual(order, ['signal-ready', 'capability', 'stop'])
+        self.cohort.capability.assert_called_once_with(self.targets[SERVICE])
+        self.assertEqual(read_json(self.path)['publication_fence']['mode'], 'stopped')
+
+    def test_saved_drain_and_proven_starting_phase_do_not_rebootstrap_worker(self):
+        for phase in ('restart-policy', 'signal', 'draining', 'starting'):
+            with self.subTest(phase=phase):
+                self.reset(); self.race = False
+                self.tx['phase'] = phase
+                worker = self.values[SERVICE]
+                worker['State'].update(Running=False, Status='exited', Pid=0)
+                self.targets[SERVICE]['running'] = False
+                proof = {'container_id': worker['Id'], 'image_id': worker['Image'],
+                    'started_at_sha256': digest(worker['State']['StartedAt']),
+                    'restart_count': str(worker['RestartCount'])}
+                if phase == 'starting':
+                    self.tx['drain_proof'] = {**proof, 'drained': True, 'service': SERVICE}
+                else:
+                    self.tx['drain'] = proof
+                self.cohort.host.worker.signal_ready.side_effect = AssertionError('unexpected bootstrap')
+                self.cohort.capability.side_effect = AssertionError('unexpected capability')
+                self.prepare()
+                self.assertEqual(self.commands(), ['stop'])
+                self.assertEqual(read_json(self.path)['publication_fence']['mode'], 'stopped')
+                self.cohort.host.worker.signal_ready.assert_not_called()
+                self.cohort.capability.assert_not_called()
+
     def test_compensation_attempt_limit_refuses_before_another_stop(self):
         self.tx['publication_fence_aborts'] = [{} for _ in range(100)]
         self.denied(); self.assertEqual(self.commands(), [])
@@ -400,6 +466,54 @@ class CompensationTests(unittest.TestCase):
                     else: receipt['snapshot_sha256'] = 'sha256:' + 'e' * 64
                     atomic(self.receipt_path, receipt)
                 self.denied(); self.assertEqual(self.commands(), ['stop'])
+
+    def test_post_stop_census_failure_resumes_the_same_persisted_fence(self):
+        for payload in (0, 1):
+            with self.subTest(payload=payload):
+                self.reset()
+                self.race = bool(payload)
+                peers = copy.deepcopy({s: v for s, v in self.values.items() if s != 'api'})
+                self.census_fault = Denied('database-evidence')
+                self.assertIs(self.denied(), self.census_fault)
+                before = read_json(self.path)
+                fence = copy.deepcopy(before['publication_fence'])
+                self.assertEqual(fence['mode'], 'stop-intent')
+                self.assertEqual(self.commands(), ['stop'])
+                self.assertFalse(self.values['api']['State']['Running'])
+                self.assertNotIn('publication_fence_aborts', before)
+
+                # An explicit later invocation reloads the durable intent; only
+                # census availability changes, not the API identity or fence.
+                self.tx = read_json(self.path)
+                self.census_fault = None
+                failed_snapshots = self.snapshots
+                if payload:
+                    error = self.denied()
+                    self.assertEqual(error.publication_diagnostic['kind'], 'publication-rollback-compensated')
+                else:
+                    self.prepare()
+                after = read_json(self.path)
+                resumed = after['publication_fence']
+                self.assertGreaterEqual(self.snapshots - failed_snapshots, 2)
+                self.assertEqual(self.commands(), ['stop', 'start'] if payload else ['stop'])
+                self.assertEqual(resumed['mode'], 'compensated' if payload else 'stopped')
+                for name, value in fence.items():
+                    if name != 'mode':
+                        self.assertEqual(resumed[name], value)
+                self.assertEqual(after['publication_fence_denials'][0], before['publication_fence_denials'][0])
+                if payload:
+                    self.assertEqual(resumed['rejected_census']['payloads'], 1)
+                    self.assertEqual(after['publication_fence_aborts'], [resumed])
+                else:
+                    self.assertNotIn('publication_fence_aborts', after)
+                self.assertEqual(self.values['api']['State']['Running'], bool(payload))
+                self.assertEqual(after['direction'], 'rollback')
+                self.assertEqual(after['phase'], 'restart-policy')
+                self.assertIsNone(after['outcome'])
+                for field in ('drain', 'drain_proof', 'signal_attempts', 'up_intents', 'created_ids', 'finished_at_ns'):
+                    self.assertNotIn(field, after)
+                self.assertEqual(peers, {s: v for s, v in self.values.items() if s != 'api'})
+                self.cohort.core.host.command.assert_not_called()
 
     def test_uncertain_stop_or_census_never_authorizes_start(self):
         for fault in ('137', 'oom', 'restart', 'unknown-census', 'sessions', 'prepared', 'hidden-counts'):

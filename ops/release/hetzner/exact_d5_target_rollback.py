@@ -253,6 +253,15 @@ def prepare(cohort, key, tx, admission, targets, values):
             state = value['State']
             require(type(state['Running']) is bool and state.get('Restarting') is False,
                     'exact-transition-outcome-uncertain')
+            if (state['Running'] and tx.get('phase') in ('restart-policy', 'signal', 'draining')
+                    and 'drain' not in tx):
+                # Refuse known drain failures before taking a healthy API down.
+                # The real drain still rechecks the current process after this fence.
+                require(SERVICE in targets and SERVICE in values, 'cohort-worker-missing')
+                worker = values[SERVICE]
+                require(worker['State']['Running'] and cohort.host.worker.signal_ready(worker),
+                        'worker-drain-bootstrap')
+                cohort.capability(targets[SERVICE])
             fence = {'mode': 'stop-intent' if state['Running'] else 'terminal-intent', 'container_id': api['id'],
                      'started_at_sha256': digest(value['State']['StartedAt']),
                      'restart_count': value['RestartCount'], 'intent_ns': time.time_ns()}
