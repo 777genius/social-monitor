@@ -32,6 +32,8 @@ BASE_FILES = ('controller.py', 'contract.py', 'archive.py', 'bounds.py', 'eviden
               'exact_migration_policy.py', 'exact_migration_journal.py', 'exact_migration_identity.py',
               'exact_migration_runner.py', 'exact_migration_coordinator.py', 'exact_migration_wire.py',
               'exact_migration_fence.py',
+              'exact_transition_profiles.py', 'exact_d5_target_policy.py', 'exact_d5_target_runtime.py',
+              'exact_d5_target_publications.py', 'exact_d5_target_rollback.py',
               'host.py', 'worker_host.py', 'backend_host.py', 'backend_controller.py', 'compose_contract.py',
               'cohort_frontend_receive.py', 'cohort_backend_receive.py', 'frontend_ingress.py', 'frontend_bundle.py', 'frontend_tree.py',
               'cohort_controller.py', 'cohort_host.py', 'cohort_compose.py', 'cohort_wire.py', 'frontend_host.py',

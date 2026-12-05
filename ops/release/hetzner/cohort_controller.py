@@ -198,7 +198,8 @@ class CohortRelease:
         journal = MigrationJournal(path, saved, self.core.c['backup_identity']['system_identifier'],
                                    self.core.c['evidence_max_age_seconds'])
         state = journal.read()
-        proof = compatibility.get('deltas', {}).get('api', {}).get('reviewed_exact_transition')
+        field = 'reviewed_d5_target_transition' if journal.retained_schema else 'reviewed_exact_transition'
+        proof = compatibility.get('deltas', {}).get('api', {}).get(field)
         require(state['phase'] == 'migrated' and state['delta'] == proof,
                 'cohort-exact-migration-journal')
 
@@ -345,6 +346,12 @@ class CohortRelease:
         require(backend_item['sha'] + '-' + backend_item['ci_run_id'] == key, 'cohort-binding')
         snapshot, targets, values = self.observe(complete=True)
         for value in values.values(): self.roots(value)
+        from exact_d5_target_policy import selected as d5_selected, binding as d5_binding, OLD_IMAGE
+        if d5_selected(backend_item):
+            d5_binding(backend_item)
+            require(all(targets[s]['image'] == OLD_IMAGE for s in cohort_compose.BACKEND), 'exact-transition-binding')
+            from exact_d5_target_publications import empty
+            empty(self.core)
         env = values[SERVICE].get('Config', {}).get('Env')
         require(isinstance(env, list) and all(isinstance(entry, str) for entry in env), 'cohort-worker-pause')
         for name, value in (('INTELLIGENCE_SUMMARY_EXECUTION_PAUSED', 'true'),
@@ -423,6 +430,26 @@ class CohortRelease:
             expected = admission['frontend']['tree_sha256']
         require(actual == expected, 'cohort-frontend-tree-changed')
 
+    def publication_rollback_fence(self, tx, admission, targets, values, prepare=False):
+        from exact_d5_target_policy import selected
+        if not selected(admission) or tx['direction'] != 'rollback':
+            return targets, values
+        from exact_d5_target_rollback import prepare as prepare_fence, verify
+        key = admission['sha'] + '-' + admission['ci_run_id']
+        try:
+            if prepare:
+                return prepare_fence(self, key, tx, admission, targets, values)
+            verify(self, tx, admission, targets, values)
+        except Denied as error:
+            denials = tx.setdefault('publication_fence_denials', [])
+            require(isinstance(denials, list) and len(denials) < 100, 'cohort-transaction-state')
+            diagnostic = getattr(error, 'publication_diagnostic',
+                                 {'kind': 'publication-fence-unproven', 'host_code': str(error)})
+            denials.append({'at_ns': time.time_ns(), 'diagnostic': diagnostic})
+            atomic(self.path('transactions', key), tx)
+            raise
+        return targets, values
+
     def drain(self, key, tx, admission, targets, values):
         worker = self.host.worker
         self.host.worker = _SealedWorker(worker, lambda: self.seal(admission, tx['direction'] == 'rollback'))
@@ -468,6 +495,7 @@ class CohortRelease:
         order = (FRONTEND, 'api', SERVICE) if rollback else TARGETS
         path = self.path('transactions', key)
         for service in order:
+            self.publication_rollback_fence(tx, admission, targets, values)
             target, old = targets.get(service), tx['origin_ids'].get(service)
             expected = tx.get('created_ids', {}).get(service)
             if service == SERVICE and target is not None and target['image'] == images[SERVICE]:
@@ -485,6 +513,7 @@ class CohortRelease:
                     require(state['State']['StartedAt'].startswith('0001-01-01T00:00:00') and
                             state['RestartCount'] == 0, 'cohort-created-start-state')
                     self.seal(admission, rollback)
+                    self.publication_rollback_fence(tx, admission, targets, values)
                     self.core.host.docker('start', target['id'])
                     _, targets, values = self.observe(admission, check_runtime=not rollback)
                 continue
@@ -496,6 +525,7 @@ class CohortRelease:
             tx.setdefault('up_intents', {}).setdefault(service, time.time_ns()); atomic(path, tx)
             if service == FRONTEND: self.front_ref(admission)
             self.seal(admission, rollback)
+            self.publication_rollback_fence(tx, admission, targets, values)
             self.host.up({s: images[s] for s in cohort_compose.BACKEND}, sources,
                 self.path('overrides', key + ('-rollback' if rollback else '')), admission['compose_hash'], service)
             _, targets, values = self.observe(admission, check_runtime=not rollback)
@@ -509,6 +539,11 @@ class CohortRelease:
 
     def finish(self, key, tx, admission, targets):
         rollback = tx['direction'] == 'rollback'
+        from exact_d5_target_policy import selected
+        if rollback and selected(admission):
+            _, checked, values = self.observe(admission, complete=True, check_runtime=False)
+            require(checked == targets, 'cohort-target-drift')
+            self.publication_rollback_fence(tx, admission, checked, values)
         self.seal(admission, rollback)
         name = key + ('-rollback' if rollback else '')
         path = self.path('receipts', name)
@@ -626,8 +661,11 @@ class CohortRelease:
             if recovered:
                 tx['drain_proof'] = previous_tx['drain_proof']
                 tx['up_intents'] = {s: time.time_ns() for s in TARGETS if s not in targets}
+            from exact_d5_target_rollback import retain_api_replacement
+            retain_api_replacement(tx, previous_tx, admission)
             atomic(path, tx)
         self.core.retained_database(admission, tx['database'])
+        targets, values = self.publication_rollback_fence(tx, admission, targets, values, prepare=True)
         if tx.get('outcome') is not None or self.path('receipts', key + ('-rollback' if rollback else '')).exists():
             require(self.ready(targets, values, admission, rollback), 'cohort-receipt-not-current')
             return self.finish(key, tx, admission, targets)

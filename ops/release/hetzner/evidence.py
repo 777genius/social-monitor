@@ -300,6 +300,12 @@ def backend_compatibility(evidence, revisions, candidate, snapshot):
         require(isinstance(paths, list) and all(isinstance(p, str) and p and '..' not in p.split('/')
                 and not p.startswith('/') for p in paths) and (paths or base == candidate), 'backend-delta-paths')
         exact_proof = delta.get('reviewed_exact_transition')
+        d5_proof = delta.get('reviewed_d5_target_transition')
+        require(exact_proof is None or d5_proof is None, 'backend-sensitive-files')
+        if d5_proof is not None:
+            from exact_d5_target_policy import proof as d5_target_proof
+            d5_target_proof(d5_proof, delta, evidence, base, candidate, snapshot, paths)
+            exact_services.add(service)
         if exact_proof is not None:
             exact_transition_proof(exact_proof, delta, evidence, base, candidate, snapshot, paths)
             exact_services.add(service)
@@ -314,7 +320,7 @@ def backend_compatibility(evidence, revisions, candidate, snapshot):
             proof = delta.get(field)
             if proof is None:
                 continue
-            require(exact_proof is None and reviewed is None and base == expected_base and isinstance(proof, dict) and
+            require(exact_proof is None and d5_proof is None and reviewed is None and base == expected_base and isinstance(proof, dict) and
                     set(proof) == {'base', 'head', 'delta_sha256', 'review_delta_sha256', 'continuation'} and
                     proof['base'] == base and proof['head'] == candidate and
                     proof['delta_sha256'] == delta['delta_sha256'] and
@@ -325,7 +331,7 @@ def backend_compatibility(evidence, revisions, candidate, snapshot):
                     'backend-sensitive-files')
             reviewed, review_paths = proof, expected_paths
         allowed = lambda p: package_ci_path(p) or reviewed is not None and p in review_paths
-        if 'package.json' in paths and exact_proof is None:
+        if 'package.json' in paths and exact_proof is None and d5_proof is None:
             require(all(allowed(p) for p in paths),
                     'backend-sensitive-files')
             package_script_proof(delta.get('package_scripts'), base, candidate, delta['delta_sha256'],
@@ -349,14 +355,17 @@ def backend_compatibility(evidence, revisions, candidate, snapshot):
             'apps/intelligence-worker/src/worker-shutdown-signal.fixture.cts'}
         require(not any(not p.startswith('docs/') and p != WORKER_README and
                 ((p in lifecycle and p != 'package.json') or p.startswith(denied) or p.rsplit('/', 1)[-1] == 'schema.prisma' or
-                 '/prisma/migrations/' in p) and exact_proof is None and not (reviewed is not None and p in review_paths) for p in paths), 'backend-sensitive-files')
+                 '/prisma/migrations/' in p) and exact_proof is None and d5_proof is None
+                and not (reviewed is not None and p in review_paths) for p in paths), 'backend-sensitive-files')
     require(not exact_services or exact_services == set(revisions) == {'api', 'jev-intelligence-worker'},
             'backend-sensitive-files')
     result = {'policy': 'backend-cohort-ci-v1', 'deltas': deltas,
               'run_attempt': evidence['run_attempt'], 'jobs_sha256': digest(evidence['job_observations'])}
     if exact_services:
-        require(deltas['api']['reviewed_exact_transition'] ==
-                deltas['jev-intelligence-worker']['reviewed_exact_transition'], 'backend-sensitive-files')
+        field = ('reviewed_d5_target_transition' if 'reviewed_d5_target_transition' in deltas['api']
+                 else 'reviewed_exact_transition')
+        require(deltas['api'].get(field) is not None and deltas['api'].get(field) ==
+                deltas['jev-intelligence-worker'].get(field), 'backend-sensitive-files')
         result['exact_transition'] = True
     return result
 

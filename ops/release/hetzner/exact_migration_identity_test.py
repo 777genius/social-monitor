@@ -64,7 +64,19 @@ class IdentityTests(unittest.TestCase):
         options = run.call_args.kwargs
         self.assertEqual((options['user'], options['group'], options['extra_groups']), (101, 102, [102, 103]))
         self.assertEqual(options['env']['PGAPPNAME'], lease.marker)
+        self.assertEqual(options['env']['PGOPTIONS'], '-c default_transaction_read_only=off')
         self.assertEqual(options['timeout'], 60)
+
+    def test_readonly_observer_uses_the_same_peer_boundary_without_write_default(self):
+        account = SimpleNamespace(pw_uid=101, pw_gid=102)
+        with patch('exact_migration_identity.pwd.getpwnam', return_value=account), \
+             patch('exact_migration_identity.os.getgrouplist', return_value=[102]), \
+             patch('exact_migration_identity.subprocess.run',
+                   return_value=SimpleNamespace(returncode=0, stdout='{}\n')) as run:
+            IdentityLease.command(['/usr/bin/psql'], data='BEGIN READ ONLY; SELECT 1; ROLLBACK;',
+                                  application_name='social-monitor-d5-target-publication-observer', read_only=True)
+        self.assertEqual(run.call_args.kwargs['env']['PGOPTIONS'], '-c default_transaction_read_only=on')
+        self.assertEqual(run.call_args.kwargs['user'], 101)
 
     def test_cleanup_refuses_pending_or_unproven_sql_backend(self):
         lease = self.lease()
