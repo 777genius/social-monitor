@@ -52,9 +52,13 @@ final class PublishedSummaryStore extends ChangeNotifier {
   final String? summaryId;
   final bool allowUnpublishedDays;
 
-  bool get canBrowseUnpublishedDaily => allowUnpublishedDays &&
+  bool get canBrowseUnpublishedDaily =>
+      allowUnpublishedDays &&
       selectedPeriodPreset == SummaryPeriodPreset.daily &&
       (summaryId == null || summaryId!.trim().isEmpty);
+  // Only the public daily reader can select an unfinished UTC day.
+  bool get allowCurrentDay => canBrowseUnpublishedDaily;
+
   final Map<String, ReaderSummary> _summaryCache = {};
   final Map<String, Future<void>> _summaryPrefetches = {};
 
@@ -81,13 +85,18 @@ final class PublishedSummaryStore extends ChangeNotifier {
       : _adjacentAvailablePeriod(-1) != null;
 
   bool get canNavigateToNextPeriod => canBrowseUnpublishedDaily
-      ? selectedPeriodPreset.canNavigateNext(selectedPeriod.endedAt)
+      ? selectedPeriodPreset.canNavigateNext(
+          selectedPeriod.endedAt,
+          includeCurrentDay: allowCurrentDay,
+        )
       : _adjacentAvailablePeriod(1) != null;
 
   bool get isCurrentPeriod {
     if (canBrowseUnpublishedDaily) {
       return selectedPeriod.endedAt ==
-          SummaryPeriodPreset.daily.currentPeriodEndedAt();
+          SummaryPeriodPreset.daily.currentPeriodEndedAt(
+            includeCurrentDay: allowCurrentDay,
+          );
     }
     final periods = availablePeriodsForPreset;
     return periods.isEmpty ||
