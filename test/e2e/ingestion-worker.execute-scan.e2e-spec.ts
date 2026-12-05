@@ -70,7 +70,8 @@ describe('ingestion worker execute scan command (e2e)', () => {
       inserted: 2,
       skippedDuplicates: 0,
       projected: 2,
-      warnings: [],
+      warnings: ['Scan result was replayed without collection telemetry; coverage is unknown.'],
+      replayedWithoutTelemetry: true,
     });
     expect(repository.all()).toHaveLength(2);
     expect((await feedRepository.list({
