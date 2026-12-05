@@ -61,7 +61,7 @@ def from_response(verb, status, raw):
             if (type(value) is dict and set(value) == {'schema', 'verb', 'code'}
                     and value['schema'] == SCHEMA and value['verb'] == verb):
                 detail = context(verb, value['code'])
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             pass
     return AdapterDenied(detail) if detail is not None else Denied('host-adapter-failed')
 

@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from adapter_denial import CODES, VERBS, SCHEMA, failure, from_response, host_failure
 from contract import Denied, canonical
 from operator_adapter import REQUESTS
@@ -36,6 +37,14 @@ class AdapterDenialTests(unittest.TestCase):
         for status in (0, 2, -9):
             self.assertEqual(host_failure(from_response('backup', status, canonical(valid))),
                              {'denied': 'host-adapter-failed'})
+
+    def test_decoder_recursion_failure_retains_generic_denial(self):
+        with mock.patch('adapter_denial.json.loads', side_effect=RecursionError()) as decode:
+            error = from_response('backup', 1, b'{}')
+        decode.assert_called_once()
+        self.assertIs(type(error), Denied)
+        self.assertEqual(str(error), 'host-adapter-failed')
+        self.assertEqual(host_failure(error), {'denied': 'host-adapter-failed'})
 
     def test_real_adapter_cli_through_host_and_controller_nonzero(self):
         # Actual main -> stdout pipe/nonzero -> Host.command/evidence -> controller.main.

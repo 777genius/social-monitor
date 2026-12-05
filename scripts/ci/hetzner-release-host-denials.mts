@@ -1,5 +1,9 @@
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
+
+const A: typeof import('./hetzner-release-authority.mjs') =
+  createRequire(resolve('scripts/ci/hetzner-release-host-denials.mts'))('./hetzner-release-authority.mts');
 
 // Finite host denial codes that the release client may copy into public receipts.
 // The host returns a constant reason such as {"denied":"disk-space"}; anything outside this set is
@@ -38,7 +42,7 @@ export function hostDenial(response: { code: number; stdout: Buffer }):
   { denied: string; adapter_failure?: AdapterFailure } | undefined {
   if (response.code !== 1 || !Buffer.isBuffer(response.stdout) || response.stdout.length > 4096) return undefined;
   try {
-    const value: unknown = JSON.parse(response.stdout.toString('utf8'));
+    const value: unknown = A.parseJson(response.stdout, 4096);
     if (!object(value) || typeof value.denied !== 'string' || !CODE.test(value.denied)) return undefined;
     const keys = Object.keys(value).sort().join(',');
     if (keys === 'denied') return { denied: value.denied };

@@ -53,3 +53,13 @@ test('a host denial is copied into receipts only when it is a listed constant', 
   await assert.rejects(O.githubAuth(denied('synthetic-unlisted-private-value'), sha, '123', lease, token),
     (error: unknown) => error instanceof Error && error.message === 'github-auth-denied');
 });
+
+test('wire denials retain strict key and UTF-8 validation', () => {
+  const responses = [
+    Buffer.from('{"denied":"host-adapter-failed","denied":"host-adapter-failed"}'),
+    Buffer.from('{"denied":"host-adapter-failed","adapter_failure":{"verb":"backup","code":"operator-info-time","code":"operator-info-time"}}'),
+    Buffer.concat([Buffer.from('{"denied":"host-adapter-failed","adapter_failure":{"verb":"backup","code":"'),
+      Buffer.from([0xff]), Buffer.from('"}}')]),
+  ];
+  for (const stdout of responses) assert.equal(hostDenial({ code: 1, stdout }), undefined);
+});

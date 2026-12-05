@@ -401,8 +401,9 @@ function requireHostResponse(response: TransportResult, fallback: string): void 
   if (response.code === 0 && Buffer.isBuffer(response.stdout)) return;
   if (response.code === 255 && response.diagnostic && SSH_DIAGNOSTICS.has(response.diagnostic))
     throw new ClientError(`ssh-${response.diagnostic}`);
-  const denial = cohortHostDenial(response);
-  const detail = D.hostDenial(response)?.adapter_failure;
+  const envelope = D.hostDenial(response);
+  const denial = envelope?.denied;
+  const detail = envelope?.adapter_failure;
   if (detail) throw new HostAdapterError(detail);
   throw new A.AuthorityError(denial && HOST_DENIALS.has(denial) ? `host-${denial}` : fallback);
 }
@@ -727,6 +728,8 @@ export async function activateCohort(frontend: FrontendAuthority, backend: Manif
     throw new A.AuthorityError('cohort-activation-timeout');
   } catch (error) {
     if (!activationCalls) throw error;
+    // Recovery owns the outcome and may change the current step. Its replacement
+    // errors intentionally omit adapter context from the original operation.
     try { onStep('cohort-rollback'); await recoverCohort(transport, sha, run, pause); }
     catch (recoveryError) {
       if (firstActivationDenial !== undefined && recoveryError instanceof A.AuthorityError &&
