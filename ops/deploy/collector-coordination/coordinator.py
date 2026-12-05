@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import time
@@ -14,7 +15,7 @@ from closure import verified as native_closed
 from budget import ElapsedBudget, PHASE_SECONDS
 from executor import exact_owner_dead, observe
 from ledger import Ledger
-from policy import SOURCES, Tick, canonical, need
+from policy import SOURCES, Refusal, Tick, canonical, need
 from records import Record
 from terminal_evidence import artifact_digest, main_proof, telegram_proof
 
@@ -22,6 +23,28 @@ STATE=Path('/var/lib/platform/social-monitor/collection')
 LIB=Path('/usr/local/lib/social-monitor/collector-coordination')
 FENCE='/usr/local/sbin/social-monitor-posts-generation-fence'
 ROUTER=Path('/usr/local/sbin/social-monitor-posts-once')
+DIAGNOSTIC_STAGE='arguments'
+DIAGNOSTIC_STAGES=frozenset(('arguments','context','executor','ledger','release',
+    'enqueue','enqueue-extra','defer','observe','reconcile','claim','intent','bind','finish'))
+# Only reviewed literal refusal codes may cross the CLI's privacy boundary.
+DIAGNOSTIC_CODES=frozenset('''fixed-root-coordinator queue-machine enqueue-executor-source
+source-release-custody source-release-changed invocation-shape source-not-scheduled
+tick-deadline main-tick-crosses-native-slot release-binding tick-not-due
+owner-shape owner-process-shape owner-identity-shape executor-unit-deadline
+queue-directory-private queue-directory-custody queue-file-custody queue-file-replaced queue-schema-version
+executor-root-caller executor-unit executor-process-stat executor-process-owner executor-cgroup
+executor-manager-shape executor-manager-observation executor-invocation executor-active
+executor-service-leader executor-service-cgroup executor-original-entrypoint executor-process-lineage
+executor-main-budget executor-telegram-budget executor-start-binding executor-not-service-descendant
+executor-caller-not-ancestor executor-clock-observation executor-duration-observation
+executor-native-router-required executor-native-router-changed executor-router-source-replaced
+executor-timeout-argv-bound executor-native-timeout-contract executor-native-timeout-required
+executor-native-timeout-changed executor-process-changed executor-manager-changed
+executor-elapsed-bound executor-elapsed-phase'''.split())
+DIAGNOSTIC_CLASSES={kind:kind.__name__ for kind in (FileNotFoundError,PermissionError,
+    OSError,TimeoutError,ValueError,TypeError,KeyError,IndexError,AttributeError,RuntimeError,
+    UnicodeError,UnicodeDecodeError,sqlite3.OperationalError,sqlite3.DatabaseError,
+    sqlite3.IntegrityError,subprocess.TimeoutExpired)}
 
 
 def native_lock():
@@ -63,7 +86,10 @@ def current_owner(row,caller,*,with_deadline=False,with_elapsed_bound=False):
 
 
 def enqueue(queue,source,owner,now):
+    global DIAGNOSTIC_STAGE
+    DIAGNOSTIC_STAGE='release'
     fingerprint=release(source)
+    DIAGNOSTIC_STAGE='enqueue'
     existing=queue.db.execute('SELECT * FROM tickets WHERE invocation=? AND source=?',
                               (owner['invocation'],source)).fetchone()
     if existing:
@@ -125,6 +151,7 @@ def bind_ready(queue,row,caller,attempt,started_sha256,artifact):
 
 
 def main():
+    global DIAGNOSTIC_STAGE
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=('enqueue','enqueue-extra','defer','observe','reconcile','claim','intent','bind','finish'))
     parser.add_argument('--caller-pid',required=True,type=int)
@@ -133,12 +160,16 @@ def main():
     parser.add_argument('--artifact')
     parser.add_argument('--reason',choices=('native-busy','native-unknown','main-window'))
     args=parser.parse_args()
+    DIAGNOSTIC_STAGE='context'
     need(os.geteuid()==0 and Path(__file__).resolve()==LIB/'coordinator.py','fixed-root-coordinator')
     need(Path('/etc/machine-id').read_text().strip()=='b28fc7b17042414386eb9b114046e50c','queue-machine')
+    DIAGNOSTIC_STAGE='executor'
     owner=observe(args.caller_pid,require_router=args.action not in ('enqueue-extra','defer'));now=int(time.time())
     root=STATE/'coordination'
+    DIAGNOSTIC_STAGE='ledger'
     queue=Ledger(root)
     try:
+        DIAGNOSTIC_STAGE=args.action
         if args.action in ('enqueue','enqueue-extra'):
             sources=('machinelearningresearchnews','tldrtech') if args.action=='enqueue-extra' else (args.source,)
             for source in sources:
@@ -212,8 +243,18 @@ def main():
     finally:queue.close()
 
 
-if __name__=='__main__':
-    try:sys.exit(main())
-    except Exception:
-        # No private subprocess stderr, arguments, state, result or exception body.
-        print('COLLECTOR_COORDINATION_REFUSED',file=sys.stderr);sys.exit(75)
+def cli():
+    global DIAGNOSTIC_STAGE
+    DIAGNOSTIC_STAGE='arguments'
+    try:return main()
+    except Exception as error:
+        # Never stringify errors: bodies, subprocess stderr and arguments can be private.
+        known=type(error) is Refusal and len(error.args)==1 and type(error.args[0]) is str
+        code=error.args[0] if known and error.args[0] in DIAGNOSTIC_CODES else 'unclassified'
+        kind='Refusal' if type(error) is Refusal else DIAGNOSTIC_CLASSES.get(type(error),'UnknownError')
+        stage=DIAGNOSTIC_STAGE if DIAGNOSTIC_STAGE in DIAGNOSTIC_STAGES else 'unknown'
+        print('COLLECTOR_COORDINATION_REFUSED '+canonical({'stage':stage,'code':code,'class':kind}),file=sys.stderr)
+        return 75
+
+
+if __name__=='__main__':sys.exit(cli())
