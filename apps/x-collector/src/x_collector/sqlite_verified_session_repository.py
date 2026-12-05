@@ -5,6 +5,7 @@ import math
 import re
 import sqlite3
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -106,6 +107,83 @@ def auth_recovery(fields: dict[str, Any]) -> bool:
     return False
 
 
+def _require_idle_pool(connection: sqlite3.Connection) -> None:
+    if connection.execute(
+        "SELECT 1 FROM accounts WHERE busy IS NOT 0 OR lease_id IS NOT NULL "
+        "OR lease_run_id IS NOT NULL OR lease_worker_id IS NOT NULL "
+        "OR lease_acquired_at IS NOT NULL OR lease_expires_at IS NOT NULL LIMIT 1",
+    ).fetchone() is not None:
+        raise refused()
+
+
+def _compare_and_swap(
+    connection: sqlite3.Connection, old: dict[str, Any], fields: dict[str, Any],
+) -> None:
+    if (not old or len(old) > 64 or "id" not in old or "username" not in old
+            or any(not re.fullmatch(r"[a-z_]+", key) for key in old)):
+        raise refused()
+    if any(type(value) is float and not math.isfinite(value) for value in old.values()):
+        raise refused()
+    assignments = ",".join('"' + key + '"=?' for key in fields)
+    predicate = " AND ".join('"' + key + '" IS ?' for key in old)
+    cursor = connection.execute(
+        "UPDATE accounts SET " + assignments + " WHERE " + predicate,
+        (*fields.values(), *old.values()),
+    )
+    if cursor.rowcount != 1:
+        raise refused()
+
+
+def debit_verification_request(
+    path: Path, snapshot: AccountSnapshot, *, now: datetime, request_limit: int,
+    validate_custody: Callable[[], None],
+) -> AccountSnapshot:
+    """Commit one attempted request before send; no refund on an unknown outcome."""
+    old = snapshot.fields
+    require_idle(old)
+    auth_recovery(old)
+    if now.tzinfo is None or type(request_limit) is not int or request_limit < 1:
+        raise refused()
+    today = now.astimezone(UTC).date()
+    reset = old.get("last_reset_date")
+    if reset is not None and (type(reset) is not str
+            or date.fromisoformat(reset).isoformat() != reset or date.fromisoformat(reset) > today):
+        raise refused()
+    if any(type(old.get(name)) is not int or old[name] < 0 for name in ("daily_requests", "daily_tweets")):
+        raise refused()
+    requests = old["daily_requests"] if reset == today.isoformat() else 0
+    if requests >= request_limit:
+        raise refused()
+    fields = {"daily_requests": requests + 1}
+    if reset != today.isoformat():
+        # Match the native UTC daily rollover, never carry yesterday's tweets
+        # into today's budget or let repeated attempts keep an obsolete date.
+        fields.update(daily_tweets=0, last_reset_date=today.isoformat())
+    identity = database_identity(path)
+    if snapshot.path_identity != identity:
+        raise refused()
+    connection = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=1)
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA trusted_schema=OFF")
+        connection.execute("BEGIN IMMEDIATE")
+        if database_identity(path) != identity:
+            raise refused()
+        _require_idle_pool(connection)
+        _compare_and_swap(connection, old, fields)
+        current = connection.execute("SELECT * FROM accounts WHERE id=?", (old["id"],)).fetchone()
+        if current is None or database_identity(path) != identity:
+            raise refused()
+        validate_custody()
+        connection.commit()
+        return AccountSnapshot(identity, dict(current))
+    except Exception:
+        connection.rollback()
+        raise refused() from None
+    finally:
+        connection.close()
+
+
 def replace_verified_sessions(
     path: Path, updates: list[VerifiedSessionUpdate],
     *, validate_custody: Callable[[], None] | None = None,
@@ -119,12 +197,7 @@ def replace_verified_sessions(
         connection.execute("BEGIN IMMEDIATE")
         if database_identity(path) != identity:
             raise refused()
-        if connection.execute(
-            "SELECT 1 FROM accounts WHERE busy IS NOT 0 OR lease_id IS NOT NULL "
-            "OR lease_run_id IS NOT NULL OR lease_worker_id IS NOT NULL "
-            "OR lease_acquired_at IS NOT NULL OR lease_expires_at IS NOT NULL LIMIT 1",
-        ).fetchone() is not None:
-            raise refused()
+        _require_idle_pool(connection)
         for update in updates:
             old = update.snapshot.fields
             if update.snapshot.path_identity != identity:
@@ -138,19 +211,7 @@ def replace_verified_sessions(
                 fields.update(status=1, available_til=None, cooldown_reason=None, last_error_code=None)
             # Every observed field participates: changes to usage, lease, auth,
             # status or identity while verification was in flight cause refusal.
-            if (not old or len(old) > 64 or "id" not in old or "username" not in old
-                    or any(not re.fullmatch(r"[a-z_]+", key) for key in old)):
-                raise refused()
-            if any(type(value) is float and not math.isfinite(value) for value in old.values()):
-                raise refused()
-            assignments = ",".join('"' + key + '"=?' for key in fields)
-            predicate = " AND ".join('"' + key + '" IS ?' for key in old)
-            cursor = connection.execute(
-                "UPDATE accounts SET " + assignments + " WHERE " + predicate,
-                (*fields.values(), *old.values()),
-            )
-            if cursor.rowcount != 1:
-                raise refused()
+            _compare_and_swap(connection, old, fields)
         if database_identity(path) != identity:
             raise refused()
         if validate_custody is not None:

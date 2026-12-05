@@ -131,16 +131,28 @@ Verification uses the actual SDK session builder and fixed legacy
 `account/verify_credentials` request, requiring a positive `id_str` and exact
 expected `screen_name` (case insensitive). HTTP 200, a public profile or cookie
 field presence cannot authorize replacement. Only the SDK's ordinary web
-application bearer is accepted; an unrelated user OAuth bearer cannot prove
-the cookie owner's identity. Guest, login, challenge, suspended, mismatched,
-redirected or unsupported responses fail closed. The read has a ten-second
-transport/deadline budget, a 64 KiB body limit and no automatic retry.
+application bearer, bound to an independently reviewed fingerprint, is accepted;
+an ambient SDK default or unrelated user OAuth bearer cannot prove the cookie
+owner's identity. Guest, login, challenge, suspended, mismatched,
+redirected or unsupported responses fail closed. The read has a 64 KiB body
+limit and no automatic retry. Its native total-transfer timeout is set from
+the remaining ten-second monotonic deadline; headers, body chunks and final EOF
+must satisfy that deadline. An unsupported transport is refused before request
+reservation.
 
-After that proof, one SQLite compare-and-swap transaction replaces only auth
-fields and the known obsolete `423/locked` or `auth_failed` state. Independent
-cooldowns, counters/limits, reset dates and leases are preserved. Source changes,
-DB/lock replacement, concurrent state changes and exhausted budgets refuse the
-operation. Historical admission and the native two-account minimum are unchanged.
+Immediately before the single HTTP request, a SQLite compare-and-swap reserves
+one request from the existing account budget. A reserved request is retained on
+failure, timeout or unknown outcome. Validation refusals before reservation do
+not send or consume a request.
+The existing UTC day rollover resets both daily counters before the new day's
+first debit. No separate maintenance budget or retry loop is introduced.
+
+After identity proof, an auth-only compare-and-swap uses that post-debit snapshot
+to replace the session and known obsolete `423/locked` or `auth_failed` state.
+Independent cooldowns, limits, leases and the spent request are preserved. Source
+changes, DB/lock replacement or concurrent state changes refuse the session
+replacement without undoing an already spent request. Historical admission and
+the native two-account minimum are unchanged.
 Offline tests prove the connected CLI, strict HTTP boundary and real SQLite
 behavior. They do not establish that the legacy endpoint accepts this
 deployment's cookie authentication today, production readiness or successful

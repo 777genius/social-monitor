@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import UTC, date
+from datetime import UTC, date, datetime
 import fcntl
 import json
 import logging
@@ -22,7 +22,7 @@ from .ports import Clock
 from .scweet_run_identity import thread_lock_for
 from .session_identity_verifier import refused, verify_candidate_identity
 from .sqlite_verified_session_repository import (
-    VerifiedSessionUpdate, auth_recovery, read_accounts, replace_verified_sessions,
+    VerifiedSessionUpdate, auth_recovery, debit_verification_request, read_accounts, replace_verified_sessions,
     require_idle,
 )
 
@@ -137,7 +137,9 @@ def _session(record: dict[str, Any]) -> dict[str, str] | None:
     }
 
 
-def _allow_verification(old: dict[str, Any], limits: AccountPoolLimits, clock: Clock) -> None:
+def _allow_verification(
+    old: dict[str, Any], limits: AccountPoolLimits, clock: Clock,
+) -> tuple[datetime, int]:
     require_idle(old)
     auth_recovery(old)
     now = clock.now()
@@ -161,6 +163,7 @@ def _allow_verification(old: dict[str, Any], limits: AccountPoolLimits, clock: C
         if (type(spent) is not int or spent < 0
                 or (reset == now.date().isoformat() and spent >= limit)):
             raise refused()
+    return now, profile.daily_requests
 
 
 def refresh_configured_session(
@@ -207,16 +210,22 @@ def refresh_configured_session(
                 require_idle(observed.fields)
             if candidate_session == _session(old) and not recovering:
                 return False
-            _allow_verification(old, limits, clock)
             candidate["username"] = old["username"]
             proxy = old.get("proxy_json") or settings.scweet_proxy
             verification = dict(candidate, **candidate_session)
-            verify_candidate_identity(verification, proxy=proxy)
-            updates = [VerifiedSessionUpdate(snapshot, candidate_session)]
             def validate_custody() -> None:
                 validate_lock()
                 if _source(source_path) != raw:
                     raise refused()
+            def before_request() -> None:
+                nonlocal snapshot
+                now, request_limit = _allow_verification(snapshot.fields, limits, clock)
+                snapshot = debit_verification_request(
+                    path, snapshot, now=now, request_limit=request_limit,
+                    validate_custody=validate_custody,
+                )
+            verify_candidate_identity(verification, before_request=before_request, proxy=proxy)
+            updates = [VerifiedSessionUpdate(snapshot, candidate_session)]
             replace_verified_sessions(path, updates, validate_custody=validate_custody)
             LOGGER.info("Verified X session maintenance completed accounts=1")
             return True

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
@@ -45,6 +46,7 @@ class Session:
     def __init__(self, response, callback=None):
         self.response, self.callback = response, callback
         self.headers, self.cookies, self.calls = {}, Cookies(), []
+        self.curl_options = {}
         self.closed = False
 
     def get(self, url, **kwargs):
@@ -63,6 +65,10 @@ def row(path):
         return dict(connection.execute("SELECT * FROM accounts").fetchone())
 
 
+def assert_attempt_charged(path, before):
+    assert row(path) == {**before, "daily_requests": before["daily_requests"] + 1}
+
+
 
 def refresh(path, *, username="fixture_acct"):
     from x_collector.account_pool import AccountPoolLimits
@@ -78,6 +84,7 @@ def setup(tmp_path, monkeypatch, *, status=423, reason="locked", response=None):
     import Scweet
     import Scweet.account_session as account_session
     import Scweet.auth as sdk_auth
+    import x_collector.session_identity_verifier as verifier
     from Scweet.account_session import AccountSessionBuilder
     from Scweet.repos import AccountsRepo
 
@@ -100,6 +107,7 @@ def setup(tmp_path, monkeypatch, *, status=423, reason="locked", response=None):
     session = Session(response or Response({"id_str": "101", "screen_name": "FIXTURE_ACCT"}))
     monkeypatch.setattr(account_session, "DEFAULT_X_BEARER_TOKEN", "TEST_ONLY_BEARER")
     monkeypatch.setattr(sdk_auth, "DEFAULT_X_BEARER_TOKEN", "TEST_ONLY_BEARER")
+    monkeypatch.setattr(verifier, "WEB_BEARER_SHA256", sha256(b"TEST_ONLY_BEARER").hexdigest())
     monkeypatch.setattr(AccountSessionBuilder, "_build_sync_factory", lambda self: lambda: session)
     constructed = []
 
@@ -136,7 +144,8 @@ def test_operator_verifies_equal_quality_candidate_then_recovers_auth_state(tmp_
     assert after["available_til"] is None and after["cooldown_reason"] is None
     assert after["last_error_code"] is None
     changed = {"auth_token", "csrf", "bearer", "cookies_json", "status",
-               "available_til", "cooldown_reason", "last_error_code"}
+               "available_til", "cooldown_reason", "last_error_code", "daily_requests"}
+    assert after["daily_requests"] == before["daily_requests"] + 1
     assert {k:v for k,v in after.items() if k not in changed} == {
         k:v for k,v in before.items() if k not in changed}
     collector._scweet_factory()
@@ -163,12 +172,13 @@ def test_operator_verifies_equal_quality_candidate_then_recovers_auth_state(tmp_
     {"id_str": "101", "screen_name": "fixture_acct", "challenge_required": True},
     b'{"id_str":"101","screen_name":"fixture_acct","id_str":"102"}',
 ])
-def test_identity_failure_even_http200_never_writes_database(tmp_path, monkeypatch, payload):
+def test_identity_failure_even_http200_preserves_auth_and_charges_attempt(tmp_path, monkeypatch, payload):
     path, _, session, constructed, collector = setup(tmp_path, monkeypatch, response=Response(payload))
     before = row(path)
     with pytest.raises(XCollectorAuthError) as error:
         refresh(path)
-    assert row(path) == before and not constructed
+    assert_attempt_charged(path, before)
+    assert not constructed
     assert "TEST_ONLY" not in str(error.value)
     assert session.closed and session.response.closed
 
@@ -184,7 +194,8 @@ def test_unsupported_transport_response_fails_closed(tmp_path, monkeypatch, resp
     before = row(path)
     with pytest.raises(XCollectorAuthError):
         refresh(path)
-    assert row(path) == before and not constructed
+    assert_attempt_charged(path, before)
+    assert not constructed
 
 
 def test_active_lease_refuses_before_verification(tmp_path, monkeypatch):
@@ -207,7 +218,7 @@ def test_budget_race_during_verification_refuses_cas_without_lost_update(tmp_pat
     with pytest.raises(XCollectorAuthError):
         refresh(path)
     after = row(path)
-    assert after["daily_requests"] == before["daily_requests"] + 1
+    assert after["daily_requests"] == before["daily_requests"] + 2
     assert all(after[k] == v for k,v in before.items() if k != "daily_requests")
 
 
@@ -217,7 +228,7 @@ def test_changed_candidate_file_during_verification_refuses_commit(tmp_path, mon
     session.callback = lambda: source.write_text('{"accounts":[]}')
     with pytest.raises(XCollectorAuthError):
         refresh(path)
-    assert row(path) == before
+    assert_attempt_charged(path, before)
 
 
 @pytest.mark.parametrize("unchanged", [True, False])
@@ -249,7 +260,7 @@ def test_transport_exception_is_redacted(tmp_path, monkeypatch, caplog):
     session.callback = failure
     with pytest.raises(XCollectorAuthError) as error:
         refresh(path)
-    assert row(path) == before
+    assert_attempt_charged(path, before)
     assert "TEST_ONLY_NEW" not in str(error.value) + caplog.text
 
 
@@ -273,7 +284,7 @@ def test_lock_inode_swap_during_verification_rolls_back(tmp_path, monkeypatch):
     session.callback = swap
     with pytest.raises(XCollectorAuthError):
         refresh(path)
-    assert row(path) == before
+    assert_attempt_charged(path, before)
 
 
 def test_missing_or_wrong_current_identity_never_authorizes_from_cookie_values(tmp_path, monkeypatch):
@@ -285,7 +296,7 @@ def test_missing_or_wrong_current_identity_never_authorizes_from_cookie_values(t
     before = row(path)
     with pytest.raises(XCollectorAuthError):
         refresh(path)
-    assert row(path) == before
+    assert_attempt_charged(path, before)
 
 
 def test_user_oauth_bearer_cannot_substitute_for_the_cookie_identity(tmp_path, monkeypatch):
@@ -299,15 +310,84 @@ def test_user_oauth_bearer_cannot_substitute_for_the_cookie_identity(tmp_path, m
     assert row(path) == before and not session.calls
 
 
-def test_stream_deadline_refuses_without_state_change(tmp_path, monkeypatch):
+def test_stream_deadline_preserves_auth_and_charges_attempt(tmp_path, monkeypatch):
     import x_collector.session_identity_verifier as verifier
     path, _, _, _, collector = setup(tmp_path, monkeypatch)
-    times = iter([0.0, 0.0, 11.0])
+    times = iter([0.0, 0.0, 0.0, 11.0])
     monkeypatch.setattr(verifier, "monotonic", lambda: next(times))
     before = row(path)
     with pytest.raises(XCollectorAuthError):
         refresh(path)
-    assert row(path) == before
+    assert_attempt_charged(path, before)
+
+
+def test_native_transfer_timeout_uses_remaining_deadline_after_debit(tmp_path, monkeypatch):
+    from curl_cffi import CurlOpt
+    import x_collector.session_identity_verifier as verifier
+    path, _, session, _, _ = setup(tmp_path, monkeypatch)
+    times = iter([0.0, 2.5, 2.5, 2.5, 2.5])
+    monkeypatch.setattr(verifier, "monotonic", lambda: next(times))
+    refresh(path)
+    assert session.curl_options[CurlOpt.TIMEOUT_MS] == 7500
+    assert len(session.calls) == 1
+
+
+def test_unsupported_transport_refuses_before_budget_reservation(tmp_path, monkeypatch):
+    path, _, session, _, _ = setup(tmp_path, monkeypatch)
+    session.curl_options = None
+    before = row(path)
+    with pytest.raises(XCollectorAuthError):
+        refresh(path)
+    assert row(path) == before and not session.calls and session.closed
+
+
+def test_deadline_expiry_after_reservation_refuses_send_and_retains_debit(tmp_path, monkeypatch):
+    import x_collector.session_identity_verifier as verifier
+    path, _, session, _, _ = setup(tmp_path, monkeypatch)
+    times = iter([0.0, 11.0])
+    monkeypatch.setattr(verifier, "monotonic", lambda: next(times))
+    before = row(path)
+    with pytest.raises(XCollectorAuthError):
+        refresh(path)
+    assert_attempt_charged(path, before)
+    assert not session.calls and session.closed
+
+
+def test_late_end_of_stream_cannot_authorize_replacement(tmp_path, monkeypatch):
+    import x_collector.session_identity_verifier as verifier
+    elapsed = [0.0]
+    class LateEnd(Response):
+        def iter_content(self, chunk_size):
+            yield self.raw
+            elapsed[0] = 11.0
+    path, _, session, _, _ = setup(tmp_path, monkeypatch, response=LateEnd({
+        "id_str": "101", "screen_name": "fixture_acct",
+    }))
+    monkeypatch.setattr(verifier, "monotonic", lambda: elapsed[0])
+    before = row(path)
+    with pytest.raises(XCollectorAuthError):
+        refresh(path)
+    assert_attempt_charged(path, before)
+    assert len(session.calls) == 1 and session.closed and session.response.closed
+
+
+@pytest.mark.parametrize("explicit_bearer", [True, False])
+def test_ambient_nonweb_bearer_cannot_become_the_identity_trust_anchor(tmp_path, monkeypatch, explicit_bearer):
+    import Scweet.account_session as account_session
+    import Scweet.auth as sdk_auth
+    path, source, session, _, _ = setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(account_session, "DEFAULT_X_BEARER_TOKEN", "TEST_ONLY_USER_OAUTH")
+    monkeypatch.setattr(sdk_auth, "DEFAULT_X_BEARER_TOKEN", "TEST_ONLY_USER_OAUTH")
+    payload = json.loads(source.read_text())
+    if explicit_bearer:
+        payload["accounts"][0]["bearer"] = "TEST_ONLY_USER_OAUTH"
+    else:
+        del payload["accounts"][0]["bearer"]
+    source.write_text(json.dumps(payload))
+    before = row(path)
+    with pytest.raises(XCollectorAuthError):
+        refresh(path)
+    assert row(path) == before and not session.calls
 
 
 def test_unknown_selected_account_is_not_onboarded_into_existing_pool(tmp_path, monkeypatch):
@@ -356,7 +436,7 @@ def test_cookies_only_replacement_is_verified_and_persisted(tmp_path, monkeypatc
     after = row(path)
     assert len(session.calls) == 1 and after["auth_token"] == before["auth_token"]
     assert json.loads(after["cookies_json"])["lang"] == "TEST_ONLY_LANGUAGE"
-    assert after["daily_requests"] == before["daily_requests"]
+    assert after["daily_requests"] == before["daily_requests"] + 1
 
 
 def test_standard_cookie_file_uses_sdk_default_when_bearer_is_omitted(tmp_path, monkeypatch):
@@ -448,3 +528,53 @@ def test_cli_respects_configured_account_limit_before_http(tmp_path, monkeypatch
     assert main(["--username", "fixture_acct"], settings=settings, clock=Clock()) == 2
     assert capsys.readouterr().out == '{"result": "refused"}\n'
     assert row(path) == before and not session.calls
+
+
+def test_last_request_is_debited_even_on_failure_and_cannot_be_reused(tmp_path, monkeypatch):
+    path, _, session, _, _ = setup(tmp_path, monkeypatch, response=Response({}, status=429))
+    with sqlite3.connect(path) as connection:
+        connection.execute("UPDATE accounts SET daily_requests=29")
+    before = row(path)
+    for _ in range(2):
+        with pytest.raises(XCollectorAuthError):
+            refresh(path)
+    assert_attempt_charged(path, before)
+    assert len(session.calls) == 1
+
+
+@pytest.mark.parametrize("reset", [None, "2026-12-04"])
+def test_failure_debits_current_day_once_and_preserves_auth_after_rollover(tmp_path, monkeypatch, reset):
+    path, _, session, _, _ = setup(tmp_path, monkeypatch, response=Response({}, status=401))
+    with sqlite3.connect(path) as connection:
+        connection.execute("UPDATE accounts SET last_reset_date=?,daily_requests=30,daily_tweets=600", (reset,))
+    before = row(path)
+    for requests in (1, 2):
+        with pytest.raises(XCollectorAuthError):
+            refresh(path)
+        assert row(path) == {**before, "daily_requests": requests, "daily_tweets": 0,
+                             "last_reset_date": "2026-12-05"}
+    assert len(session.calls) == 2
+
+
+def test_debit_uses_current_utc_day_at_the_send_boundary(tmp_path, monkeypatch):
+    from Scweet.account_session import AccountSessionBuilder
+    from x_collector.account_pool import AccountPoolLimits
+    from x_collector.verified_session_provisioning import refresh_configured_session
+    path, source, session, _, _ = setup(tmp_path, monkeypatch)
+    current = [datetime(2026, 12, 5, 23, 59, 59, tzinfo=UTC)]
+    class MidnightClock:
+        def now(self):
+            return current[0]
+    def build_session():
+        current[0] = datetime(2026, 12, 6, tzinfo=UTC)
+        return session
+    monkeypatch.setattr(AccountSessionBuilder, "_build_sync_factory", lambda self: build_session)
+    settings = XCollectorSettings.from_env({
+        "X_COLLECTOR_SCWEET_DB_PATH": str(path),
+        "X_COLLECTOR_SCWEET_COOKIES_FILE": str(source),
+    })
+    assert refresh_configured_session(settings, AccountPoolLimits(30, 600), MidnightClock(), "fixture_acct")
+    after = row(path)
+    assert after["last_reset_date"] == "2026-12-06"
+    assert after["daily_requests"] == 1 and after["daily_tweets"] == 0
+    assert len(session.calls) == 1
