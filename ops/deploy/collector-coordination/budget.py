@@ -1,4 +1,6 @@
 """Finite native-phase admission; no service or watchdog configuration changes."""
+from dataclasses import dataclass
+import time
 from policy import need
 
 # Retain watchdog timeout and observed executor stop allowances: main's
@@ -14,12 +16,32 @@ SERVICE_SECONDS = {'social-monitor-posts-auto-current.service': 60 * 60,
                    'social-monitor-telegram-extra.service': 75 * 60}
 
 
+def elapsed_now_ns():
+    # Linux suspend-inclusive clock, deliberately no weaker wall-clock fallback.
+    return time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+
+
+@dataclass(frozen=True)
+class ElapsedBudget:
+    """Ephemeral native timer bound, never serialized into owner/queue records."""
+    deadline_ns: int
+
+    def __post_init__(self):
+        need(type(self.deadline_ns) is int and self.deadline_ns >= 0, 'executor-elapsed-bound')
+
+    def fits(self, seconds):
+        need(type(seconds) is int and seconds >= 0, 'executor-elapsed-phase')
+        now = elapsed_now_ns()
+        return now < self.deadline_ns and now + seconds * 1000000000 <= self.deadline_ns
+
+
 def deadline(unit, started_monotonic_us, now_monotonic_us, now_epoch):
-    """Derive remaining service time without allowing wall-clock jumps to refill it.
+    """Project native remaining service time into the existing epoch wire field.
 
     The runtime adapter must validate the live service configuration against
     SERVICE_SECONDS and use its real InvocationID/start timestamp. These inputs
-    are observations, never caller-selected queue request properties.
+    are observations, never caller-selected queue request properties. Admission
+    separately carries ElapsedBudget so a later wall step cannot refill time.
     """
     need(unit in SERVICE_SECONDS, 'executor-unit')
     need(all(type(n) is int for n in (started_monotonic_us, now_monotonic_us, now_epoch))

@@ -50,7 +50,8 @@ identity remain separate; old INVOCATION_ID is never exported into a new owner.
 Original timer units, native caller mode/argv and lock/owner commands remain
 unchanged. MAIN is reserved to its actual main executor; hia stays hia and extra's
 fixed calls stay machinelearningresearchnews/tldrtech. Under fd9 a TG caller may
-claim its oldest queued tick only on that source's round-robin turn; otherwise it
+claim its oldest queued tick that still fits the native phase only on that
+source's round-robin turn; otherwise it
 safely defers. The TG cursor is independent of reserved main turns. A one-channel
 backlog cannot consume another source's turn. Fairness is conditional on unchanged
 native admission/capacity and live natural timer opportunities; overload can
@@ -67,6 +68,9 @@ extra wrapper or command-substitution subshell. The corresponding pre-OPEN
 binding checks the actual credential deadline again. A partly consumed extra invocation may defer its second channel. No longer
 main request can be dispatched under a shorter hia executor. Main deadlines end
 in the original four-hour UTC slot; later ticks do not force that old slot.
+Claim, intent and binding also carry an ephemeral suspend-inclusive elapsed-time
+bound, so a backward wall-clock step cannot restore executor time while waiting
+for the SQLite writer. The persisted owner identity format stays unchanged.
 
 ## Durable transitions and exact linkage
 

@@ -16,11 +16,13 @@ PROPERTIES = ('InvocationID', 'MainPID', 'ControlPID', 'InactiveExitTimestampMon
 def process_birth(pid):
     """Kernel birth metadata only; replacement UIDs are not LIVE admission."""
     path = Path('/proc') / str(pid)
-    raw = (path / 'stat').read_text()
-    tail = raw[raw.rfind(')') + 2:].split()
-    need(len(tail) >= 20 and re.fullmatch(r'[0-9]+', tail[1])
-         and re.fullmatch(r'[1-9][0-9]*', tail[19]), 'executor-process-stat')
-    return {'pid': pid, 'ppid': int(tail[1]), 'start_ticks': tail[19]}
+    raw = (path / 'stat').read_bytes()
+    # comm is arbitrary kernel bytes (and can contain ')'); never decode it.
+    end = raw.rfind(b') ')
+    tail = raw[end + 2:].split()
+    need(end > 0 and len(tail) >= 20 and re.fullmatch(rb'[0-9]+', tail[1])
+         and re.fullmatch(rb'[1-9][0-9]*', tail[19]), 'executor-process-stat')
+    return {'pid': pid, 'ppid': int(tail[1]), 'start_ticks': tail[19].decode('ascii')}
 
 
 def process(pid):
@@ -83,7 +85,7 @@ def observe_snapshot(unit, properties, chain, boot_id, now_monotonic_us, now_epo
     return owner
 
 
-def observe(caller_pid,require_router=True):
+def observe(caller_pid,require_router=True,with_elapsed_bound=False):
     """Called by the additive router hook; no service start/stop or provider IO."""
     need(os.geteuid() == 0 and type(caller_pid) is int and caller_pid > 1, 'executor-root-caller')
     # The asserted caller must be our real ancestor in this same service,
@@ -107,8 +109,13 @@ def observe(caller_pid,require_router=True):
         chain.append(process(chain[-1]['ppid']))
     need(any(item['pid']==caller_pid for item in chain),'executor-caller-not-ancestor')
     boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
-    owner = observe_snapshot(unit, props, chain, boot, time.clock_gettime_ns(time.CLOCK_MONOTONIC) // 1000,
-                             int(time.time()))
+    # Map the service MONOTONIC allowance onto an ephemeral suspend-inclusive
+    # bound. BOOT is sampled first: sampling/check latency cannot refill it.
+    boot_anchor = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+    monotonic_us = time.clock_gettime_ns(time.CLOCK_MONOTONIC) // 1000
+    wall_anchor = int(time.time())
+    owner = observe_snapshot(unit, props, chain, boot, monotonic_us, wall_anchor)
+    elapsed_bound = boot_anchor + max(0, owner['deadline'] - wall_anchor) * 1000000000
     router=Path('/usr/local/sbin/social-monitor-posts-once').lstat()
     router_identity=(router.st_dev,router.st_ino)
     routers=[]
@@ -135,8 +142,11 @@ def observe(caller_pid,require_router=True):
             need(len(argv)==7 and argv[:6]==expected and argv[6] in
                  ('machinelearningresearchnews','tldrtech'),'executor-native-timeout-contract')
             started=int(item['start_ticks'])*1000000//os.sysconf('SC_CLK_TCK')
-            end=duration_deadline(35*60,started,time.clock_gettime_ns(time.CLOCK_MONOTONIC)//1000,int(time.time()))
+            # Linux stat22 is start_boottime, unlike systemd's monotonic timestamp.
+            # GNU timeout's relative realtime timer also includes suspend.
+            end=duration_deadline(35*60,started,time.clock_gettime_ns(time.CLOCK_BOOTTIME)//1000,int(time.time()))
             owner['deadline']=min(owner['deadline'],end)
+            elapsed_bound=min(elapsed_bound,started*1000+35*60*1000000000)
             timeout_pins.append((proc,raw))
         need(len(timeout_pins)==1 or (not require_router and not timeout_pins),
              'executor-native-timeout-required')
@@ -153,7 +163,7 @@ def observe(caller_pid,require_router=True):
     closing = subprocess.run(args,capture_output=True,timeout=5,check=False,
                              env={'PATH':'/usr/bin:/bin','LANG':'C'})
     need(closing.returncode==0 and closing.stdout==result.stdout,'executor-manager-changed')
-    return owner
+    return (owner,elapsed_bound) if with_elapsed_bound else owner
 
 
 def exact_owner_dead(owner):

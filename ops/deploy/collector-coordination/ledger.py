@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS events (
  state TEXT NOT NULL, at INTEGER NOT NULL, evidence TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY,value TEXT NOT NULL);
 '''
+PROTECTED_UNKNOWN = frozenset(('legacy-unknown-no-replay', 'duplicate-trigger-conflict'))
 
 
 class Ledger:
@@ -70,7 +71,7 @@ class Ledger:
             self._custody()
             self.db.execute('COMMIT')
         except BaseException:
-            self.db.execute('ROLLBACK')
+            if self.db.in_transaction:self.db.execute('ROLLBACK')
             raise
 
     def _event(self, ticket, state, now, evidence):
@@ -102,7 +103,8 @@ class Ledger:
             self._event(tick.identity, state, now, {'reason': reason})
             return self.get(tick.identity)
 
-    def claim(self, owner, source, now, native_lock, required_seconds, release_sha256, *, clock=None):
+    def claim(self, owner, source, now, native_lock, required_seconds, release_sha256, *, clock=None,
+              elapsed_budget=None):
         import re
         need(type(release_sha256) is str and re.fullmatch(r'[0-9a-f]{64}', release_sha256), 'claim-release-shape')
         validate_owner(owner);need(native_lock() is True, 'native-lock-not-verified')
@@ -125,14 +127,24 @@ class Ledger:
             for item in stale:
                 self.db.execute("UPDATE tickets SET state='NO_EFFECTS',reason='release-changed-before-claim' WHERE id=?", (item['id'],))
                 self._event(item['id'], 'NO_EFFECTS', now, {'reason': 'release-changed-before-claim'})
-            row = self.db.execute("SELECT * FROM tickets WHERE state='QUEUED' AND source=? ORDER BY scheduled,id LIMIT 1", (source,)).fetchone()
-            if row is None:return None
+            row = self.db.execute("SELECT * FROM tickets WHERE state='QUEUED' AND source=? AND deadline>=? ORDER BY scheduled,id LIMIT 1",
+                                  (source,now+required_seconds)).fetchone()
+            if row is None:
+                unfit = self.db.execute("SELECT id FROM tickets WHERE state='QUEUED' AND source=? ORDER BY scheduled,id LIMIT 1",(source,)).fetchone()
+                if unfit:
+                    self.db.execute("UPDATE tickets SET reason='request-deadline' WHERE id=?",(unfit['id'],))
+                    self._event(unfit['id'],'SAFELY_DEFERRED',now,{'reason':'request-deadline','state':'QUEUED'})
+                return None
             reason = None
             if source != 'main':
-                ready = [r[0] for r in self.db.execute("SELECT DISTINCT source FROM tickets WHERE state='QUEUED' AND source!='main'")]
+                # Telegram callers share a phase allowance. Request-unfit
+                # tickets cannot own a turn, including an unfit oldest head.
+                ready = [r[0] for r in self.db.execute("SELECT DISTINCT source FROM tickets WHERE state='QUEUED' AND source!='main' AND deadline>=?",
+                                                     (now+required_seconds,))]
                 previous = self.db.execute("SELECT value FROM metadata WHERE key='last-telegram-source'").fetchone()
                 if next_source(ready, previous[0] if previous else None) != source:reason = 'fairness-turn'
             if now + required_seconds > owner['deadline']:reason = 'executor-deadline'
+            if elapsed_budget is not None and not elapsed_budget.fits(required_seconds):reason = 'executor-deadline'
             if now + required_seconds > row['deadline']:reason = 'request-deadline'
             if reason:
                 self.db.execute('UPDATE tickets SET reason=? WHERE id=?', (reason, row['id']))
@@ -146,7 +158,7 @@ class Ledger:
             return self.get(row['id'])
 
     def launch_intent(self, ticket, claim, owner, now, native_lock, *, required_seconds=0,
-                      admission_deadline=None, clock=None):
+                      admission_deadline=None, clock=None, elapsed_budget=None):
         validate_owner(owner);need(native_lock() is True, 'native-lock-not-verified')
         need(type(required_seconds) is int and required_seconds >= 0, 'native-phase-budget')
         bound = owner['deadline'] if admission_deadline is None else admission_deadline
@@ -157,8 +169,9 @@ class Ledger:
             row = self.get(ticket)
             need(row['state'] == 'CLAIMED' and row['claim'] == claim and row['owner'] == canonical(owner), 'launch-claim-not-current')
             end = min(row['deadline'], owner['deadline'], bound)
-            if now >= end or now + required_seconds > end:
-                reason = 'request-deadline' if row['deadline'] <= min(owner['deadline'], bound) else 'executor-deadline'
+            elapsed_ok = elapsed_budget is None or elapsed_budget.fits(required_seconds)
+            if now >= end or now + required_seconds > end or not elapsed_ok:
+                reason = 'request-deadline' if elapsed_ok and row['deadline'] <= min(owner['deadline'], bound) else 'executor-deadline'
                 self.db.execute("UPDATE tickets SET state='QUEUED',owner=NULL,claim=NULL,reason=? WHERE id=?", (reason,ticket))
                 self._event(ticket, 'SAFELY_DEFERRED', now, {'reason': reason, 'state': 'QUEUED', 'claim': claim})
                 return False
@@ -171,8 +184,9 @@ class Ledger:
             row = self.get(ticket)
             need(row['state'] not in ('COMPLETED', 'PARTIAL', 'DEFERRED', 'NO_EFFECTS'), 'ticket-already-terminal')
             state = 'NO_EFFECTS' if row['state'] == 'QUEUED' else 'UNKNOWN'
-            self.db.execute('UPDATE tickets SET state=?,reason=? WHERE id=?', (state, 'cancelled', ticket))
-            self._event(ticket, state, now, {'reason': 'cancelled'})
+            reason = row['reason'] if row['state']=='UNKNOWN' and row['reason'] in PROTECTED_UNKNOWN else 'cancelled'
+            self.db.execute('UPDATE tickets SET state=?,reason=? WHERE id=?', (state, reason, ticket))
+            self._event(ticket, state, now, {'reason': reason})
 
     def recover_owner(self, ticket, now, exact_owner_dead, native_lock):
         need(native_lock() is True, 'native-lock-not-verified')
@@ -184,8 +198,9 @@ class Ledger:
         with self.transaction():
             need(self.get(ticket) == row, 'recovery-retained-row-changed')
             state = ('QUEUED' if now < row['deadline'] else 'NO_EFFECTS') if row['state'] == 'CLAIMED' else 'UNKNOWN'
-            self.db.execute('UPDATE tickets SET state=?,reason=? WHERE id=?', (state, 'dead-owner-observed', ticket))
-            self._event(ticket, state, now, {'claim': row['claim']})
+            reason = row['reason'] if row['state']=='UNKNOWN' and row['reason'] in PROTECTED_UNKNOWN else 'dead-owner-observed'
+            self.db.execute('UPDATE tickets SET state=?,reason=? WHERE id=?', (state, reason, ticket))
+            self._event(ticket, state, now, {'claim': row['claim'], 'reason': reason})
             return state
 
     def defer(self, ticket, now, reason):
@@ -196,7 +211,8 @@ class Ledger:
             self.db.execute('UPDATE tickets SET reason=? WHERE id=?', (reason, ticket))
             self._event(ticket, 'SAFELY_DEFERRED', now, {'reason': reason, 'state': 'QUEUED'})
 
-    def bind_attempt(self, ticket, claim, owner, attempt, started_sha256, artifact, now, native_lock):
+    def bind_attempt(self, ticket, claim, owner, attempt, started_sha256, artifact, now, native_lock,
+                     *, clock=None, admission_deadline=None, elapsed_budget=None):
         from binding import attempt_binding
         validate_owner(owner);need(native_lock() is True, 'native-lock-not-verified')
         row = self.get(ticket)
@@ -206,6 +222,9 @@ class Ledger:
         need(native_lock() is True, 'native-lock-not-verified')
         with self.transaction():
             need(self.get(ticket) == row, 'attempt-retained-row-changed')
+            if clock is not None:now = clock()
+            end = min(row['deadline'],owner['deadline'],owner['deadline'] if admission_deadline is None else admission_deadline)
+            need(now < end and (elapsed_budget is None or elapsed_budget.fits(0)), 'attempt-claim-expired-before-binding')
             need(not self.db.execute('SELECT id FROM tickets WHERE attempt=?', (attempt,)).fetchone(), 'attempt-already-bound')
             self.db.execute("UPDATE tickets SET state='RUNNING',attempt=?,binding=? WHERE id=?", (attempt, canonical(bound), ticket))
             self._event(ticket, 'RUNNING', now, {'binding_sha256': sha(bound)})

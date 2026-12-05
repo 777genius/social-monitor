@@ -10,7 +10,7 @@ from test_executor import BOOT, UNIT, snapshot
 class ReviewRegressionTests(unittest.TestCase):
     def test_birth_field22_is_independent_of_uid_and_vsize(self):
         tail = ['S', '1'] + ['0'] * 17 + ['987', '654321']
-        with patch.object(Path, 'read_text', return_value='100 (nonroot ) name) ' + ' '.join(tail)) as read:
+        with patch.object(Path, 'read_bytes', return_value=b'100 (nonroot ) name) ' + ' '.join(tail).encode()) as read:
             self.assertEqual(executor.process_birth(100)['start_ticks'], '987')
             self.assertEqual(read.call_count, 1)
         with patch.object(executor, 'process_birth', return_value={'pid':100,'ppid':1,'start_ticks':'987'}), patch.object(Path, 'read_text', return_value='Uid:\t1000\t1000\t1000\t1000\n'):

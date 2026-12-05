@@ -11,7 +11,7 @@ import time
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from binding import ATTEMPT
 from closure import verified as native_closed
-from budget import PHASE_SECONDS
+from budget import ElapsedBudget, PHASE_SECONDS
 from executor import exact_owner_dead, observe
 from ledger import Ledger
 from policy import SOURCES, Tick, canonical, need
@@ -51,11 +51,14 @@ def release(source):
     finally:os.close(fd)
 
 
-def current_owner(row,caller,*,with_deadline=False):
-    retained=json.loads(row['owner']);actual=observe(caller)
+def current_owner(row,caller,*,with_deadline=False,with_elapsed_bound=False):
+    retained=json.loads(row['owner'])
+    if with_elapsed_bound:actual,elapsed=observe(caller,with_elapsed_bound=True)
+    else:actual=observe(caller)
     deadline=min(retained['deadline'],actual['deadline'])
     need(all(retained[k]==actual[k] for k in ('boot_id','pid','start_ticks','invocation','unit'))
          and int(time.time())<deadline,'queue-owner-not-current')
+    if with_elapsed_bound:return retained,deadline,ElapsedBudget(elapsed)
     return (retained,deadline) if with_deadline else retained
 
 
@@ -102,16 +105,23 @@ def observe_dead(queue,now):
 def claim_ready(queue,source,caller):
     observe_dead(queue,int(time.time()))
     fingerprint=release(source)
-    owner=observe(caller)
+    owner,elapsed=observe(caller,with_elapsed_bound=True)
     return queue.claim(owner,source,int(time.time()),native_lock,PHASE_SECONDS[source],fingerprint,
-                       clock=lambda:int(time.time()))
+                       clock=lambda:int(time.time()),elapsed_budget=ElapsedBudget(elapsed))
 
 
 def start_intent(queue,row,caller):
-    retained,deadline=current_owner(row,caller,with_deadline=True)
+    retained,deadline,elapsed=current_owner(row,caller,with_elapsed_bound=True)
     return queue.launch_intent(row['id'],row['claim'],retained,int(time.time()),native_lock,
                                required_seconds=PHASE_SECONDS[row['source']],
-                               admission_deadline=deadline,clock=lambda:int(time.time()))
+                               admission_deadline=deadline,clock=lambda:int(time.time()),elapsed_budget=elapsed)
+
+
+def bind_ready(queue,row,caller,attempt,started_sha256,artifact):
+    retained,deadline,elapsed=current_owner(row,caller,with_elapsed_bound=True)
+    return queue.bind_attempt(row['id'],row['claim'],retained,attempt,started_sha256,artifact,
+                              int(time.time()),native_lock,clock=lambda:int(time.time()),
+                              admission_deadline=deadline,elapsed_budget=elapsed)
 
 
 def main():
@@ -188,8 +198,7 @@ def main():
         try:
             if args.action=='bind':
                 sidecar.freeze_started(row['source'],args.started_sha256,record)
-                bound=queue.bind_attempt(row['id'],row['claim'],retained,args.attempt,args.started_sha256,
-                                         args.artifact,int(time.time()),native_lock)
+                bound=bind_ready(queue,row,args.caller_pid,args.attempt,args.started_sha256,args.artifact)
                 sidecar.write_binding(bound);return 0
             bound=sidecar.read_binding()
             try:proof=terminal_receipt(record,sidecar,bound,now)
