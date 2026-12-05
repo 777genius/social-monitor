@@ -117,10 +117,19 @@ class DockerFixture:
             if args[-1] in self.markers and not self.missing_marker:
                 text += json.dumps(self.markers[args[-1]]) + '\n'
             return text.encode()
-        if args[0] == 'exec' and args[2] == '/bin/sh':
-            return b''
-        if args[0] == 'exec' and args[2] == 'sha256sum':
-            return b'2e4f6131799125e3098bbdab8701b7380123ea2841799ebe932f190c21cb9d11  /app/node_modules/@nestjs/core/nest-application-context.js\n'
+        worker_ids = {worker['id'] for worker in self.data['workers']}
+        if args[0] == 'exec' and args[1] in worker_ids and args[2:] == ['/bin/cat', '/proc/1/status']:
+            return (b'Name:\tMainThread\nPid:\t1\nTgid:\t1\n'
+                    b'Uid:\t1000\t1000\t1000\t1000\nGid:\t1000\t1000\t1000\t1000\nNoNewPrivs:\t1\n')
+        if args[:3] == ['exec', '--user', '1000:1000'] and args[3] in worker_ids:
+            assert args[4:7] == ['/usr/bin/env', '-i', 'PATH=/usr/local/bin:/usr/bin:/bin']
+            if args[7:9] == ['/bin/sh', '-c'] and len(args) == 10:
+                assert args[9].startswith('test "$(readlink /proc/1/exe)" = /usr/local/bin/node && ')
+                assert all(marker in args[9] for marker in ('social-monitor-worker-modules-drained-v1',
+                    'worker-shutdown-marker', 'WorkerShutdownMarker'))
+                return b''
+            if args[7:] == ['sha256sum', '/app/node_modules/@nestjs/core/nest-application-context.js']:
+                return b'2e4f6131799125e3098bbdab8701b7380123ea2841799ebe932f190c21cb9d11  /app/node_modules/@nestjs/core/nest-application-context.js\n'
         if args[0] == 'update':
             assert args[1] == '--restart=no'
             return args[-1].encode()
@@ -166,6 +175,9 @@ class ImageWorkerContracts(unittest.TestCase):
             self.assertNotIn('pool_closed', worker)
             self.assertEqual(worker['observed_pool_max'], 1)
         self.assertTrue(fixture.password_changed)
+        self.assertEqual(sum(call[0] == 'exec' and call[2:] == ['/bin/cat', '/proc/1/status']
+                             for call in fixture.calls), 6)
+        self.assertEqual(sum(call[:3] == ['exec', '--user', '1000:1000'] for call in fixture.calls), 6)
         self.assertEqual([call[-1] for call in fixture.calls if call[0] == 'start'],
                          [w['id'] for w in fixture.data['workers']])
         self.assertEqual(sum(call[:3] == ['kill', '--signal', 'SIGTERM'] for call in fixture.calls), 3)

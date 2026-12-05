@@ -256,6 +256,13 @@ def backend_release(config, runner, binding):
         if base not in observed:
             paths, checksum = ([], digest([])) if base == sha else gh.delta(base, sha)
             reviewed, review_field = None, None
+            import exact_d5_target_policy as d5_target
+            if sha == d5_target.TARGET:
+                require(base == d5_target.BASE, 'exact-transition-binding')
+                reviewed = d5_target.observe_delta(config, gh, binding)
+                require(reviewed['delta_sha256'] == checksum
+                        and reviewed['changed_path_count'] == len(paths), 'operator-reviewed-delta')
+                review_field = 'reviewed_d5_target_transition'
             from exact_migration_policy import (BASE as EXACT_BASE, TARGET as EXACT_REVIEW_HEAD,
                                                 CONTINUATION_RUNTIME, CONTINUATION_STATIC, observe_delta)
             exact_paths = set(CONTINUATION_RUNTIME) | set(CONTINUATION_STATIC)
@@ -289,7 +296,7 @@ def backend_release(config, runner, binding):
                             'review_delta_sha256': reviewed_digest, 'continuation': continuation}
                 review_field = field
             package = None
-            if 'package.json' in paths and review_field != 'reviewed_exact_transition':
+            if 'package.json' in paths and review_field not in ('reviewed_exact_transition', 'reviewed_d5_target_transition'):
                 package = (gh.package_scripts(base, sha, checksum, reviewed_767=True) if review_field == 'reviewed_767'
                            else gh.package_scripts(base, sha, checksum, reviewed_764=True) if review_field == 'reviewed_764'
                            else gh.package_scripts(base, sha, checksum))

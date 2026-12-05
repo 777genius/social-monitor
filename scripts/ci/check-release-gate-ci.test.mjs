@@ -93,6 +93,9 @@ for (const [label, mutate] of [
   ['missing native import geometry', replace('sudo cp -R ops/ci /root/social-monitor-release-contract-tests/ops/\n', '')],
   ['runner-owned native staging', replace('sudo cp -R ops/ci ', 'cp -R ops/ci ')],
   ['wrong native staging geometry', replace('sudo cp -R ops/ci /root/social-monitor-release-contract-tests/ops/', 'sudo cp -R ops/ci /root/social-monitor-release-contract-tests/')],
+  ['missing reviewed migration fixture', replace('sudo cp -R prisma/migrations /root/social-monitor-release-contract-tests/prisma/\n', '')],
+  ['wrong migration fixture geometry', replace('sudo cp -R prisma/migrations /root/social-monitor-release-contract-tests/prisma/', 'sudo cp -R prisma/migrations /root/social-monitor-release-contract-tests/')],
+  ['runner-owned migration fixture', replace('sudo cp -R prisma/migrations ', 'cp -R prisma/migrations ')],
   ...nativeCommands.flatMap((command) => [
     [`missing ${command}`, replace(`${command}\n`, '')],
     [`duplicate ${command}`, (w, files) => files.root += `${command}\n`],

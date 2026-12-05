@@ -142,6 +142,34 @@ def worker_drain(config, runner, binding):
     return {'drained': True, 'service': SERVICE, 'marker': found[0]}
 
 
+def pid1_credentials(raw):
+    """One unambiguous kernel UID:GID context; never infer it from Config.User."""
+    require(isinstance(raw, bytes) and len(raw) <= 16384, 'worker-process-credentials')
+    try:
+        lines = raw.decode('utf-8').splitlines()
+    except UnicodeDecodeError:
+        require(False, 'worker-process-credentials')
+    fields = {}
+    for key in ('Pid', 'Tgid', 'Uid', 'Gid'):
+        rows = [line.partition(':')[2].split() for line in lines if line.partition(':')[0] == key]
+        require(len(rows) == 1, 'worker-process-credentials')
+        fields[key] = rows[0]
+    require(fields['Pid'] == fields['Tgid'] == ['1'], 'worker-process-credentials')
+    result = []
+    for key in ('Uid', 'Gid'):
+        values = fields[key]
+        require(len(values) == 4 and all(match(r'[0-9]{1,10}', v) and str(int(v)) == v
+                and 0 <= int(v) <= 2147483647 for v in values)
+                and len(set(values)) == 1, 'worker-process-credentials')
+        result.append(values[0])
+    return ':'.join(result)
+
+
+def worker_credentials(runner, ident):
+    return pid1_credentials(runner.run([EXECUTABLES['docker'], 'exec', ident,
+                                      '/bin/cat', '/proc/1/status'], limit=16384))
+
+
 def worker_capability(config, runner, binding):
     """Only inspect deployed code; this never imports or boots the application."""
     def observation():
@@ -157,18 +185,22 @@ def worker_capability(config, runner, binding):
         return value
     config.recheck()
     before = observation()
+    credentials = worker_credentials(runner, binding['container_id'])
     script = ("test \"$(readlink /proc/1/exe)\" = /usr/local/bin/node && "
               "grep -Fq 'social-monitor-worker-modules-drained-v1' "
               "/app/dist/apps/intelligence-worker/src/worker-shutdown-marker.js && "
               "grep -Fq 'worker-shutdown-marker' /app/dist/apps/intelligence-worker/src/intelligence-worker.module.js && "
               "grep -Fq 'WorkerShutdownMarker' /app/dist/apps/intelligence-worker/src/intelligence-worker.module.js")
-    runner.run([EXECUTABLES['docker'], 'exec', binding['container_id'], '/bin/sh', '-c', script], limit=4096)
+    runner.run([EXECUTABLES['docker'], 'exec', '--user', credentials, binding['container_id'],
+                '/usr/bin/env', '-i', 'PATH=/usr/local/bin:/usr/bin:/bin', '/bin/sh', '-c', script], limit=4096)
     runner.run([EXECUTABLES['docker'], 'logs', '--tail', '0', binding['container_id']], limit=4096)
-    source = runner.run([EXECUTABLES['docker'], 'exec', binding['container_id'], 'sha256sum',
+    source = runner.run([EXECUTABLES['docker'], 'exec', '--user', credentials, binding['container_id'],
+                        '/usr/bin/env', '-i', 'PATH=/usr/local/bin:/usr/bin:/bin', 'sha256sum',
                         '/app/node_modules/@nestjs/core/nest-application-context.js'], limit=4096)
     require(source.decode().split() == [
         '2e4f6131799125e3098bbdab8701b7380123ea2841799ebe932f190c21cb9d11',
         '/app/node_modules/@nestjs/core/nest-application-context.js'], 'worker-signal-replay-source')
+    require(worker_credentials(runner, binding['container_id']) == credentials, 'worker-capability-credentials-race')
     require(observation() == before, 'worker-capability-race')
     config.recheck()
     return {'supported': True, 'service': SERVICE, 'capability': 'modules-drained-v1',

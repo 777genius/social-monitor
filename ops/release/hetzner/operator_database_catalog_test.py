@@ -13,7 +13,9 @@ import select
 import subprocess
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import uuid
 
 from operator_database import IDENTITY_SQL, HISTORY_SQL, HISTORY_COMPLETE_SQL, HISTORY_CONTEXT_SQL
@@ -21,6 +23,7 @@ from contract import Denied
 from prisma_history import seal, summarize
 import operator_database
 import evidence
+import exact_d5_target_publications as publications
 
 IMAGE = 'postgres@sha256:5a5a84b19854a9ffaa54082c166ff4ec27473a361e496e5ea167f298f2da9722'
 # Frozen rejected predicate, executed against catalogs, never a query-text test.
@@ -154,6 +157,58 @@ class DatabaseCatalogTests(unittest.TestCase):
         self.assertIs(value['transaction_read_only'], True)
         self.assertIs(value['read_only_role'], expected)
         return value
+
+    def test_publication_census_observes_real_pg18_rows_despite_force_rls(self):
+        # Only this class's owned, networkless PG18 container is addressed.
+        # The production SQL and parser run unchanged; only peer transport is
+        # redirected to psql inside that disposable container.
+        self.sql('CREATE DATABASE social_monitor;')
+        def sql(statement, role='postgres'):
+            return self.docker('exec', '-i', self.cid, 'psql', '-X', '-qAt', '--no-password',
+                '--set=ON_ERROR_STOP=1', '--username=' + role, '--dbname=social_monitor',
+                '-f', '-', data=statement)
+        def command(_args, *, data, application_name, read_only):
+            self.assertTrue(read_only)
+            self.assertEqual(application_name, 'social-monitor-d5-target-publication-observer')
+            return sql(data)
+        core = SimpleNamespace(c={'backup_identity': {'system_identifier': self.system_id}})
+        try:
+            with patch.object(publications.IdentityLease, 'command', side_effect=command):
+                self.assertEqual(publications.empty(core, absent=True)['tables'], 0)
+                sql('CREATE TABLE public.reader_preliminary_publications (status text, edition jsonb);')
+                with self.assertRaisesRegex(Denied, '^database-evidence$'):
+                    publications.empty(core, absent=True)
+                sql('''CREATE TABLE public.reader_preliminary_publication_sources (id integer);
+                    ALTER TABLE public.reader_preliminary_publications ENABLE ROW LEVEL SECURITY;
+                    ALTER TABLE public.reader_preliminary_publications FORCE ROW LEVEL SECURITY;
+                    ALTER TABLE public.reader_preliminary_publication_sources ENABLE ROW LEVEL SECURITY;
+                    ALTER TABLE public.reader_preliminary_publication_sources FORCE ROW LEVEL SECURITY;
+                    GRANT SELECT ON public.reader_preliminary_publications,
+                        public.reader_preliminary_publication_sources TO fixture_observer;
+                    GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO fixture_observer;''')
+                self.assertEqual(publications.empty(core, stopped_api=True)['tables'], 2)
+                sql('''INSERT INTO public.reader_preliminary_publications VALUES ('active', '{"test":true}');
+                    INSERT INTO public.reader_preliminary_publication_sources VALUES (1);''')
+                self.assertEqual(sql('SELECT count(*) FROM public.reader_preliminary_publications;',
+                                     'fixture_observer'), '0')
+                self.assertEqual(sql('SELECT count(*) FROM public.reader_preliminary_publication_sources;',
+                                     'fixture_observer'), '0')
+                with self.assertRaisesRegex(Denied, '^exact-transition-evidence-changed$') as rejected:
+                    publications.empty(core, stopped_api=True)
+                observed = rejected.exception.publication_diagnostic['observation']
+                self.assertEqual((observed['active'], observed['payloads'], observed['source_references']), (1, 1, 1))
+                self.assertTrue(observed['complete_visibility'])
+                self.assertTrue(observed['read_only'])
+                with patch.object(publications.IdentityLease, 'command',
+                                  side_effect=lambda _args, **kw: sql(kw['data'], 'fixture_observer')):
+                    with self.assertRaisesRegex(Denied, '^database-evidence$'):
+                        publications.empty(core)
+                # Synthetic fixture cleanup, not a claimed product withdrawal.
+                sql('''UPDATE public.reader_preliminary_publications SET status='withdrawn', edition=NULL;
+                    DELETE FROM public.reader_preliminary_publication_sources;''')
+                self.assertEqual(publications.empty(core, stopped_api=True)['active'], 0)
+        finally:
+            self.sql('DROP DATABASE social_monitor;')
 
     def test_actual_column_and_security_definer_authority(self):
         self.assertEqual(self.sql(LEGACY_SQL, 'fixture_observer'), 't')
