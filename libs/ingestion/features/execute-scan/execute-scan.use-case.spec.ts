@@ -1,9 +1,4 @@
-import {
-  FixedClock,
-  REDACTED_VALUE,
-  tenantId,
-  workspaceId,
-} from "@social-monitor/shared-kernel";
+import { FixedClock, REDACTED_VALUE, tenantId, workspaceId } from "@social-monitor/shared-kernel";
 
 import { ScanAttempt } from "../../domain";
 import { ExecuteScanUseCase } from "./execute-scan.use-case";
@@ -159,7 +154,12 @@ describe("ExecuteScanUseCase", () => {
     const duplicate = await useCase.execute(command);
 
     expect(first.ok).toBe(true);
-    expect(duplicate).toEqual(first);
+    if (!first.ok) throw first.error;
+    expect(duplicate).toEqual({ ok: true, value: {
+      ...first.value,
+      replayedWithoutTelemetry: true,
+      warnings: ['Scan result was replayed without collection telemetry; coverage is unknown.'],
+    } });
     expect(fetcher.calls).toHaveLength(1);
     expect(repository.all()).toHaveLength(2);
     expect(projection.commands).toHaveLength(1);

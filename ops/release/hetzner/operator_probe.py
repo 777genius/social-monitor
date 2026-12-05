@@ -157,7 +157,8 @@ def worker_capability(config, runner, binding):
         return value
     config.recheck()
     before = observation()
-    script = ("grep -Fxq node /proc/1/comm && grep -Fq 'social-monitor-worker-modules-drained-v1' "
+    script = ("test \"$(readlink /proc/1/exe)\" = /usr/local/bin/node && "
+              "grep -Fq 'social-monitor-worker-modules-drained-v1' "
               "/app/dist/apps/intelligence-worker/src/worker-shutdown-marker.js && "
               "grep -Fq 'worker-shutdown-marker' /app/dist/apps/intelligence-worker/src/intelligence-worker.module.js && "
               "grep -Fq 'WorkerShutdownMarker' /app/dist/apps/intelligence-worker/src/intelligence-worker.module.js")

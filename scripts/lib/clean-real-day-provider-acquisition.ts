@@ -494,6 +494,7 @@ const executeLiveTargetScan = async (
     warningCount: result.value.warnings.length,
     observability: successfulProviderCollectionObservation({
       telemetry: result.value.telemetry,
+      replayedWithoutTelemetry: result.value.replayedWithoutTelemetry,
       fetched: result.value.fetched + existingCount,
       inserted: result.value.inserted,
       storageDuplicates: result.value.skippedDuplicates + existingCount,

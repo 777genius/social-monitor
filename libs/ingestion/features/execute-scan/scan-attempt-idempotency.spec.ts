@@ -36,7 +36,8 @@ describe("decideScanAttemptExecution", () => {
         inserted: 3,
         skippedDuplicates: 1,
         projected: 3,
-        warnings: [],
+        warnings: ['Scan result was replayed without collection telemetry; coverage is unknown.'],
+        replayedWithoutTelemetry: true,
       },
     });
   });

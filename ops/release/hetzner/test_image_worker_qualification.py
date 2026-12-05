@@ -23,7 +23,8 @@ from worker_host import SERVICE, WorkerHost
 from image_test_profile import TEST_POSTGRES_PASSWORD, worker_environment, validate_worker_environment
 
 HELPERS = ('test_image_worker_qualification.py', 'image_test_profile.py', 'operator_probe.py',
-           'worker_host.py', 'operator_adapter.py', 'operator_config.py', 'contract.py')
+           'worker_host.py', 'operator_adapter.py', 'operator_config.py', 'contract.py',
+           'image_local_archive.py', 'archive.py', 'bounds.py')
 STAGES = ('old', 'new', 'rollback')
 NO_RESTART = {'Name': 'no', 'MaximumRetryCount': 0}
 WORK_TABLES = ('summary_jobs', 'reader_summary_jobs', 'reader_summary_daily_model_jobs',
@@ -50,9 +51,15 @@ def request(value):
             match(r'[1-9][0-9]{0,19}', value['system_id']) and value['system_id'] != SYSTEM_ID,
             'worker-test-identity')
     for side in ('old', 'target'):
-        exact(value[side], ('sha', 'ci_run_id', 'image_id'))
-        require(all(match(pattern, value[side][key]) for key, pattern in
-                    (('sha', SHA), ('ci_run_id', RUN), ('image_id', DIGEST))), 'worker-test-image')
+        binding = value[side]
+        if side == 'old' and binding.get('provenance') == 'hetzner-local':
+            exact(binding, ('sha', 'source_tree', 'provenance', 'image_id'))
+            require(match(SHA, binding['sha']) and match(SHA, binding['source_tree']) and
+                    match(DIGEST, binding['image_id']), 'worker-test-image')
+        else:
+            exact(binding, ('sha', 'ci_run_id', 'image_id'))
+            require(all(match(pattern, binding[key]) for key, pattern in
+                        (('sha', SHA), ('ci_run_id', RUN), ('image_id', DIGEST))), 'worker-test-image')
     require(value['old']['image_id'] != value['target']['image_id'], 'worker-test-image')
     for key, fields in (('network', ('id', 'name')), ('postgres', ('id', 'name', 'image_id'))):
         exact(value[key], fields)
@@ -108,11 +115,15 @@ def worker_container(value, worker, image, data):
     owner(value, worker['id'], 'full', data)
     container_network(value, data)
     config, inherited = value['Config'], image['Config']
+    labels = inherited['Labels']
+    origin = (labels.get('org.social-monitor.tree') == binding['source_tree'] and
+              labels.get('org.social-monitor.build-origin') == 'hetzner-local' and
+              'social-monitor.ci-run-id' not in labels) if binding.get('provenance') == 'hetzner-local' else (
+                  labels.get('social-monitor.ci-run-id') == binding['ci_run_id'])
     require(value['Image'] == image['Id'] == binding['image_id'] and
             config['Image'] == binding['image_id'] and value['Name'] == '/' + worker['name'] and
             image['Os'] == 'linux' and image['Architecture'] == 'amd64' and
-            inherited['Labels']['org.opencontainers.image.revision'] == binding['sha'] and
-            inherited['Labels']['social-monitor.ci-run-id'] == binding['ci_run_id'], 'worker-test-image')
+            labels.get('org.opencontainers.image.revision') == binding['sha'] and origin, 'worker-test-image')
     require(not value['Mounts'] and not value['HostConfig'].get('Binds') and
             not value['HostConfig'].get('Mounts') and not value['HostConfig'].get('Tmpfs') and
             not inherited.get('Volumes') and

@@ -26,6 +26,19 @@ def safe_name(name):
     return str(path)
 
 
+def guard_layer_aliases(items, previous):
+    """Refuse parent-link operations using metadata only, without resolving targets."""
+    # Keep every link name across layers, even after replacement or whiteout.
+    # Precollect this layer too: unsupported aliases never depend on header order.
+    aliases = previous | {safe_name(item.name) for item in items
+                          if item.issym() or item.islnk()}
+    for item in items:
+        path = PurePosixPath(safe_name(item.name))
+        require(all(str(parent) not in aliases for parent in path.parents),
+                'migration-link-forbidden')
+    return aliases
+
+
 def json_member(tar, member, limit=4_000_000):
     require(member.isfile() and member.size <= limit, 'archive-json-size')
     return json.load(tar.extractfile(member))
@@ -54,7 +67,7 @@ def blob(tar, members, descriptor, media, budget):
     return name
 
 
-def migration_layer(tar, members, name, diff, compressed, files, root, budget):
+def migration_layer(tar, members, name, diff, compressed, files, root, budget, aliases):
     # Bounded decompression into private temporary storage, never Docker/extracted paths.
     raw = tar.extractfile(members[name])
     source = gzip_chunks(raw, budget) if compressed else iter(lambda: raw.read(65536), b'')
@@ -74,6 +87,7 @@ def migration_layer(tar, members, name, diff, compressed, files, root, budget):
             items = inner.getmembers()
             require(all(item.sparse is None and 0 <= item.size <= MEMBER_BYTES for item in items),
                     'archive-logical-member-size')
+            aliases.update(guard_layer_aliases(items, aliases))
             lower = dict(files)
             def remove(path):
                 for key in list(lower):
@@ -181,9 +195,9 @@ def _inspect_archive(path, archive_digest, image_id, sha, ci_run, migration_root
         if graph['kind'] == 'classic-config':
             graph['layers'] = [{'digest': d, 'mediaType': LAYER, 'size': members[n].size}
                                for n, d in zip(layers, diffs)]
-        files, root = {}, migration_root.strip('/')
+        files, aliases, root = {}, set(), migration_root.strip('/')
         for name, diff, zipped in zip(layers, diffs, compressed):
-            migration_layer(tar, members, name, diff, zipped, files, root, budget)
+            migration_layer(tar, members, name, diff, zipped, files, root, budget, aliases)
         migrations = []
         for name, (kind, checksum) in sorted(files.items()):
             if not name.startswith(root + '/'):

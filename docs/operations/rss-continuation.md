@@ -55,6 +55,19 @@ successful partial snapshots. Resumable partial results remain eligible for
 continuation. Quantity/freshness SLO and explicit collection completeness stay
 separate through scan metadata and artifact window-proof aggregation.
 
+## Recovery after an interrupted scan report
+
+A saved successful attempt contains ingestion counters, not the original provider
+telemetry. Replaying it does not fetch the provider or advance the cursor again.
+If its terminal monitoring report was not committed, the recovered report marks
+collection incomplete with no claimed resume evidence and uses the existing
+bounded cooldown. The next ordinary RSS scan still reads its durable continuation.
+The returned result and daily artifact also retain incomplete collection when
+`replayedWithoutTelemetry` is present, even if retained rows meet the volume SLO.
+The warning identifies unavailable evidence; original diagnostics are not rebuilt
+from counts. A terminal monitoring report that already committed keeps its original
+metadata through the existing idempotent reporting path.
+
 ## Verification boundary
 
 Focused fixtures exercise real HTTP RSS parsing/provider continuation and the
