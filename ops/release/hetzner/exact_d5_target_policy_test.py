@@ -1,5 +1,8 @@
 """Exact profile acceptance/denial with synthetic observations, no host effects."""
 import copy
+from pathlib import Path
+import shutil
+import tempfile
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -11,6 +14,7 @@ from test_support import history_context
 import evidence
 import exact_d5_target_policy as policy
 import exact_d5_target_runtime as runtime
+import exact_d5_target_test_support as fixtures
 import exact_migration_policy as historical
 from exact_transition_profiles import select
 from exact_d5_target_test_support import delta, jobs, migrations
@@ -37,6 +41,31 @@ def database(after=False):
         'read_only_role': True, 'transaction_read_only': True,
         **{k: proof[k] for k in ('system_identifier', 'database', 'observer_role', 'port')},
         'history': proof, 'applied_migrations': applied, 'failed_migrations': failed}
+
+
+class FixtureTests(unittest.TestCase):
+    def test_missing_or_empty_migration_fixture_is_rejected(self):
+        for exists in (False, True):
+            with self.subTest(directory_exists=exists), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                if exists: (root / 'prisma/migrations').mkdir(parents=True)
+                with patch.object(fixtures, '__file__', str(root / 'ops/release/hetzner/fixture.py')):
+                    with self.assertRaisesRegex(AssertionError, 'requires 117 real migrations; found 0'):
+                        migrations()
+
+    def test_partial_real_source_migration_fixture_is_rejected(self):
+        source = Path(__file__).resolve().parents[3] / 'prisma/migrations'
+        files = sorted(source.glob('*/migration.sql'))
+        self.assertEqual(len(files), 117)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for sql in files[:-1]:
+                target = root / 'prisma/migrations' / sql.parent.name / 'migration.sql'
+                target.parent.mkdir(parents=True)
+                shutil.copyfile(sql, target)
+            with patch.object(fixtures, '__file__', str(root / 'ops/release/hetzner/fixture.py')):
+                with self.assertRaisesRegex(AssertionError, 'requires 117 real migrations; found 116'):
+                    migrations()
 
 
 class InventoryTests(unittest.TestCase):

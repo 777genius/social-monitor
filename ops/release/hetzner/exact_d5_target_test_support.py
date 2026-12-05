@@ -37,8 +37,11 @@ def native():
 
 def migrations():
     root = Path(__file__).resolve().parents[3] / 'prisma/migrations'
+    files = sorted(root.glob('*/migration.sql'))
+    if len(files) != 117:
+        raise AssertionError(f'D5 target fixture requires 117 real migrations; found {len(files)}')
     return [{'name': p.parent.name, 'checksum': hashlib.sha256(p.read_bytes()).hexdigest()}
-            for p in sorted(root.glob('*/migration.sql'))]
+            for p in files]
 
 
 def jobs():
