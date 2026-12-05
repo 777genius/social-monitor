@@ -50,7 +50,7 @@ def archive(root, tags=None, labels=None, link=False, whiteout=False):
     return path, image, 'sha256:' + hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def layered_archive(root, layers, modern=False, root_media=None, root_annotations=None, gzip_transform=None):
+def layered_archive(root, layers, modern=False, root_media=None, root_annotations=None, gzip_transform=None, labels=None):
     import gzip
     from archive import CONFIG, MANIFEST, LAYER
     def digest_bytes(data):
@@ -61,7 +61,7 @@ def layered_archive(root, layers, modern=False, root_media=None, root_annotation
         tar.addfile(item, io.BytesIO(data))
     config = json.dumps({'os': 'linux', 'architecture': 'amd64',
         'rootfs': {'diff_ids': [digest_bytes(data) for data in layers]},
-        'config': {'Labels': {'org.opencontainers.image.revision': SHA,
+        'config': {'Labels': labels if labels is not None else {'org.opencontainers.image.revision': SHA,
                              'social-monitor.ci-run-id': RUN}}}).encode()
     config_id = digest_bytes(config)
     path = root / 'candidate.tar'

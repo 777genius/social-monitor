@@ -8,4 +8,6 @@ export type ExecuteScanResult = {
   readonly projected: number;
   readonly warnings: readonly string[];
   readonly telemetry?: SourceFetchTelemetry;
+  /** Persisted attempt counters do not restore the original provider telemetry. */
+  readonly replayedWithoutTelemetry?: true;
 };

@@ -479,6 +479,16 @@ test('guarded writes bind candidates and allow only recovery of an attempted bac
   mainSha = sha; includeFrontend = false;
   await assert.rejects(guardedFrontend(`cohort-receive-frontend ${sha} ${run}`, source));
   assert.equal(transported, 7);
+  mainSha = sha; includeFrontend = true;
+  for (const action of ['prepare', 'run', 'activate', 'recover', 'cancel', 'rollback']) {
+    await assert.rejects(guarded(`cohort-migration-${action} ${sha} ${run}`), /migration-binding/);
+    await assert.rejects(guardedFrontend(`cohort-migration-${action} ${'c'.repeat(40)} ${run}`), /migration-binding/);
+    await guardedFrontend(`cohort-migration-${action} ${sha} ${run}`);
+  }
+  assert.equal(transported, 13);
+  mainSha = 'c'.repeat(40);
+  await assert.rejects(guardedFrontend(`cohort-migration-run ${sha} ${run}`), /frontend-stale-main/);
+  assert.equal(transported, 13);
 });
 
 test('restarted runner can only inspect or roll back the bound backend transaction', async () => {

@@ -96,6 +96,9 @@ export async function runnerConfig(path) {
 }
 export function command(verb, args = []) {
   const patterns = {
+    'cohort-migration-prepare': [SHA, RUN], 'cohort-migration-run': [SHA, RUN],
+    'cohort-migration-activate': [SHA, RUN], 'cohort-migration-recover': [SHA, RUN],
+    'cohort-migration-cancel': [SHA, RUN], 'cohort-migration-rollback': [SHA, RUN],
     status: [], preflight: [], receive: [SHA, RUN, DIGEST, DIGEST, /^[1-9][0-9]{0,11}$/u],
     'github-auth': [SHA, RUN], 'github-auth-clear': [SHA, RUN],
     admit: [SHA, RUN], activate: [SHA, RUN], verify: [SHA, RUN], rollback: [SHA, RUN],
