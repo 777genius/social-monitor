@@ -41,9 +41,35 @@ def new_basic_line(username, password):
     return (username + ':' + hashed + '\n').encode('ascii')
 
 
-def run(args, input_data=None):
-    result = subprocess.run(args, input=input_data, capture_output=True, timeout=30, env=COMMAND_ENV)
-    require(result.returncode == 0, "maintenance-command-failed")
+class CommandFailure(Refusal):
+    """Safe command outcome only: never argv, env, output or private stderr."""
+    def __init__(self, stage, family, status=None, signal=None, timed_out=False, error_name=None):
+        self.safe = {'stage': stage, 'programFamily': family, 'exitStatus': status,
+                     'signal': signal, 'timedOut': timed_out, 'errorName': error_name}
+        reason = 'timeout' if timed_out else f'signal-{signal}' if signal else f'exit-{status}' if status is not None else error_name
+        super().__init__(f'{stage}:{family}:{reason}')
+
+
+def command_family(args):
+    if args[:2] == ['docker', 'inspect']:
+        return 'docker-inspect'
+    if args[:2] == ['docker', 'exec']:
+        return {'nginx': 'docker-exec-nginx-test', 'sha256sum': 'docker-exec-basic-sha',
+                'stat': 'docker-exec-basic-stat'}.get(args[3] if len(args) > 3 else '', 'docker-exec')
+    return 'docker-compose' if args[:2] == ['docker', 'compose'] else 'other-maintenance-command'
+
+
+def run(args, input_data=None, *, timeout=30, stage='maintenance'):
+    family = command_family(args)
+    try:
+        result = subprocess.run(args, input=input_data, capture_output=True, timeout=timeout, env=COMMAND_ENV)
+    except subprocess.TimeoutExpired:
+        raise CommandFailure(stage, family, timed_out=True) from None
+    except OSError as error:
+        raise CommandFailure(stage, family, error_name=type(error).__name__) from None
+    if result.returncode:
+        raise CommandFailure(stage, family, status=result.returncode if result.returncode > 0 else None,
+                             signal=-result.returncode if result.returncode < 0 else None)
     return result.stdout
 
 
@@ -130,8 +156,8 @@ def check_target(manifest):
     require(manifest['entrypoint']['path'] == '/srv/platform/projects/social-monitor/deploy/private-api/frontend-entrypoint.sh', 'bootstrap-source-path')
 
 
-def check_runtime(manifest, same_process=True):
-    value = frontend.read_frontend(manifest, run)
+def check_runtime(manifest, same_process=True, run_command=None):
+    value = frontend.read_frontend(manifest, run if run_command is None else run_command)
     observed = frontend.observation(value)
     frontend.check_baseline(observed, manifest['frontend'], same_process)
     mounts = value['Mounts']
@@ -141,12 +167,13 @@ def check_runtime(manifest, same_process=True):
     return observed
 
 
-def active_basic_metadata(manifest):
+def active_basic_metadata(manifest, run_command=None):
+    command = run if run_command is None else run_command
     prefix = ['docker', 'exec', manifest['container']]
-    checksum = run(prefix + ['sha256sum', BASIC_ACTIVE]).decode().split()
+    checksum = command(prefix + ['sha256sum', BASIC_ACTIVE]).decode().split()
     require(len(checksum) == 2 and re.fullmatch(r'[0-9a-f]{64}', checksum[0])
             and checksum[1] == BASIC_ACTIVE, 'active-basic-sha-shape')
-    metadata = run(prefix + ['stat', '-c', '%F:%u:%g:%a:%h', BASIC_ACTIVE]).decode().strip()
+    metadata = command(prefix + ['stat', '-c', '%F:%u:%g:%a:%h', BASIC_ACTIVE]).decode().strip()
     require(re.fullmatch(r'regular file:[0-9]+:[0-9]+:[0-7]{3,4}:1', metadata), 'active-basic-file-shape')
     return {'sha256': checksum[0], 'stat': metadata}
 
@@ -223,10 +250,13 @@ def install(manifest, output):
             raise
         # Never catch an availability-effect failure with a blind rollback/retry.
         frontend.force_once(manifest, output, prefix, before)
-        after = check_runtime(manifest, same_process=False)
-        require(after['id'] != before['id'], 'frontend-recreate-identity-not-changed')
-        run(nginx + ['-t'])
-        check_active_basic(manifest, digest(candidate['basic']))
+        from readiness import observe_recreated
+        try:
+            after, observation = observe_recreated(manifest, before, digest(candidate['basic']))
+        except Refusal as error:
+            exclusive(output / 'post-recreate-observation.json', (json.dumps(error.observation) + '\n').encode())
+            raise
+        exclusive(output / 'post-recreate-observation.json', (json.dumps(observation) + '\n').encode())
         receipt = {'status': 'recreated-awaiting-normal-origin-verification', 'username': username,
                    'before': before, 'after': after,
                    'sourcesBeforeSha256': {k: digest(v) for k, v in original.items()},

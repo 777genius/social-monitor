@@ -7,13 +7,16 @@ import subprocess
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
-from admission import ADMIN, PATHS, PUBLIC, append_basic, transform
+from admission import ADMIN, PATHS, PUBLIC, Refusal, append_basic, transform
 from install import new_basic_line
 from install import digest
 from bootstrap import BASIC_SOURCE, BASIC_ACTIVE, retarget
 from test_install import bootstrap_fixture
 from test_admission import FIXTURE
+import install
+from readiness import observe_recreated
 
 
 @unittest.skipUnless(os.environ.get('PRELIMINARY_TEST_NGINX'), 'explicit isolated nginx fixture required')
@@ -32,10 +35,14 @@ class NginxTests(unittest.TestCase):
         hashed = crypt.crypt(password, crypt.mksalt(crypt.METHOD_SHA512))
         original_users = ('existing_test:' + hashed + '\n').encode()
         candidate_users = append_basic(original_users, 'new_test_user', new_basic_line('new_test_user', password.encode()))
+        cls.original_users, cls.candidate_users = original_users, candidate_users
         (cls.root / 'source.htpasswd').write_bytes(original_users)
         cls.auth = 'Basic ' + base64.b64encode(('new_test_user:' + password).encode()).decode()
         cls.existing_auth = 'Basic ' + base64.b64encode(('existing_test:' + password).encode()).decode()
+        (cls.root / 'static').mkdir()
+        (cls.root / 'static' / 'index.html').write_text('synthetic-static-fallback')
         body = transform(FIXTURE).replace(b'/fixture/users', str(cls.root / 'users').encode())
+        body = body.replace(b'/fixture/static', str(cls.root / 'static').encode())
         temp_paths = ''.join(f'{kind}_temp_path {cls.root}/{kind};\n'
                              for kind in ('client_body', 'proxy', 'fastcgi', 'scgi', 'uwsgi'))
         config = (f'pid {cls.root}/nginx.pid;\nerror_log {cls.root}/error.log;\n'
@@ -53,6 +60,7 @@ class NginxTests(unittest.TestCase):
         if (cls.root / 'users').read_bytes() != original_users:
             raise RuntimeError('synthetic-failed-bootstrap-modified-active-users')
         candidate_bootstrap = retarget(original_bootstrap, digest(original_users), digest(candidate_users), digest(FIXTURE), digest(body))
+        cls.candidate_bootstrap = candidate_bootstrap
         # Two real process lifetimes prove the added credential survives startup.
         for _ in range(2):
             cls.stop_nginx()
@@ -105,7 +113,7 @@ class NginxTests(unittest.TestCase):
     def request(cls, method, path, host=ADMIN, auth='new', origin='same', content_type='application/json'):
         # Host header here routes the two synthetic virtual hosts inside lo-only TEST.
         # No production origin, DNS override or production authorization is contacted.
-        headers = {'Host': host}
+        headers = {'Host': host, 'Accept': 'application/json'}
         if auth:
             headers['Authorization'] = cls.existing_auth if auth == 'existing' else cls.auth
         if origin:
@@ -123,6 +131,47 @@ class NginxTests(unittest.TestCase):
         for auth in ('existing', 'new'):
             self.assertEqual(self.request('GET', '/auth/session', auth=auth)[0], 200)
         self.assertEqual(self.request('GET', '/auth/session', auth=None)[0], 401)
+
+    def test_readonly_observer_waits_for_real_delayed_bootstrap_copy(self):
+        active = self.root / 'users'
+        active.write_bytes(self.original_users)
+        script = self.candidate_bootstrap.replace(BASIC_SOURCE.encode(), str(self.root / 'source.htpasswd').encode())
+        script = script.replace(BASIC_ACTIVE.encode(), str(active).encode())
+        child = subprocess.Popen(['/bin/sh'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        child.stdin.write(b'sleep .4\n' + script)
+        child.stdin.close(); child.stdin = None
+        info = active.stat()
+        metadata = f'regular file:{info.st_uid}:{info.st_gid}:{info.st_mode & 0o777:o}:{info.st_nlink}'
+        manifest = {'container': 'synthetic-only', 'basic': {'sha256': digest(self.original_users)}, 'activeBasicStat': metadata}
+        def runtime(*args, **kwargs):
+            if self.process.poll() is not None:
+                raise Refusal('frontend-not-running-terminal')
+            return {'id': str(self.process.pid), 'pid': self.process.pid}
+        def command(args, *, timeout, stage):
+            if args[3] == 'nginx':
+                result = subprocess.run([os.environ['PRELIMINARY_TEST_NGINX'], '-p', str(self.root),
+                                         '-c', str(self.root / 'nginx.conf'), '-t'], capture_output=True, timeout=timeout)
+                if result.returncode:
+                    raise install.CommandFailure(stage, 'docker-exec-nginx-test', status=result.returncode)
+                return result.stdout
+            if args[3] == 'sha256sum':
+                return (digest(active.read_bytes()) + '  ' + BASIC_ACTIVE + '\n').encode()
+            return (metadata + '\n').encode()
+        try:
+            with patch.object(install, 'check_runtime', side_effect=runtime), patch.object(install, 'run', side_effect=command), \
+                    patch.object(install.frontend, 'force_once') as force:
+                _, evidence = observe_recreated(manifest, {'id': 'old-fixture'}, digest(self.candidate_users), timeout_seconds=3)
+                force.assert_not_called()
+            self.assertEqual(evidence['outcome'], 'ready')
+            self.assertGreater(evidence['attempts'], 1)
+            self.assertEqual(evidence['firstFailure']['reason'], 'active-basic-copy-still-original')
+            self.assertEqual(child.wait(timeout=3), 0)
+            self.assertEqual(active.read_bytes(), self.candidate_users)
+            self.assertEqual(self.request('GET', '/auth/session')[0], 200)
+        finally:
+            if child.poll() is None:
+                child.terminate()
+            child.communicate(timeout=3)
 
     def test_all_publication_paths_forward_server_owned_auth(self):
         paths = (*PATHS, '/preliminary-publications/00000000-0000-4000-8000-000000000001/withdraw')

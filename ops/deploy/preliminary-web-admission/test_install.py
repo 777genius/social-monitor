@@ -28,11 +28,13 @@ class InstallTests(unittest.TestCase):
                 (root / name).write_bytes(contents)
             before = {'id': 'before', 'image': 'synthetic-image', 'assetRoots': {'public': 'same', 'admin': 'same', 'verifier': 'same'}}
             manifest = {'username': 'new_test_user', 'container': 'synthetic-fixture', 'frontend': before,
+                        'activeBasicStat': 'synthetic-stat',
                         **{name: {'path': str(root / name)} for name in (*originals, 'lock')}}
+            manifest['basic']['sha256'] = install.digest(originals['basic'])
             commands = []
             def open_fixture(spec):
                 return os.open(spec['path'], os.O_RDWR), Path(spec['path']).read_bytes()
-            def run_fixture(args, input_data=None):
+            def run_fixture(args, input_data=None, **kwargs):
                 commands.append(args)
                 if mode == 'invalid' and args[-1] == '-t' and (root / 'config').read_bytes() != originals['config']:
                     raise Refusal('synthetic-candidate-invalid')
@@ -48,6 +50,7 @@ class InstallTests(unittest.TestCase):
                     patch.object(install, 'open_pinned', side_effect=open_fixture), \
                     patch.object(install, 'check_runtime', side_effect=runtime_fixture), \
                     patch.object(install, 'check_active_basic') as active_check, \
+                    patch.object(install, 'active_basic_metadata', side_effect=lambda *a, **k: {'sha256': install.digest((root / 'basic').read_bytes()), 'stat': 'synthetic-stat'}), \
                     patch.object(install, 'recheck_names'), \
                     patch.object(install.frontend, 'compose_prefix', return_value=['docker', 'compose']), \
                     patch.object(install.frontend, 'force_once', side_effect=force_fixture) as force, \

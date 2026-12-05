@@ -2,7 +2,13 @@ import unittest
 from admission import GUARD, MARKER, Refusal, append_basic, server_span, transform
 from install import mounted_readonly
 
-FIXTURE = b'''server {
+FIXTURE = b'''map "$request_method:$http_sec_fetch_mode:$http_accept" $admin_api_request {
+  default 0;
+  ~^(POST|PUT|PATCH|DELETE): 1;
+  ~^GET:(cors|same-origin): 1;
+  ~^GET:.*application/json 1;
+}
+server {
   listen 8080;
   server_name social-monitor.app;
   if ($request_method !~ "^(GET|HEAD|OPTIONS)$") { return 405; }
@@ -14,7 +20,13 @@ server {
   if ($request_method !~ "^(GET|HEAD|OPTIONS)$") { return 405; }
   auth_basic "Synthetic TEST only";
   auth_basic_user_file /fixture/users;
+  root /fixture/static;
+  error_page 418 = @admin_api;
   location / {
+    if ($admin_api_request) { return 418; }
+    try_files $uri $uri/ /index.html;
+  }
+  location @admin_api {
     proxy_set_header Authorization "Bearer synthetic-fixture-only";
     proxy_pass http://127.0.0.1:8081;
   }

@@ -88,6 +88,15 @@ Basic login, real durable owner/admin `/auth/session`, reader behavior and norma
 preliminary preview before publishing seven marked reviewed drafts with #826
 idempotency/reconciliation. nginx200 and fixture results do not prove publication.
 
+After a successful Compose issuer, a read-only observer has one30-second deadline
+shared by every inspect/nginx/SHA/stat subprocess and retry delay. It waits for
+startup availability or the recognized original-to-candidate active copy, while
+runtime/mount drift, unexpected active users or closing process-identity changes
+refuse immediately. It never recreates, reloads or restores. Safe diagnostics
+retain stage/program-family/exit/signal/timeout only, never arguments or stderr.
+`post-recreate-observation.json` records that observation; an old failed install
+result is never rewritten as successful by a later separate reconciliation.
+
 ## Unknown outcome and explicit restoration
 
 First run `recover.py --manifest <same-manifest> --output <same-result>` read-only.
@@ -116,12 +125,14 @@ reviewed operator decision must resolve it without relabeling it successful.
 python3 -m unittest discover -s ops/deploy/preliminary-web-admission -p 'test_*.py' -v
 ```
 
-Four actual nginx tests require `PRELIMINARY_TEST_NGINX` inside an isolated Linux
+Five actual nginx tests require `PRELIMINARY_TEST_NGINX` inside an isolated Linux
 network namespace with lo only. Otherwise they are explicitly skipped. Synthetic
 source changes with the old guard must fail without changing active users; the
 retargeted real guard/install then passes, and existing/new Basic logins survive
 two actual nginx process restarts. Fixture Host fields address only synthetic
 vhosts. This proves no production authorization or publication.
+The fixture also uses the retained418 named-location dispatcher and real static
+fallback, and delays a real bootstrap copy while the read-only observer waits.
 
 Portable fixture nginx was extracted, not installed globally, from signed Ubuntu
 package nginx=1.24.0-2ubuntu7.21 amd64, SHA256
