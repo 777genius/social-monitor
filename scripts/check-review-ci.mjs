@@ -265,6 +265,15 @@ const lifecycleRunnerCommand =
 const preservedLifecycleSerial =
   packageJson.scripts?.["check:production-deploy-lifecycle:serial"];
 const lifecycleUsesRunner = productionDeployLifecycle === lifecycleRunnerCommand;
+const telegramNativeCommand = "python3 -m unittest discover -s ops/deploy/telegram-channel -p 'test_*.py' && " +
+  "bash -n ops/deploy/telegram-channel/telegram-channel-mode.sh ops/deploy/telegram-channel/bootstrap-binding.sh && " +
+  "sh -n ops/deploy/telegram-channel/collection-entrypoint.sh && npm run check:collector-coordination-native";
+const collectorCoordinationCommand = "python3 -B -m unittest discover -s ops/deploy/collector-coordination -p 'test_*.py' && " +
+  "bash -n ops/deploy/collector-coordination/coordinator-hook.sh";
+if (packageJson.scripts?.["check:telegram-channel-native"] !== telegramNativeCommand ||
+    packageJson.scripts?.["check:collector-coordination-native"] !== collectorCoordinationCommand) {
+  violations.push("package.json: retain Telegram native commands and mandatory collector coordination scratch checks");
+}
 if (lifecycleUsesRunner || preservedLifecycleSerial !== undefined) {
   const typedCheck = "tsc --project ops/ci/tsconfig.production-lifecycle.json && " +
     "node --experimental-strip-types --test --test-name-pattern='actual registry' ops/ci/production-lifecycle-runner.test.mts";
