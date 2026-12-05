@@ -1500,6 +1500,36 @@ const socialMonitorApiOperations = <Map<String, Object?>>[
     ],
   },
   {
+    'operationId': 'ReaderPostsController_assessmentAudit',
+    'clientName': 'ReaderPostsController_assessmentAudit',
+    'method': 'GET',
+    'path': '/reader-posts/assessment-audit',
+    'tags': [
+      'reader-summaries',
+    ],
+    'summary': 'Audit saved current assessment outcomes for one selected-interest window; read-only, no model calls or repairs.',
+    'pathParameters': [],
+    'queryParameters': [
+      'endedAt',
+      'interestId',
+      'startedAt',
+    ],
+    'requiredHeaders': [
+      'x-tenant-id',
+      'x-workspace-id',
+    ],
+    'optionalHeaders': [],
+    'requiresTenantWorkspace': true,
+    'supportsBearerApiKey': false,
+    'requiresBearerJwt': true,
+    'usesDevOnlyWorkspaceRoleHeader': false,
+    'devOnlyWorkspaceRoleRequired': false,
+    'requestBodySchemaRef': null,
+    'successResponseSchemaRefs': [
+      '#/components/schemas/ReaderPostAssessmentAuditDto',
+    ],
+  },
+  {
     'operationId': 'ReaderSummaryController_list',
     'clientName': 'ReaderSummaryController_list',
     'method': 'GET',

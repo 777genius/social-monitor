@@ -3465,6 +3465,155 @@
         ],
         "type": "object"
       },
+      "ReaderPostAssessmentAuditConfigurationDto": {
+        "properties": {
+          "inputBuilderVersion": {
+            "type": "string"
+          },
+          "modelConfigVersion": {
+            "type": "string"
+          },
+          "provider": {
+            "description": "Configured scoring provider; not an attestation of each historical provider call.",
+            "type": "string"
+          },
+          "requestedModel": {
+            "type": "string"
+          },
+          "resultSchemaVersion": {
+            "description": "Actual result validator schema; invalid or oversized saved results are unavailable, never valid.",
+            "type": "string"
+          },
+          "rubricSha256": {
+            "type": "string"
+          },
+          "rubricVersion": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "requestedModel",
+          "modelConfigVersion",
+          "inputBuilderVersion",
+          "rubricVersion",
+          "rubricSha256",
+          "resultSchemaVersion"
+        ],
+        "type": "object"
+      },
+      "ReaderPostAssessmentAuditCountsDto": {
+        "properties": {
+          "backlogCount": {
+            "description": "Current-input pending/running/retryable work, unexpired or actively pinned, in this selected visible window only. Separate from the reason partition: expired pinned work may count here with reason expired.",
+            "minimum": 0,
+            "type": "number"
+          },
+          "denominator": {
+            "description": "Visible, safe, deduplicated collected posts in this exact selected window; not upstream coverage.",
+            "minimum": 0,
+            "type": "number"
+          },
+          "oldestBacklogAgeMs": {
+            "description": "Age since creation of oldest eligible backlog row; null when none. Not a global worker-health signal.",
+            "minimum": 0,
+            "nullable": true,
+            "type": "number"
+          },
+          "reasons": {
+            "additionalProperties": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "description": "Closed partition: valid, unsupported_kind, incomplete_source, invalid_input, empty_input, configuration_invalid, missing, stale_identity, input_mismatch, expired, pending, running, retryable_failed, permanent_failed, invalid_result, ambiguous, unknown_state. Counts sum to denominator. Valid wins; otherwise no current identity, input mismatch, expiry, mixed states, then current state are considered in order.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "denominator",
+          "reasons",
+          "backlogCount",
+          "oldestBacklogAgeMs"
+        ],
+        "type": "object"
+      },
+      "ReaderPostAssessmentAuditDto": {
+        "properties": {
+          "configuration": {
+            "$ref": "#/components/schemas/ReaderPostAssessmentAuditConfigurationDto"
+          },
+          "endedAt": {
+            "type": "string"
+          },
+          "interestId": {
+            "type": "string"
+          },
+          "observedAt": {
+            "type": "string"
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/ReaderPostAssessmentAuditProviderDto"
+            },
+            "type": "array"
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "total": {
+            "$ref": "#/components/schemas/ReaderPostAssessmentAuditCountsDto"
+          }
+        },
+        "required": [
+          "observedAt",
+          "interestId",
+          "startedAt",
+          "endedAt",
+          "configuration",
+          "total",
+          "providers"
+        ],
+        "type": "object"
+      },
+      "ReaderPostAssessmentAuditProviderDto": {
+        "properties": {
+          "backlogCount": {
+            "description": "Current-input pending/running/retryable work, unexpired or actively pinned, in this selected visible window only. Separate from the reason partition: expired pinned work may count here with reason expired.",
+            "minimum": 0,
+            "type": "number"
+          },
+          "denominator": {
+            "description": "Visible, safe, deduplicated collected posts in this exact selected window; not upstream coverage.",
+            "minimum": 0,
+            "type": "number"
+          },
+          "oldestBacklogAgeMs": {
+            "description": "Age since creation of oldest eligible backlog row; null when none. Not a global worker-health signal.",
+            "minimum": 0,
+            "nullable": true,
+            "type": "number"
+          },
+          "providerKey": {
+            "type": "string"
+          },
+          "reasons": {
+            "additionalProperties": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "description": "Closed partition: valid, unsupported_kind, incomplete_source, invalid_input, empty_input, configuration_invalid, missing, stale_identity, input_mismatch, expired, pending, running, retryable_failed, permanent_failed, invalid_result, ambiguous, unknown_state. Counts sum to denominator. Valid wins; otherwise no current identity, input mismatch, expiry, mixed states, then current state are considered in order.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "denominator",
+          "reasons",
+          "backlogCount",
+          "oldestBacklogAgeMs",
+          "providerKey"
+        ],
+        "type": "object"
+      },
       "ReaderPostDto": {
         "properties": {
           "bodyPreview": {
@@ -14285,6 +14434,74 @@
           }
         },
         "summary": "Browse all collected posts in a period using saved assessments; no model calls.",
+        "tags": [
+          "reader-summaries"
+        ]
+      }
+    },
+    "/reader-posts/assessment-audit": {
+      "get": {
+        "operationId": "ReaderPostsController_assessmentAudit",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "interestId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "endedAt",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "startedAt",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-workspace-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderPostAssessmentAuditDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Audit saved current assessment outcomes for one selected-interest window; read-only, no model calls or repairs.",
         "tags": [
           "reader-summaries"
         ]
