@@ -72,6 +72,29 @@ with `cohort-migration-activate T CI_RUN`. This reuses the saved admission and i
 original per-service base revisions. Initial admission remains restricted to the
 original D5 images; repeating it is not the partial-activation recovery path.
 
+## RSS writers and the non-target boundary
+
+This profile replaces only API, intelligence-worker and frontend. It does not
+qualify downgrading ingestion/daily-runner or their RSS cursors. Before the first
+T write to shared RSS cursor storage, establish every actual writer's image,
+entrypoint and mounted code. Retain continuation-aware consumers during cohort
+rollback, or keep downlevel writers stopped through their existing service,
+timer or task controls. A release lock or daily-run lock alone is not a writer
+fence. See [RSS continuation](rss-continuation.md) for the D5 cursor limitation.
+
+Choose the non-target runtime/configuration and required stopped units before
+saving the cohort admission, and preserve that admitted state. The existing
+non-target snapshot and Compose fingerprint remain mandatory; they do not attest
+future one-shot images behind mutable tags, arbitrary bind-source contents or
+containerd tasks. Observe those actual consumers separately before enabling
+collection.
+
+A later collector rollout, restart, Compose/env change or fenced-unit state
+change can invalidate the saved admission and refuse further cohort operations.
+Do not rewrite its hashes or reuse an earlier rollback proof for the changed
+state. Establish compatible release and rollback conditions for that separate
+change before relying on recovery from it.
+
 ## Publication-safe rollback
 
 Initial admission requires publication tables to be absent before the suffix

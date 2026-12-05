@@ -36,10 +36,24 @@ Existing feed URLs in multi-feed cursors keep their existing storage boundary.
 
 ## Rollback and completion
 
-Pending cursors deliberately omit top-level ETag/Last-Modified values. Older
-binaries therefore replay the feed instead of acknowledging an unfinished
-snapshot through 304. Projection must remain idempotent. After a completed
-cursor has been persisted, conditional polling resumes normally.
+Pending cursors omit top-level ETag/Last-Modified values, which forces an
+initial unconditional request. This does not make downgrade tail-safe: a D5
+writer ignores `continuation` and `coverageUnknown`, can reprocess the same
+bounded prefix, then save validators without the unfinished tail or its coverage
+evidence. Idempotent projection prevents duplicate rows, not that loss of state.
+
+Before the first continuation-aware write, identify every actual RSS writer
+sharing the cursor storage. Keep those writers continuation-aware, or keep their
+downlevel replacements stopped through the existing service/timer/task controls.
+A successful old scan, an empty response or the first replay does not establish
+that a pending tail was recovered. Do not treat a drained cursor with unknown
+coverage as proof of historical completeness.
+
+The finite API/summary-worker/frontend rollback does not downgrade separate
+ingestion/daily-runner consumers; preserve their qualified images, entrypoints
+and mounted code. See [the application rollback boundary](d5-target-application-rollback.md).
+Normal conditional polling resumes after a continuation-aware writer persists
+a completed cursor.
 
 A partial RSS result exposes collectionComplete=false and backfillPending=true
 only when its client supplied a usable bounded continuation. Missing
