@@ -7,6 +7,7 @@ import '../../application/use_cases/decide_topic_recommendation_use_case.dart';
 import '../../application/use_cases/list_reader_posts_use_case.dart';
 import '../../application/use_cases/list_summaries_use_case.dart';
 import '../../application/use_cases/load_post_ratings_use_case.dart';
+import '../../application/use_cases/load_preliminary_summary_day_use_case.dart';
 import '../../application/use_cases/load_summary_detail_use_case.dart';
 import '../../application/use_cases/load_top_posts_sort_order_use_case.dart';
 import '../../application/use_cases/load_topic_recommendations_use_case.dart';
@@ -20,6 +21,7 @@ import '../../application/use_cases/request_workspace_summary_use_case.dart';
 import '../../application/use_cases/submit_post_rating_use_case.dart';
 import '../../application/use_cases/submit_reader_action_use_case.dart';
 import '../../application/use_cases/submit_summary_feedback_use_case.dart';
+import '../../infrastructure/api_clients/generated_preliminary_summary_day_catalog.dart';
 import '../../infrastructure/api_clients/generated_reader_post_catalog.dart';
 import '../../infrastructure/api_clients/generated_summaries_api_client.dart';
 import '../../infrastructure/api_clients/in_memory_summaries_api_client.dart';
@@ -27,6 +29,7 @@ import '../../infrastructure/api_clients/summaries_api_client.dart';
 import '../../infrastructure/data_sources/url_launcher_reader_source_launcher.dart';
 import '../../infrastructure/repositories/generated_summary_review_catalog.dart';
 import '../../infrastructure/storage/browser_top_posts_sort_preference_store.dart';
+import '../stores/preliminary_summary_day_store.dart';
 import '../stores/reader_posts_browse_store.dart';
 import '../stores/summaries_review_store.dart';
 import '../stores/top_posts_sort_store.dart';
@@ -35,6 +38,7 @@ import '../workflows/summaries_review_store_dependencies.dart';
 final class SummariesFeatureModule extends Module {
   SummariesFeatureModule()
     : generatedApiRuntime = null,
+      preliminaryTimezones = const [],
       userId = 'user-demo',
       scope = const WorkspaceScope(
         tenantId: 'tenant-demo',
@@ -45,11 +49,28 @@ final class SummariesFeatureModule extends Module {
     required this.generatedApiRuntime,
     required this.scope,
     required this.userId,
+    required this.preliminaryTimezones,
   });
 
   final Object? generatedApiRuntime;
   final WorkspaceScope scope;
   final String userId;
+  final List<String> preliminaryTimezones;
+
+  PreliminarySummaryDayStore? createPreliminarySummaryDayStore() {
+    final runtime = generatedApiRuntime;
+    if (runtime == null) return null;
+    return PreliminarySummaryDayStore(
+      scope: scope,
+      timezones: preliminaryTimezones,
+      load: LoadPreliminarySummaryDayUseCase(
+        GeneratedPreliminarySummaryDayCatalog(runtime: runtime),
+      ),
+      openReaderSource: OpenReaderSourceUseCase(
+        const UrlLauncherReaderSourceLauncher(),
+      ),
+    );
+  }
 
   Object get retentionKey => 'summaries-${scope.tenantId}-${scope.workspaceId}';
 

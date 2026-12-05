@@ -32,7 +32,9 @@ extension PublishedSummaryNavigationWorkflow on PublishedSummaryStore {
 
   Future<void> showCurrentPeriod() async {
     if (canBrowseUnpublishedDaily) {
-      _selectedPeriodEndedAt = selectedPeriodPreset.currentPeriodEndedAt();
+      _selectedPeriodEndedAt = selectedPeriodPreset.currentPeriodEndedAt(
+        includeCurrentDay: allowCurrentDay,
+      );
       await _loadSelectedPeriod();
       return;
     }
@@ -45,7 +47,10 @@ extension PublishedSummaryNavigationWorkflow on PublishedSummaryStore {
   }
 
   Future<void> selectCalendarDate(DateTime date) async {
-    final requested = selectedPeriodPreset.resolveForCalendarDate(date);
+    final requested = selectedPeriodPreset.resolveForCalendarDate(
+      date,
+      includeCurrentDay: allowCurrentDay,
+    );
     final available = availablePeriodsForPreset.where(
       (period) => sameSummaryPeriodWindow(period, requested),
     );
@@ -67,7 +72,10 @@ extension PublishedSummaryNavigationWorkflow on PublishedSummaryStore {
       }
       _selectedPeriodEndedAt = offset < 0
           ? selectedPeriodPreset.previousPeriodEndedAt(selectedPeriod.endedAt)
-          : selectedPeriodPreset.nextPeriodEndedAt(selectedPeriod.endedAt);
+          : selectedPeriodPreset.nextPeriodEndedAt(
+              selectedPeriod.endedAt,
+              includeCurrentDay: allowCurrentDay,
+            );
       await _loadSelectedPeriod();
       return;
     }

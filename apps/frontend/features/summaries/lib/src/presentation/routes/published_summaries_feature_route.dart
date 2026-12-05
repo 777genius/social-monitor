@@ -16,6 +16,7 @@ class PublishedSummariesFeatureRoute extends StatelessWidget {
     Object? initialBootstrap,
     void Function(String summaryId)? onSummarySelected,
     FutureOr<void> Function(Uri uri)? onOpenReaderSource,
+    List<String> preliminaryTimezones = const [],
   }) : _module = PublishedSummariesFeatureModule(
          generatedApiRuntime: generatedApiRuntime,
          scope: scope,
@@ -23,6 +24,7 @@ class PublishedSummariesFeatureRoute extends StatelessWidget {
          initialBootstrap: initialBootstrap,
          onSummarySelected: onSummarySelected,
          onOpenReaderSource: onOpenReaderSource,
+         preliminaryTimezones: preliminaryTimezones,
        );
 
   final PublishedSummariesFeatureModule _module;

@@ -5,10 +5,12 @@ import 'package:social_monitor_design_system/social_monitor_design_system.dart';
 import 'package:social_monitor_shared_kernel/social_monitor_shared_kernel.dart';
 
 import '../../domain/aggregates/reader_summary.dart';
+import '../components/preliminary_summary_day_section.dart';
+import '../components/published_unpublished_day_view.dart';
 import '../components/reader_summary_top_posts_section_sliver.dart';
-import '../components/reader_summary_unpublished_posts_sliver.dart';
 import '../components/reader_summary_view.dart';
 import '../components/workspace_summary_period_shell.dart';
+import '../stores/preliminary_summary_day_store.dart';
 import '../stores/published_summary_store.dart';
 import '../stores/reader_posts_browse_store.dart';
 import '../stores/top_posts_sort_store.dart';
@@ -19,11 +21,13 @@ class PublishedSummaryPage extends StatefulWidget {
     required this.store,
     this.topPostsSortStore,
     this.readerPostsBrowseStore,
+    this.preliminarySummaryDayStore,
   });
 
   final PublishedSummaryStore store;
   final TopPostsSortStore? topPostsSortStore;
   final ReaderPostsBrowseStore? readerPostsBrowseStore;
+  final PreliminarySummaryDayStore? preliminarySummaryDayStore;
 
   @override
   State<PublishedSummaryPage> createState() => _PublishedSummaryPageState();
@@ -53,6 +57,7 @@ class _PublishedSummaryPageState extends State<PublishedSummaryPage> {
             store: widget.store,
             topPostsSortStore: widget.topPostsSortStore,
             readerPostsBrowseStore: widget.readerPostsBrowseStore,
+            preliminarySummaryDayStore: widget.preliminarySummaryDayStore,
             summary: summary,
             isRefreshing: state is LoadingViewState<ReaderSummary>,
             onOpenUrl: (url) => unawaited(widget.store.openUrl(url)),
@@ -64,9 +69,10 @@ class _PublishedSummaryPageState extends State<PublishedSummaryPage> {
                 state is FailureViewState<ReaderSummary>) &&
             widget.readerPostsBrowseStore != null &&
             widget.store.canBrowseUnpublishedDaily) {
-          return _PublishedUnpublishedDay(
+          return PublishedUnpublishedDayView(
             store: widget.store,
             browseStore: widget.readerPostsBrowseStore!,
+            preliminarySummaryDayStore: widget.preliminarySummaryDayStore,
             summaryLoadError: switch (state) {
               FailureViewState<ReaderSummary>(:final failure) =>
                 failure.message,
@@ -121,6 +127,7 @@ class _PublishedSummaryArticle extends StatelessWidget {
     required this.store,
     required this.topPostsSortStore,
     required this.readerPostsBrowseStore,
+    required this.preliminarySummaryDayStore,
     required this.summary,
     required this.isRefreshing,
     required this.onOpenUrl,
@@ -129,6 +136,7 @@ class _PublishedSummaryArticle extends StatelessWidget {
   final PublishedSummaryStore store;
   final TopPostsSortStore? topPostsSortStore;
   final ReaderPostsBrowseStore? readerPostsBrowseStore;
+  final PreliminarySummaryDayStore? preliminarySummaryDayStore;
   final ReaderSummary summary;
   final bool isRefreshing;
   final ValueChanged<String> onOpenUrl;
@@ -169,7 +177,9 @@ class _PublishedSummaryArticle extends StatelessWidget {
             exportSummary: summary,
             showRefreshSchedule: store.isViewingLatestDailySummary,
             allowUnpublishedDates:
-                store.canBrowseUnpublishedDaily && readerPostsBrowseStore != null,
+                store.canBrowseUnpublishedDaily &&
+                readerPostsBrowseStore != null,
+            allowCurrentDay: store.allowCurrentDay,
             onRefreshDue: () => unawaited(store.refreshIfNewer()),
             contentPadding: articlePadding,
             child: ReaderSummaryView.readOnly(
@@ -181,87 +191,18 @@ class _PublishedSummaryArticle extends StatelessWidget {
             ),
           ),
         ),
+        if (preliminarySummaryDayStore case final preliminaryStore?)
+          SliverToBoxAdapter(
+            child: PreliminarySummaryDaySection(
+              store: preliminaryStore,
+              period: store.selectedPeriod,
+            ),
+          ),
         ReaderSummaryTopPostsSectionSliver(
           summary: summary,
           contentPadding: topPostsPadding,
           sortStore: topPostsSortStore,
           browseStore: readerPostsBrowseStore,
-          onOpenUrl: onOpenUrl,
-        ),
-      ],
-    );
-  }
-}
-
-
-/// Public reader view when the selected day has posts but no published summary.
-class _PublishedUnpublishedDay extends StatelessWidget {
-  const _PublishedUnpublishedDay({
-    required this.store,
-    required this.browseStore,
-    required this.summaryLoadError,
-    required this.onOpenUrl,
-  });
-
-  final PublishedSummaryStore store;
-  final ReaderPostsBrowseStore browseStore;
-  final String? summaryLoadError;
-  final ValueChanged<String> onOpenUrl;
-
-  @override
-  Widget build(BuildContext context) {
-    final pageInsets = appPageSurfaceInsets(context);
-    return CustomScrollView(
-      key: const PageStorageKey<String>('published-summary-scroll-view'),
-      slivers: [
-        SliverToBoxAdapter(
-          child: WorkspaceSummaryPeriodShell(
-            selectedPeriod: store.selectedPeriod,
-            selectedPreset: store.selectedPeriodPreset,
-            availableSummaryPeriods: store.availablePeriods,
-            canNavigateToPreviousPeriod: store.canNavigateToPreviousPeriod,
-            canNavigateToNextPeriod: store.canNavigateToNextPeriod,
-            onPeriodChanged: (preset) =>
-                unawaited(store.selectPeriodPreset(preset)),
-            onPreviousPeriod: () => unawaited(store.showPreviousPeriod()),
-            onNextPeriod: () => unawaited(store.showNextPeriod()),
-            onCalendarDateSelected: (date) =>
-                unawaited(store.selectCalendarDate(date)),
-            allowUnpublishedDates: true,
-            isGenerating: false,
-            exportSummary: null,
-            contentPadding: EdgeInsets.fromLTRB(
-              pageInsets.left,
-              AppSpacing.md,
-              pageInsets.right,
-              0,
-            ),
-            child: summaryLoadError == null
-                ? const AppInlineProblem(
-                    title: 'No AI summary for this day',
-                    message: 'Showing collected original posts below, ordered by '
-                        'likes or source score. No AI-generated headlines or descriptions.',
-                    tone: AppProblemTone.neutral,
-                  )
-                : AppInlineProblem(
-                    title: 'Summary unavailable',
-                    message: '$summaryLoadError Original posts are still '
-                        'available below.',
-                    tone: AppProblemTone.warning,
-                    actionLabel: 'Retry',
-                    onAction: () => unawaited(store.load()),
-                  ),
-          ),
-        ),
-        ReaderSummaryUnpublishedPostsSliver(
-          store: browseStore,
-          period: store.selectedPeriod,
-          contentPadding: EdgeInsets.fromLTRB(
-            pageInsets.left,
-            AppSpacing.md,
-            pageInsets.right,
-            pageInsets.bottom,
-          ),
           onOpenUrl: onOpenUrl,
         ),
       ],

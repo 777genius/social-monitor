@@ -138,6 +138,8 @@ abstract class ReaderSummariesClient {
 
   /// List tenant/workspace summaries with cursor pagination.
   ///
+  /// [preliminaryLocalDay] - Exact YYYY-MM-DD for minimal published preliminary addresses. Requires explicit timezone, workspace scope and durable user authorization; API keys and development roles are insufficient.
+  ///
   /// [authorization] - Optional Bearer API key. Requires read:summaries. If supplied, x-workspace-role is not required.
   ///
   /// [xWorkspaceRole] - Comma-separated workspace roles. ReaderSummary reads allow owner, admin, member or viewer. Required when Authorization bearer API key is not supplied.
@@ -145,6 +147,7 @@ abstract class ReaderSummariesClient {
   Future<ListReaderSummariesResponseDto> readerSummaryControllerList({
     @Header('x-workspace-id') required String xWorkspaceId,
     @Header('x-tenant-id') required String xTenantId,
+    @Query('preliminaryLocalDay') String? preliminaryLocalDay,
     @Query('cursor') String? cursor,
     @Query('limit') num? limit,
     @Query('memoryGuidanceApplied') bool? memoryGuidanceApplied,

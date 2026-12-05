@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../pages/summaries_feature_page.dart';
+import '../stores/preliminary_summary_day_store.dart';
 import '../stores/reader_posts_browse_store.dart';
 import '../stores/summaries_review_store.dart';
 import '../stores/top_posts_sort_store.dart';
@@ -21,6 +22,7 @@ class _SummariesFeatureModuleHostState
   late final SummariesReviewStore _store;
   late final TopPostsSortStore _topPostsSortStore;
   late final ReaderPostsBrowseStore? _browseStore;
+  late final PreliminarySummaryDayStore? _preliminaryStore;
 
   @override
   void initState() {
@@ -28,6 +30,7 @@ class _SummariesFeatureModuleHostState
     _store = widget.module.createStore();
     _topPostsSortStore = widget.module.createTopPostsSortStore();
     _browseStore = widget.module.createReaderPostsBrowseStore();
+    _preliminaryStore = widget.module.createPreliminarySummaryDayStore();
   }
 
   @override
@@ -35,6 +38,7 @@ class _SummariesFeatureModuleHostState
     _store.dispose();
     _topPostsSortStore.dispose();
     _browseStore?.dispose();
+    _preliminaryStore?.dispose();
     super.dispose();
   }
 
@@ -43,5 +47,6 @@ class _SummariesFeatureModuleHostState
     store: _store,
     topPostsSortStore: _topPostsSortStore,
     readerPostsBrowseStore: _browseStore,
+    preliminarySummaryDayStore: _preliminaryStore,
   );
 }

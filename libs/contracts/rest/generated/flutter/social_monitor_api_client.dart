@@ -1518,6 +1518,7 @@ const socialMonitorApiOperations = <Map<String, Object?>>[
       'memoryGuidanceApplied',
       'periodEndedAt',
       'periodStartedAt',
+      'preliminaryLocalDay',
       'providerKey',
       'scopeType',
       'subscriptionId',
