@@ -80,15 +80,18 @@ class CoordinatorCliTests(unittest.TestCase):
         value=json.loads(stderr.removeprefix(prefix));self.assertEqual(set(value),{'stage','code','class'})
         return value
 
-    def test_main_control_pid_enqueue_is_idempotent_and_keeps_native_effects_unclaimed(self):
-        first=self.run_cli();second=self.run_cli()
-        self.assertEqual((first[0],first[2],second[0],second[2]),(0,'',0,''))
-        self.assertRegex(first[1],r'^[0-9a-f]{64}\n$');self.assertEqual(first[1],second[1])
-        self.assertEqual(self.rows(),[(first[1].strip(),'main','QUEUED',None,None)])
-        self.assertEqual(self.observed,[(100,{'require_router':True})]*2)
+    def test_main_enqueue_both_pid_forms_are_idempotent_and_keep_native_effects_unclaimed(self):
+        for main,control in (('0','100'),('100','0')):
+            self.properties.update(MainPID=main,ControlPID=control)
+            with self.subTest(main=main,control=control):
+                first=self.run_cli();second=self.run_cli()
+                self.assertEqual((first[0],first[2],second[0],second[2]),(0,'',0,''))
+                self.assertRegex(first[1],r'^[0-9a-f]{64}\n$');self.assertEqual(first[1],second[1])
+                self.assertEqual(self.rows(),[(first[1].strip(),'main','QUEUED',None,None)])
+        self.assertEqual(self.observed,[(100,{'require_router':True})]*4)
 
-    def test_main_cannot_substitute_main_pid_for_missing_control_pid(self):
-        self.properties.update(ControlPID='0',MainPID='100')
+    def test_main_ambiguous_pid_pair_refuses_before_queue_creation(self):
+        self.properties.update(ControlPID='101',MainPID='100')
         result=self.run_cli()
         self.assertEqual(self.diagnosis(result),
             {'stage':'executor','code':'executor-service-leader','class':'Refusal'})
