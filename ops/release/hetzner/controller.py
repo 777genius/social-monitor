@@ -8,6 +8,7 @@ import os
 import shutil
 import tempfile
 import time
+from adapter_denial import AdapterDenied, host_failure
 from archive import inspect_archive
 from bounds import receive_bytes
 import evidence as policies
@@ -431,7 +432,8 @@ def main():
         sys.stdout.buffer.write(canonical(result) + b'\n')
         return 0
     except Denied as error:
-        sys.stdout.buffer.write(canonical({'denied': str(error)}) + b'\n')
+        response = host_failure(error) if isinstance(error, AdapterDenied) else {'denied': str(error)}
+        sys.stdout.buffer.write(canonical(response) + b'\n')
         return 1
     except Exception:
         # Adapter/Docker output and malformed payloads may contain secrets; never echo them.

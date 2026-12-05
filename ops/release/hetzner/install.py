@@ -28,7 +28,7 @@ OPERATOR = Path('/etc/social-monitor/release/operator.conf')
 ADAPTER = Path('/etc/social-monitor/release/operator-adapter')
 USER = 'sm-release'
 FORCED = '/usr/bin/sudo -n /opt/social-monitor-release/root-executor'
-BASE_FILES = ('controller.py', 'contract.py', 'archive.py', 'bounds.py', 'evidence.py', 'prisma_history.py',
+BASE_FILES = ('controller.py', 'contract.py', 'adapter_denial.py', 'archive.py', 'bounds.py', 'evidence.py', 'prisma_history.py',
               'exact_migration_policy.py', 'exact_migration_journal.py', 'exact_migration_identity.py',
               'exact_migration_runner.py', 'exact_migration_coordinator.py', 'exact_migration_wire.py',
               'exact_migration_fence.py',

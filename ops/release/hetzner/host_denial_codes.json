@@ -450,6 +450,7 @@
 "operator-config-version",
 "operator-database-identity-role",
 "operator-db-config",
+"operator-denied",
 "operator-delta-count",
 "operator-executable",
 "operator-history-binding",

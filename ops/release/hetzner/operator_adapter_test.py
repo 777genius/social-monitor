@@ -203,19 +203,22 @@ class WireAndBoundsTests(unittest.TestCase):
                 (untrusted / (module + '.py')).write_text(poison)
             env = {'PATH': '/untrusted', 'PYTHONPATH': '/untrusted', 'PYTHONHOME': '/untrusted',
                    'PYTHONSTARTUP': '/untrusted/sitecustomize.py'}
-            def invoke(args, raw=b'{}'):
+            def invoke(args, raw=b'{}', structured=False):
                 result = subprocess.run(['/usr/sbin/chroot', str(root),
                     '/etc/social-monitor/release/operator-adapter', *args], input=raw,
                     capture_output=True, timeout=8, env=env)
+                expected = (canonical({'schema': 'social-monitor-operator-denial-v1',
+                    'verb': 'postgres-identity', 'code': 'operator-denied'}) + b'\n') if structured else b''
                 self.assertEqual((result.returncode, result.stdout, result.stderr),
-                                 (1, b'', b'operator-denied\n'))
+                                 (1, expected, b'operator-denied\n'))
                 self.assertFalse((root / 'poison-imported').exists())
             for args in ([], ['--help'], ['preflight', '--config=/untrusted'],
-                         ['/untrusted/observer'], ['postgres-identity']):
+                         ['/untrusted/observer']):
                 invoke(args)
+            invoke(['postgres-identity'], structured=True)
             # A real Python startup with the copied interpreter and fixed imports
             # reaches the finite request/machine fences without caller code.
-            invoke(['postgres-identity'], b'{"unexpected":true}')
+            invoke(['postgres-identity'], b'{"unexpected":true}', structured=True)
             # Fault a real fixed dependency inside the disposable installation.
             # A launcher that merely prints denial, drops -I/-B, or never reaches
             # these imports cannot produce this native parser failure.
