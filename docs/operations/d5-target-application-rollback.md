@@ -5,25 +5,21 @@ profile. Its recovery retains the expanded schema and committed database writes;
 it does not restore a database backup. The historical restore observer and
 journals retain their original meaning and behavior.
 
-## Dependency repair requires a new target qualification
+## Current application inputs
 
-The latest security gate found the vulnerable `test-exclude` / `glob` chain in
-T3. Its compatible dependency repair changes the application image. The inputs
-below record the previously prepared T3 profile; they do not authorize a new
-activation. After the protected preparatory merge, bind this finite profile to
-the resulting target, its own main CI/candidate, reviewed source delta and a new
-genuine-old-image TEST receipt. Historical T3 proof cannot qualify the new image.
-Reconcile any actually started T3-specific transition before retargeting, keeping
-its existing journals. See #831 for the current release order.
-
-## Previously prepared application inputs (pending replacement)
+The compatible Istanbul dependency repair is included in the exact target below.
+Historical target journals, backups and proof files retain their original meaning;
+none qualifies a different application image or authorizes replay.
 
 - Base: `d5e94b4264112583235b42fe2fd9fa1450b2af50`, actual local image
   `sha256:f4a44bf2d51cd6a241b4df9d2b6062a453c0e3b1c4fb89431a232bb6d7a5da59`.
-- Target: `6f38b03e160b354ebc3421923c4b24f9b2d52381`, successful main-push run
-  `47370116513`, attempt 1, backend artifact `15859712533`, image
-  `sha256:f4665fa8b34774d7c983f2c910d2d83998816724c0bc9fdc6f097b3358036c27`.
-- The entire 441-path source delta and four SQL suffix migrations are pinned in
+- Target: `697b86f55a2763362ec7de9653d8e65f960461f6`, successful main-push run
+  `47480215737`, attempt 1, backend artifact `15915727560`, image
+  `sha256:1ff8c31914dcedb0d01b24355fecf5f73b9755fb9970994151470084c29d2a34`.
+- Archive: `sha256:0db9cafda398586b8265ba9fff7ef1690cd2ee4edd9320792cdab92c86104051`,
+  1,261,409,792 bytes; raw manifest
+  `sha256:7e984cca9b8627dc6760d2b2c892a3d5dbf78d415e143c13837da36bb271c7ea`.
+- The entire 491-path source delta and four SQL suffix migrations are pinned in
   `exact_d5_target_policy.py`. All 113 prefix migration checksums remain bound.
   The full observed history retains rolled-back attempts; 114 attempt rows do
   not mean 114 successful migrations.
@@ -34,22 +30,30 @@ publication rollback fence.
 
 ## Qualification and operator installation
 
-Before reviewing/installing R, bind its native proof digest, TEST source SHA and
-daemon ID to the actual successful `social-monitor-image-schema-TEST-local-v1`
-receipt. The proof must cover the genuine old and target archives, the exact
-113/117 history, retained old connection, metadata transitions, contention,
-scoped roles, old API rollback, paused worker bootstrap/drain and owned cleanup.
-Contract fixtures, readiness alone, failed runs and empty `cases` do not qualify.
+The genuine old/target image TEST passed all seven cases and owned cleanup.
+Its actual raw receipt is pinned as
+`sha256:7569c598e49823d8a0125ec7fa73badb9fda3810ca3b7c07d150840d3aac966b`,
+with TEST source `697b86f55a2763362ec7de9653d8e65f960461f6` and daemon
+`ae84be50-4949-484e-9f87-106b0129c52e`. The runner and all ten helper hashes match
+that source. It covers the genuine old and target archives, exact 113/117 history,
+retained old connection, metadata transitions, contention, scoped roles, old API
+rollback, paused worker bootstrap/drain and owned cleanup. Contract fixtures,
+readiness alone, failed runs and empty `cases` do not qualify.
+
+The final finite-updater five-case fixture and operator installation are still
+pending. The target application has not been installed or activated, and the seven
+editions have not been published. Native TEST success is not a release receipt.
 
 The native receipt is read from the fixed root-owned private path
-`/etc/social-monitor/release/d5-target-image-schema-proof.json`. Its actual raw
+`/etc/social-monitor/release/d5-target-697b86f55-image-schema-proof.json`. Its actual raw
 digest is part of reviewed R; caller input cannot choose a path, digest or TEST
 revision. The raw proof is checked again before preparation/migration.
 
 Review the complete deployed-to-target source delta. The existing review contract
 is reused at the separate fixed root-owned path
-`/etc/social-monitor/release/d5-target-compatibility-review.json`, with its exact
-raw digest pinned in R. Leave the historical `compatibility-review.json` intact.
+`/etc/social-monitor/release/d5-target-697b86f55-compatibility-review.json`, with its exact
+raw digest `sha256:c1c6469cbe3fe023843490386f7a3df3f2aa3a98a237cdd83d7f35d6480c109b`
+pinned in R. Leave the historical `compatibility-review.json` intact.
 The new file must represent the completed review, including shared consumers.
 Do not manufacture review fields from CI success.
 
