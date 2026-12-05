@@ -16,6 +16,9 @@ export interface Manifest {
   archive_bytes: number; migrations: Migration[];
   image_graph: Row & { diff_ids: string[]; descriptor: Row };
 }
+export interface LocalImageManifest extends Omit<Manifest, 'ci_run_id'> {
+  provenance: 'hetzner-local'; source_tree: string;
+}
 export interface Binding {
   sha: string; ci_run_id: string; image_id: string;
   archive_sha256: string; manifest_sha256: string;
@@ -186,6 +189,27 @@ export function manifest(value: unknown): Manifest {
     && typeof m.archive_sha256 === 'string' && DIGEST.test(m.archive_sha256)
     && typeof m.archive_bytes === 'number' && Number.isSafeInteger(m.archive_bytes)
     && m.archive_bytes > 0 && m.archive_bytes <= 10_000_000_000, 'manifest-binding');
+  const content = manifestContent(m);
+  return { sha: m.sha, ci_run_id: m.ci_run_id, image_id: m.image_id,
+    archive_sha256: m.archive_sha256, archive_bytes: m.archive_bytes, ...content };
+}
+
+/** TEST evidence for a local image is not CI and confers no release authority. */
+export function localImageManifest(value: unknown): LocalImageManifest {
+  const m = exact(value, ['sha', 'source_tree', 'provenance', 'image_id', 'archive_sha256',
+    'archive_bytes', 'migrations', 'image_graph']);
+  const matches = (pattern: RegExp, value: unknown): value is string =>
+    typeof value === 'string' && value.match(pattern)?.[0] === value;
+  need(matches(SHA, m.sha) && matches(SHA, m.source_tree) && m.provenance === 'hetzner-local'
+    && matches(DIGEST, m.image_id) && matches(DIGEST, m.archive_sha256)
+    && typeof m.archive_bytes === 'number' && Number.isSafeInteger(m.archive_bytes)
+    && m.archive_bytes > 0 && m.archive_bytes <= 10_000_000_000, 'local-manifest-binding');
+  return { sha: m.sha, source_tree: m.source_tree, provenance: m.provenance,
+    image_id: m.image_id, archive_sha256: m.archive_sha256, archive_bytes: m.archive_bytes,
+    ...manifestContent(m) };
+}
+
+function manifestContent(m: Row): Pick<Manifest, 'migrations' | 'image_graph'> {
   const g = exact(m.image_graph, ['kind', 'root_digest', 'descriptor',
     'config_digest', 'config', 'layers', 'diff_ids']);
   const d = descriptor(g.descriptor, ['application/vnd.oci.image.manifest.v1+json']);
@@ -207,9 +231,7 @@ export function manifest(value: unknown): Manifest {
     previous = v.name; return { name: v.name, checksum: v.checksum };
   });
   need(migrations.length > 0 && migrations.length <= 10_000, 'migration-count');
-  return { sha: m.sha, ci_run_id: m.ci_run_id, image_id: m.image_id,
-    archive_sha256: m.archive_sha256, archive_bytes: m.archive_bytes, migrations,
-    image_graph: { ...g, descriptor: d, diff_ids: diffs as string[] } };
+  return { migrations, image_graph: { ...g, descriptor: d, diff_ids: diffs as string[] } };
 }
 export async function artifacts(root: string, binding: Binding): Promise<Manifest> {
   await directory(root, true);
@@ -222,7 +244,7 @@ export async function artifacts(root: string, binding: Binding): Promise<Manifes
   need(sum.sha256 === binding.archive_sha256 && sum.bytes === m.archive_bytes, 'archive-changed');
   return m;
 }
-export function history(value: unknown, m: Manifest): string {
+export function history(value: unknown, m: Pick<Manifest, 'migrations'>): string {
   const rows = array(value).map(value => {
     const r = exact(value, ['name', 'checksum', 'finished_at', 'rolled_back_at']);
     need(typeof r.finished_at === 'string' && r.finished_at.length > 0

@@ -71,8 +71,8 @@ export function parseJson(bytes: Buffer, limit = 16 * 1024 * 1024): unknown {
   }
   return value;
 }
-export type Lane = 'skip' | 'preflight' | 'activate';
-export interface Trigger { run: string; lane: Lane; preflightTransactionId?: string }
+export type Lane = 'skip' | 'preflight' | 'activate' | 'migration';
+export interface Trigger { run: string; lane: Lane; preflightTransactionId?: string; migrationAction?: string }
 export function releaseTrigger(mode: string | undefined, event: unknown, name: string,
   actor: string, repository: string, ref: string): Trigger {
   if (!['preflight', 'manual', 'auto'].includes(mode ?? '')) return { run: '', lane: 'skip' };
@@ -94,8 +94,9 @@ export function releaseTrigger(mode: string | undefined, event: unknown, name: s
     ['ci_run_id', 'action', 'rollback_sha', 'preflight_transaction_id'].includes(key)), 'dispatch-inputs');
   const run = text(inputs.ci_run_id, RUN, 'dispatch-run');
   const action = inputs.action ?? 'preflight';
+  const migration = typeof action === 'string' && /^migration-(?:prepare|run|activate)$/u.test(action);
   requireValue(action === 'preflight' || action === 'activate'
-    || action === 'rollback-previous', 'dispatch-action');
+    || action === 'rollback-previous' || migration, 'dispatch-action');
   const transaction = inputs.preflight_transaction_id;
   requireValue(transaction === undefined || transaction === '' ||
     (action === 'preflight' && typeof transaction === 'string' &&
@@ -105,8 +106,9 @@ export function releaseTrigger(mode: string | undefined, event: unknown, name: s
     throw new AuthorityError('rollback-unsupported');
   }
   requireValue(!inputs.rollback_sha, 'unexpected-rollback-identity');
+  requireValue(!migration || mode === 'manual' || mode === 'auto', 'migration-mode');
   requireValue(action !== 'activate' || mode === 'manual' || mode === 'auto', 'activation-mode');
-  return { run, lane: action, ...(typeof transaction === 'string' && transaction !== ''
+  return { run, lane: migration ? 'migration' : action as 'preflight' | 'activate', ...(migration ? { migrationAction: action as string } : {}), ...(typeof transaction === 'string' && transaction !== ''
     ? { preflightTransactionId: transaction } : {}) };
 }
 export type Get = (suffix: string) => Promise<unknown>;
