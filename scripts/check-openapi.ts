@@ -14,6 +14,7 @@ import { ReaderPostsController } from "@social-monitor/summary/interfaces/rest/r
 import { PreliminarySummaryPreviewController } from "@social-monitor/summary/interfaces/rest/preliminary-summary-preview.controller";
 import { PreviewPreliminarySummaryUseCase } from "@social-monitor/summary/features/preview-preliminary-summary/preview-preliminary-summary.use-case";
 import { ListReaderPostsUseCase } from "@social-monitor/summary/features/list-reader-posts/list-reader-posts.use-case";
+import { AuditReaderPostAssessmentsUseCase } from "@social-monitor/summary/features/audit-reader-post-assessments/audit-reader-post-assessments.use-case";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, relative } from "node:path";
 
@@ -300,6 +301,7 @@ const useCaseProviders = [
   GetReaderSummaryQualityRejectionUseCase,
   GetReaderSummaryUseCase,
   ListReaderPostsUseCase,
+  AuditReaderPostAssessmentsUseCase,
   PreviewPreliminarySummaryUseCase,
   ReadPreliminarySourceReferencesUseCase,
   ReadPreliminaryPublicationUseCase,

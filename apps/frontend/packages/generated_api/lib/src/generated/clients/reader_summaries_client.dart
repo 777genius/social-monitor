@@ -23,6 +23,7 @@ import '../models/preliminary_source_references_request_dto.dart';
 import '../models/preliminary_source_references_response_dto.dart';
 import '../models/preliminary_summary_preview_request_dto.dart';
 import '../models/preliminary_summary_preview_response_dto.dart';
+import '../models/reader_post_assessment_audit_dto.dart';
 import '../models/reader_posts_page_dto.dart';
 import '../models/reader_summary_job_status_response_dto.dart';
 import '../models/reader_summary_quality_rejection_response_dto.dart';
@@ -134,6 +135,16 @@ abstract class ReaderSummariesClient {
     @Query('interestId') String? interestId,
     @Header('authorization') String? authorization,
     @Header('x-workspace-role') String? xWorkspaceRole,
+  });
+
+  /// Audit saved current assessment outcomes for one selected-interest window; read-only, no model calls or repairs.
+  @GET('/reader-posts/assessment-audit')
+  Future<ReaderPostAssessmentAuditDto> readerPostsControllerAssessmentAudit({
+    @Query('interestId') required String interestId,
+    @Query('endedAt') required String endedAt,
+    @Query('startedAt') required String startedAt,
+    @Header('x-workspace-id') required String xWorkspaceId,
+    @Header('x-tenant-id') required String xTenantId,
   });
 
   /// List tenant/workspace summaries with cursor pagination.

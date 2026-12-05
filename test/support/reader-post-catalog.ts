@@ -63,7 +63,10 @@ export async function catalogFixture(composition: {
       const choice = choices[name as keyof typeof choices];
       return [name, { choice, probabilities: Object.fromEntries(labels.map(label => [label, label === choice ? 1 : 0])), confidence: 1 }];
     }));
-    await db.query(`INSERT INTO reader_value_assessments VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,clock_timestamp()+interval '1 day',$16,DEFAULT)`,
+    await db.query(`INSERT INTO reader_value_assessments(id,tenant_id,workspace_id,interest_id,source_item_id,
+      source_revision_key,source_snapshot_sha256,interest_sha256,rubric_version,rubric_sha256,input_builder_version,
+      model_config_version,request_sha256,input_sha256,state,expires_at,result,assessed_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,clock_timestamp()+interval '1 day',$16,DEFAULT)`,
       [randomUUID(), input.tenantId, input.workspaceId, input.interestId, input.sourceItemId, input.sourceRevisionKey, input.sourceSnapshotSha256,
         input.interestSha256, input.rubricVersion, input.rubricSha256, input.inputBuilderVersion, input.modelConfigVersion,
         input.requestSha256, input.inputSha256, state, JSON.stringify(result)]);
@@ -79,5 +82,6 @@ export async function catalogFixture(composition: {
         f.interest_id,f.source_binding_id,f.published_at,f.provider_metadata,f.status
       FROM copies c CROSS JOIN feed_items f WHERE f.id=$1::uuid`, [first.id, count - 1]);
   };
-  return { db, reader, builder, identity: composition.identity, statements, window, insertPost, insertPosts, insertAssessment };
+  return { db, client, reader, builder, identity: composition.identity, statements, window, interestId: interest,
+    insertPost, insertPosts, insertAssessment };
 }
