@@ -8,11 +8,13 @@ import '../../application/commands/decide_topic_recommendation_command.dart';
 import '../../domain/aggregates/reader_summary.dart';
 import '../../domain/entities/generated_summary.dart';
 import '../../domain/entities/reader_summary_topic_recommendation.dart';
+import '../components/preliminary_summary_day_section.dart';
 import '../components/reader_summary_top_posts_section_sliver.dart';
 import '../components/reader_summary_unpublished_posts_sliver.dart';
 import '../components/summary_detail_panel.dart';
 import '../components/summary_generation_status_presenter.dart';
 import '../components/workspace_summary_panel.dart';
+import '../stores/preliminary_summary_day_store.dart';
 import '../stores/reader_posts_browse_store.dart';
 import '../stores/summaries_review_store.dart';
 import '../stores/top_posts_sort_store.dart';
@@ -24,12 +26,14 @@ class SummariesFeaturePage extends StatefulWidget {
     this.autoload = true,
     this.topPostsSortStore,
     this.readerPostsBrowseStore,
+    this.preliminarySummaryDayStore,
   });
 
   final SummariesReviewStore store;
   final bool autoload;
   final TopPostsSortStore? topPostsSortStore;
   final ReaderPostsBrowseStore? readerPostsBrowseStore;
+  final PreliminarySummaryDayStore? preliminarySummaryDayStore;
 
   @override
   State<SummariesFeaturePage> createState() => _SummariesFeaturePageState();
@@ -59,6 +63,7 @@ class _SummariesFeaturePageState extends State<SummariesFeaturePage> {
                 store: widget.store,
                 topPostsSortStore: widget.topPostsSortStore,
                 readerPostsBrowseStore: widget.readerPostsBrowseStore,
+                preliminarySummaryDayStore: widget.preliminarySummaryDayStore,
               ),
             ],
           ),
@@ -74,11 +79,13 @@ class _SummariesBody extends StatelessWidget {
     required this.store,
     required this.topPostsSortStore,
     required this.readerPostsBrowseStore,
+    required this.preliminarySummaryDayStore,
   });
 
   final SummariesReviewStore store;
   final TopPostsSortStore? topPostsSortStore;
   final ReaderPostsBrowseStore? readerPostsBrowseStore;
+  final PreliminarySummaryDayStore? preliminarySummaryDayStore;
 
   @override
   Widget build(BuildContext context) {
@@ -175,7 +182,8 @@ class _SummariesBody extends StatelessWidget {
     );
 
     final topPostsSummary = _summaryForTopPosts(workspaceSummaryState);
-    final showPostFallback = allowUnpublishedDays &&
+    final showPostFallback =
+        allowUnpublishedDays &&
         readerPostsBrowseStore != null &&
         selectedPreset == SummaryPeriodPreset.daily &&
         _isMissingWorkspaceSummary(workspaceSummaryState);
@@ -228,6 +236,13 @@ class _SummariesBody extends StatelessWidget {
             contentPadding: contentPadding,
           ),
         ),
+        if (preliminarySummaryDayStore case final preliminaryStore?)
+          SliverToBoxAdapter(
+            child: PreliminarySummaryDaySection(
+              store: preliminaryStore,
+              period: selectedPeriod,
+            ),
+          ),
         if (showPostFallback)
           ReaderSummaryUnpublishedPostsSliver(
             store: readerPostsBrowseStore!,

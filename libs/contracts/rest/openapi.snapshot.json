@@ -2425,6 +2425,13 @@
           },
           "nextCursor": {
             "type": "string"
+          },
+          "preliminaryPublications": {
+            "description": "Exact-day published preliminary addresses, only when preliminaryLocalDay and explicit timezone are supplied with durable user authorization. Denied or unavailable native reads fail closed.",
+            "items": {
+              "$ref": "#/components/schemas/PreliminaryPublicationAddressDto"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -2869,6 +2876,34 @@
         },
         "required": [
           "interestId"
+        ],
+        "type": "object"
+      },
+      "PreliminaryPublicationAddressDto": {
+        "properties": {
+          "digest": {
+            "type": "string"
+          },
+          "interestId": {
+            "type": "string"
+          },
+          "localDay": {
+            "example": "2026-11-28",
+            "type": "string"
+          },
+          "publicationId": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "interestId",
+          "publicationId",
+          "localDay",
+          "timezone",
+          "digest"
         ],
         "type": "object"
       },
@@ -14511,6 +14546,15 @@
       "get": {
         "operationId": "ReaderSummaryController_list",
         "parameters": [
+          {
+            "description": "Exact YYYY-MM-DD for minimal published preliminary addresses. Requires explicit timezone, workspace scope and durable user authorization; API keys and development roles are insufficient.",
+            "in": "query",
+            "name": "preliminaryLocalDay",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "in": "query",
             "name": "cursor",

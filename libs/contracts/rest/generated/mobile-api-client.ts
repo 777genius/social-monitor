@@ -1547,6 +1547,7 @@ export const mobileApiOperations = [
       "memoryGuidanceApplied",
       "periodEndedAt",
       "periodStartedAt",
+      "preliminaryLocalDay",
       "providerKey",
       "scopeType",
       "subscriptionId",

@@ -6,6 +6,10 @@ import type { PreliminaryPublicationStore, PreliminaryPublicationWithdrawalStore
   "../../application/contracts/preliminary-summary-publication";
 import type { PreliminaryPublicationReader, PreliminaryPublicationDayReader } from
   "../../application/contracts/preliminary-publication-reader";
+import type { PreliminaryPublicationDiscoveryCandidates } from "../../application/contracts/preliminary-publication-discovery";
+import { PrismaPreliminaryPublicationDiscoveryCandidates } from "../../adapters/persistence/prisma/prisma-preliminary-publication-discovery-candidates";
+import type { PreliminaryPreviewSqlClient } from "../../adapters/persistence/prisma/prisma-preliminary-summary-preview-sources";
+import { DiscoverPreliminaryPublicationsUseCase } from "../../features/discover-preliminary-publications/discover-preliminary-publications.use-case";
 import { PrismaPreliminaryPublicationStore } from "../../adapters/persistence/prisma/prisma-preliminary-publication-store";
 import { PrismaPreliminaryPublicationReader } from "../../adapters/persistence/prisma/prisma-preliminary-publication-reader";
 import type { PreliminaryPublicationSqlClient } from "../../adapters/persistence/prisma/preliminary-publication-sql";
@@ -20,6 +24,7 @@ import { SUMMARY_PRISMA_CLIENT } from "./summary-provider-tokens";
 
 const PRELIMINARY_STORE = Symbol("PRELIMINARY_STORE");
 const PRELIMINARY_READER = Symbol("PRELIMINARY_READER");
+const PRELIMINARY_DISCOVERY_CANDIDATES = Symbol("PRELIMINARY_DISCOVERY_CANDIDATES");
 type Store = PreliminaryPublicationStore & PreliminaryPublicationWithdrawalStore;
 type Reader = PreliminaryPublicationReader & PreliminaryPublicationDayReader;
 const authorizationProviders = [USER_WORKSPACE_MEMBERSHIP_VERIFIER, WORKSPACE_AUTHORIZATION_POLICY];
@@ -27,6 +32,14 @@ const authorizationProviders = [USER_WORKSPACE_MEMBERSHIP_VERIFIER, WORKSPACE_AU
 /** Local in-memory runtimes explicitly decline publication; production uses its
  * existing Prisma selector, connection lifecycle and fixed database capabilities. */
 export const preliminaryPublicationProviders: readonly Provider[] = [
+  { provide: PRELIMINARY_DISCOVERY_CANDIDATES, inject: [SUMMARY_PRISMA_CLIENT],
+    useFactory: (client: PrismaSummaryClient | null): PreliminaryPublicationDiscoveryCandidates => client === null
+      ? { read: async () => ({ status: "unavailable" }) }
+      : new PrismaPreliminaryPublicationDiscoveryCandidates(client as unknown as PreliminaryPreviewSqlClient) },
+  { provide: DiscoverPreliminaryPublicationsUseCase,
+    inject: [PRELIMINARY_DISCOVERY_CANDIDATES, ReadPreliminaryPublicationDayUseCase],
+    useFactory: (candidates: PreliminaryPublicationDiscoveryCandidates, readDay: ReadPreliminaryPublicationDayUseCase) =>
+      new DiscoverPreliminaryPublicationsUseCase(candidates, readDay) },
   { provide: PRELIMINARY_STORE, inject: [SUMMARY_PRISMA_CLIENT],
     useFactory: (client: PrismaSummaryClient | null): Store => client === null
       ? { publish: async () => ({ status: "unavailable" }), reconcile: async () => ({ status: "unavailable" }),

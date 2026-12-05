@@ -28,6 +28,7 @@ class WorkspaceSummaryPeriodShell extends StatelessWidget {
     required this.child,
     this.showRefreshSchedule = false,
     this.allowUnpublishedDates = false,
+    this.allowCurrentDay = false,
     this.onRefreshDue,
     this.contentPadding = const EdgeInsets.only(top: AppSpacing.md),
   });
@@ -48,6 +49,7 @@ class WorkspaceSummaryPeriodShell extends StatelessWidget {
   final Widget child;
   final bool showRefreshSchedule;
   final bool allowUnpublishedDates;
+  final bool allowCurrentDay;
   final VoidCallback? onRefreshDue;
   final EdgeInsets contentPadding;
 
@@ -64,6 +66,7 @@ class WorkspaceSummaryPeriodShell extends StatelessWidget {
               WorkspaceSummaryPeriodToolbar(
                 selectedPeriod: selectedPeriod,
                 allowUnpublishedDates: allowUnpublishedDates,
+                allowCurrentDay: allowCurrentDay,
                 selectedPreset: selectedPreset,
                 availableSummaryPeriods: availableSummaryPeriods,
                 canNavigateToPreviousPeriod: canNavigateToPreviousPeriod,
