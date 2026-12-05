@@ -54,12 +54,21 @@ final class _PreliminarySummaryDaySectionState
           animation: widget.store,
           builder: (context, _) {
             final state = widget.store.state;
-            if (state is EmptyViewState<List<PreliminarySummaryDayEdition>>) {
-              return const SizedBox.shrink();
-            }
             return Padding(
               padding: appPageSurfaceInsets(context),
               child: switch (state) {
+                EmptyViewState<List<PreliminarySummaryDayEdition>>() => Row(
+                  children: [
+                    const Expanded(
+                      child: Text('No preliminary editions for this day.'),
+                    ),
+                    IconButton(
+                      onPressed: () => unawaited(widget.store.refresh()),
+                      tooltip: 'Refresh preliminary editions',
+                      icon: const Icon(Icons.refresh),
+                    ),
+                  ],
+                ),
                 ReadyViewState<List<PreliminarySummaryDayEdition>>(
                   :final value,
                 ) =>

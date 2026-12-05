@@ -131,6 +131,8 @@ export class ReaderSummaryController {
       if (principal.membershipSource !== "durable") {
         throw new DomainError("authorization.denied", "Preliminary publication is not authorized");
       }
+      await this.apiKeyRequestAuthorizer.authorizeUser({ authorizationHeader, ...scope,
+        requiredScope: "read:summaries", operation: "reader-summaries.read" });
       if ((scopeType !== undefined && scopeType !== "workspace") || interestId !== undefined) {
         throw new DomainError("validation.failed", "Preliminary discovery requires workspace scope without interestId");
       }

@@ -105,9 +105,18 @@ final class PublishedSummaryStore extends ChangeNotifier {
 
   bool get isViewingLatestDailySummary {
     final requestedId = summaryId?.trim();
-    return (requestedId == null || requestedId.isEmpty) &&
-        selectedPeriodPreset == SummaryPeriodPreset.daily &&
-        isCurrentPeriod;
+    if ((requestedId != null && requestedId.isNotEmpty) ||
+        selectedPeriodPreset != SummaryPeriodPreset.daily) {
+      return false;
+    }
+    if (canBrowseUnpublishedDaily) {
+      // Browsing today must preserve refresh for the latest completed day.
+      final completedDayEnd = SummaryPeriodPreset.daily.currentPeriodEndedAt();
+      return selectedPeriod.endedAt == completedDayEnd ||
+          selectedPeriod.endedAt ==
+              completedDayEnd.add(const Duration(days: 1));
+    }
+    return isCurrentPeriod;
   }
 
   Future<void> load() async {

@@ -111,7 +111,7 @@ void main() {
         findsNothing,
       );
       expect(find.text('Preliminary editions unavailable'), findsNothing);
-      expect(find.byTooltip('Refresh preliminary editions'), findsNothing);
+      expect(find.byTooltip('Refresh preliminary editions'), findsOneWidget);
       _expectScopedReads(fixture);
       expect(tester.takeException(), isNull);
       harness.runtime.close(force: true);
@@ -165,6 +165,21 @@ void main() {
         findsNothing,
       );
       expect(find.text('Published preliminary summary'), findsNothing);
+      expect(find.byTooltip('Refresh preliminary editions'), findsOneWidget);
+
+      // A publication arriving after an empty read can be discovered in place.
+      fixture.omitPublications = false;
+      fixture.metadataDigest = 'a' * 64;
+      final refresh = find.byTooltip('Refresh preliminary editions');
+      await tester.ensureVisible(refresh);
+      await tester.tap(refresh);
+      await _waitFor(
+        tester,
+        () => _hasText('Synthetic main-page editorial review'),
+        fixture,
+      );
+      expect(fixture.publicationRequests, hasLength(2));
+      expect(find.text('No preliminary editions for this day.'), findsNothing);
       _expectScopedReads(fixture);
       expect(tester.takeException(), isNull);
       harness.runtime.close(force: true);

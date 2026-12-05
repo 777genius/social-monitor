@@ -17,6 +17,28 @@ import '../../support/summaries_test_fixtures.dart';
 
 void main() {
   test(
+    'completed-day refresh remains available when today is selectable',
+    () async {
+      final catalog = _DailyCatalog();
+      final store = _store(catalog);
+      addTearDown(store.dispose);
+      final yesterday = store.selectedPeriod;
+
+      expect(store.canNavigateToNextPeriod, isTrue);
+      expect(store.isViewingLatestDailySummary, isTrue);
+      await store.refreshIfNewer();
+      expect(catalog.queries.single.period, yesterday);
+      expect(store.selectedPeriod, yesterday);
+
+      await store.showPreviousPeriod();
+      final count = catalog.queries.length;
+      expect(store.isViewingLatestDailySummary, isFalse);
+      await store.refreshIfNewer();
+      expect(catalog.queries, hasLength(count));
+    },
+  );
+
+  test(
     'public reader advances yesterday to today and blocks tomorrow',
     () async {
       final catalog = _DailyCatalog();

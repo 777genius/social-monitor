@@ -1,11 +1,14 @@
 import { type INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { StaticWorkspaceAuthorizationPolicy } from "@social-monitor/identity/adapters/authorization/static-workspace-authorization-policy";
+import { VerifyApiKeyUseCase } from "@social-monitor/identity/features/verify-api-key/verify-api-key.use-case";
 import { UserWorkspaceRequestAuthorizer } from "@social-monitor/identity/interfaces/authorization/user-workspace-request.authorizer";
 import { WorkspaceRoleHeaderParser } from "@social-monitor/identity/interfaces/authorization/workspace-role-header.parser";
 import { ApiKeyRequestAuthorizer } from "@social-monitor/identity/interfaces/rest/api-key-request-authorizer";
+import { IDENTITY_PUBLIC_API_AUDIT_WRITER, IDENTITY_PUBLIC_API_RATE_LIMITER,
+  IDENTITY_PUBLIC_API_RATE_LIMIT_PER_MINUTE } from "@social-monitor/identity/interfaces/rest/identity-provider-tokens";
 import { USER_ACCESS_TOKEN_VERIFIER, USER_WORKSPACE_MEMBERSHIP_VERIFIER, WORKSPACE_AUTHORIZATION_POLICY } from "@social-monitor/identity/ports";
-import { ok, tenantId, workspaceId, userId } from "@social-monitor/shared-kernel";
+import { DomainError, err, ok, tenantId, workspaceId, userId } from "@social-monitor/shared-kernel";
 import request from "supertest";
 
 import { DomainErrorFilter } from "../../../../apps/api-gateway/src/domain-error.filter";
@@ -24,6 +27,8 @@ describe("reader-summary optional preliminary discovery HTTP boundary", () => {
   let membership: jest.Mock;
   let list: jest.Mock;
   let legacyAuth: jest.Mock;
+  let rateLimit: jest.Mock;
+  let audit: jest.Mock;
   const f = discoveryFixture();
   const member = () => ({ tenantId: tenantId(f.scope.tenantId), workspaceId: workspaceId(f.scope.workspaceId),
     userId: userId(f.actorId), roles: ["viewer"], source: "durable" });
@@ -40,18 +45,26 @@ describe("reader-summary optional preliminary discovery HTTP boundary", () => {
     membership = jest.fn().mockResolvedValue(member());
     list = jest.fn().mockResolvedValue(ok({ items: [], nextCursor: "normal-cursor" }));
     legacyAuth = jest.fn().mockResolvedValue({});
+    rateLimit = jest.fn().mockResolvedValue(ok({ allowed: true, limit: 60, remaining: 59,
+      resetAt: "2026-12-05T12:01:00.000Z" }));
+    audit = jest.fn().mockResolvedValue(ok({ auditEventId: discoveryTestId(99), occurredAt: "2026-12-05T12:00:00.000Z" }));
     const module = await Test.createTestingModule({ controllers: [ReaderSummaryController], providers: [
       UserWorkspaceRequestAuthorizer,
       { provide: USER_ACCESS_TOKEN_VERIFIER, useValue: { verify: verifyToken } },
       { provide: USER_WORKSPACE_MEMBERSHIP_VERIFIER, useValue: { verify: membership } },
       { provide: WORKSPACE_AUTHORIZATION_POLICY, useValue: new StaticWorkspaceAuthorizationPolicy() },
-      { provide: ApiKeyRequestAuthorizer, useValue: { authorize: legacyAuth } },
+      ApiKeyRequestAuthorizer,
+      { provide: VerifyApiKeyUseCase, useValue: { execute: jest.fn() } },
+      { provide: IDENTITY_PUBLIC_API_RATE_LIMITER, useValue: { check: rateLimit } },
+      { provide: IDENTITY_PUBLIC_API_AUDIT_WRITER, useValue: { record: audit } },
+      { provide: IDENTITY_PUBLIC_API_RATE_LIMIT_PER_MINUTE, useValue: 60 },
       { provide: WorkspaceRoleHeaderParser, useValue: { parse: () => ["owner"] } },
       { provide: ListReaderSummariesUseCase, useValue: { execute: list } },
       { provide: ListReaderSummaryPeriodsUseCase, useValue: {} }, { provide: GetReaderSummaryUseCase, useValue: {} },
       { provide: DiscoverPreliminaryPublicationsUseCase, useValue: new DiscoverPreliminaryPublicationsUseCase({ read: candidates },
         new ReadPreliminaryPublicationDayUseCase({ check: async () => "allowed" }, { readDay: async () => f.available })) },
     ] }).compile();
+    jest.spyOn(module.get(ApiKeyRequestAuthorizer), "authorize").mockImplementation(legacyAuth);
     app = module.createNestApplication();
     app.useGlobalFilters(new DomainErrorFilter());
     await app.init();
@@ -66,7 +79,25 @@ describe("reader-summary optional preliminary discovery HTTP boundary", () => {
       digest: f.edition.digest,
     }] });
     expect(legacyAuth).not.toHaveBeenCalled();
+    expect(rateLimit).toHaveBeenCalledTimes(1);
+    expect(rateLimit).toHaveBeenCalledWith({ subjectKey: `user:${f.actorId}`,
+      operation: "reader-summaries.read", limit: 60, windowSeconds: 60 });
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ actorType: "user", actorId: f.actorId,
+      action: "reader-summaries.read", outcome: "succeeded" }));
     expect(list).toHaveBeenCalledWith(expect.objectContaining({ scope: { type: "workspace" }, limit: 1 }));
+  });
+
+  it("applies the existing per-user rate limit before discovery or summary queries", async () => {
+    rateLimit.mockResolvedValue(err(new DomainError("operation.rate_limited", "Public API rate limit exceeded")));
+    await get(query).expect(429);
+    expect(rateLimit).toHaveBeenCalledTimes(1);
+    expect(rateLimit).toHaveBeenCalledWith({ subjectKey: `user:${f.actorId}`,
+      operation: "reader-summaries.read", limit: 60, windowSeconds: 60 });
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ actorType: "user", actorId: f.actorId,
+      action: "reader-summaries.read", outcome: "denied", reasonCode: "operation.rate_limited" }));
+    expect(candidates).not.toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
+    expect(legacyAuth).not.toHaveBeenCalled();
   });
 
   it("omits metadata and keeps existing API-key authorization when the query is absent", async () => {
