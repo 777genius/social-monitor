@@ -172,6 +172,199 @@ REVIEW_764_PATHS = frozenset((
 REVIEW_764_DOCKERFILE = 'c236a80a697737692f21ccfb87721579e210cb18'
 
 
+
+# Exact runtime anchor from the accepted #845/#846/#847/#848 reviews and 041
+# main CI. Descendants may change CI-only paths only; this is no new live
+# collection, shared-consumer activation or schema/migration authority.
+REVIEW_041_BASE = '697b86f55a2763362ec7de9653d8e65f960461f6'
+REVIEW_041_HEAD = '041c367926e2d6138d09048979c6b46a56c3077f'
+REVIEW_041_DIGEST = 'sha256:bef1e94279e741d28fe92e0b80a6c3c5cc0225d597fa267f552e12d8b995b18e'
+REVIEW_041_PATHS = frozenset((
+    '.github/workflows/pull-request.yml',
+    'apps/frontend/app/lib/src/composition/app_feature_route_builders.dart',
+    'apps/frontend/app/test/preliminary_summary_main_discovery_http_test.dart',
+    'apps/frontend/app/test/support/preliminary_summary_discovery_http_fixture.dart',
+    'apps/frontend/app/test_driver/preliminary_discovery_fixture_server.dart',
+    'apps/frontend/app/test_driver/preliminary_discovery_marionette.dart',
+    'apps/frontend/features/summaries/lib/src/application/contracts/preliminary_summary_day_catalog.dart',
+    'apps/frontend/features/summaries/lib/src/application/use_cases/load_preliminary_summary_day_use_case.dart',
+    'apps/frontend/features/summaries/lib/src/domain/entities/preliminary_summary_day_edition.dart',
+    'apps/frontend/features/summaries/lib/src/domain/value_objects/summary_period.dart',
+    'apps/frontend/features/summaries/lib/src/infrastructure/api_clients/generated_preliminary_summary_day_catalog.dart',
+    'apps/frontend/features/summaries/lib/src/presentation/components/preliminary_summary_day_section.dart',
+    'apps/frontend/features/summaries/lib/src/presentation/components/published_unpublished_day_view.dart',
+    'apps/frontend/features/summaries/lib/src/presentation/components/workspace_summary_period_shell.dart',
+    'apps/frontend/features/summaries/lib/src/presentation/components/workspace_summary_period_toolbar.dart',
+    'apps/frontend/features/summaries/lib/src/presentation/composition/published_summaries_feature_module.dart',
+    'apps/frontend/features/summaries/lib/src/presentation/composition/published_summaries_feature_module_host.dart',
+    'apps/frontend/features/summaries/lib/src/presentation/composition/summaries_feature_module.dart',
+    'apps/frontend/features/summaries/lib/src/presentation/composition/summaries_feature_module_host.dart',
+    'apps/frontend/features/summaries/lib/src/presentation/pages/published_summary_page.dart',
+    'apps/frontend/features/summaries/lib/src/presentation/pages/summaries_feature_page.dart',
+    'apps/frontend/features/summaries/lib/src/presentation/routes/published_summaries_feature_route.dart',
+    'apps/frontend/features/summaries/lib/src/presentation/routes/summaries_feature_route.dart',
+    'apps/frontend/features/summaries/lib/src/presentation/stores/preliminary_summary_day_store.dart',
+    'apps/frontend/features/summaries/lib/src/presentation/stores/published_summary_store.dart',
+    'apps/frontend/features/summaries/lib/src/presentation/workflows/published_summary_navigation_workflow.dart',
+    'apps/frontend/features/summaries/lib/src/presentation/workflows/published_summary_refresh_workflow.dart',
+    'apps/frontend/features/summaries/test/domain/value_objects/summary_period_test.dart',
+    'apps/frontend/features/summaries/test/presentation/components/workspace_summary_unpublished_calendar_test.dart',
+    'apps/frontend/features/summaries/test/presentation/stores/preliminary_summary_day_store_test.dart',
+    'apps/frontend/features/summaries/test/presentation/stores/published_summary_current_day_navigation_test.dart',
+    'apps/frontend/features/summaries/test/support/preliminary_summary_day_fixture.dart',
+    'apps/frontend/packages/generated_api/lib/src/generated/clients/reader_summaries_client.dart',
+    'apps/frontend/packages/generated_api/lib/src/generated/clients/reader_summaries_client.g.dart',
+    'apps/frontend/packages/generated_api/lib/src/generated/export.dart',
+    'apps/frontend/packages/generated_api/lib/src/generated/models/list_reader_summaries_response_dto.dart',
+    'apps/frontend/packages/generated_api/lib/src/generated/models/list_reader_summaries_response_dto.g.dart',
+    'apps/frontend/packages/generated_api/lib/src/generated/models/preliminary_publication_address_dto.dart',
+    'apps/frontend/packages/generated_api/lib/src/generated/models/preliminary_publication_address_dto.g.dart',
+    'apps/frontend/packages/generated_api/lib/src/generated/models/reader_post_assessment_audit_configuration_dto.dart',
+    'apps/frontend/packages/generated_api/lib/src/generated/models/reader_post_assessment_audit_configuration_dto.g.dart',
+    'apps/frontend/packages/generated_api/lib/src/generated/models/reader_post_assessment_audit_counts_dto.dart',
+    'apps/frontend/packages/generated_api/lib/src/generated/models/reader_post_assessment_audit_counts_dto.g.dart',
+    'apps/frontend/packages/generated_api/lib/src/generated/models/reader_post_assessment_audit_dto.dart',
+    'apps/frontend/packages/generated_api/lib/src/generated/models/reader_post_assessment_audit_dto.g.dart',
+    'apps/frontend/packages/generated_api/lib/src/generated/models/reader_post_assessment_audit_provider_dto.dart',
+    'apps/frontend/packages/generated_api/lib/src/generated/models/reader_post_assessment_audit_provider_dto.g.dart',
+    'apps/frontend/packages/generated_api/test/reader_post_assessment_audit_transport_test.dart',
+    'apps/x-collector/README.md',
+    'apps/x-collector/pyproject.toml',
+    'apps/x-collector/src/x_collector/adaptive_account_limits.py',
+    'apps/x-collector/src/x_collector/canonical_graph_compiler.py',
+    'apps/x-collector/src/x_collector/scweet_adapter.py',
+    'apps/x-collector/src/x_collector/session_identity_verifier.py',
+    'apps/x-collector/src/x_collector/session_refresh.py',
+    'apps/x-collector/src/x_collector/sqlite_verified_session_repository.py',
+    'apps/x-collector/src/x_collector/verified_session_provisioning.py',
+    'apps/x-collector/tests/test_session_refresh_review_regressions.py',
+    'apps/x-collector/tests/test_sqlite_verified_session_repository.py',
+    'apps/x-collector/tests/test_verified_session_provisioning.py',
+    'apps/x-collector/tests/test_verified_session_source_closure.py',
+    'docs/operations/d5-target-application-rollback.md',
+    'docs/operations/rss-continuation.md',
+    'libs/contracts/rest/generated/flutter/social_monitor_api_client.dart',
+    'libs/contracts/rest/generated/mobile-api-client.ts',
+    'libs/contracts/rest/generated/mobile-client.contract.json',
+    'libs/contracts/rest/openapi.snapshot.json',
+    'libs/relevance/infrastructure/reader-value/reader-post-current-assessment-identity.adapter.ts',
+    'libs/summary/adapters/persistence/prisma/preliminary-discovery-pglite.spec-support.ts',
+    'libs/summary/adapters/persistence/prisma/prisma-preliminary-publication-discovery-candidates.spec.ts',
+    'libs/summary/adapters/persistence/prisma/prisma-preliminary-publication-discovery-candidates.ts',
+    'libs/summary/adapters/persistence/prisma/prisma-reader-post-assessment-audit.spec.ts',
+    'libs/summary/adapters/persistence/prisma/prisma-reader-post-catalog.ts',
+    'libs/summary/adapters/persistence/prisma/reader-post-assessment-audit-query.ts',
+    'libs/summary/application/contracts/preliminary-publication-discovery.ts',
+    'libs/summary/application/contracts/reader-post-assessment-audit.ts',
+    'libs/summary/application/contracts/reader-post-assessment-identity.ts',
+    'libs/summary/domain/reader-post-assessment-audit-outcome.spec.ts',
+    'libs/summary/domain/reader-post-assessment-audit-outcome.ts',
+    'libs/summary/domain/reader-post-assessment-audit.ts',
+    'libs/summary/features/audit-reader-post-assessments/audit-reader-post-assessments.use-case.spec.ts',
+    'libs/summary/features/audit-reader-post-assessments/audit-reader-post-assessments.use-case.ts',
+    'libs/summary/features/discover-preliminary-publications/discover-preliminary-publications.spec-support.ts',
+    'libs/summary/features/discover-preliminary-publications/discover-preliminary-publications.use-case.spec.ts',
+    'libs/summary/features/discover-preliminary-publications/discover-preliminary-publications.use-case.ts',
+    'libs/summary/interfaces/rest/preliminary-publication-address.dto.ts',
+    'libs/summary/interfaces/rest/preliminary-publication.providers.ts',
+    'libs/summary/interfaces/rest/reader-post-assessment-audit.controller.spec.ts',
+    'libs/summary/interfaces/rest/reader-post-assessment-audit.dto.ts',
+    'libs/summary/interfaces/rest/reader-posts.controller.ts',
+    'libs/summary/interfaces/rest/reader-posts.providers.ts',
+    'libs/summary/interfaces/rest/reader-summary-preliminary-discovery.controller.spec.ts',
+    'libs/summary/interfaces/rest/reader-summary-response.dto.ts',
+    'libs/summary/interfaces/rest/reader-summary.controller.ts',
+    'ops/ci/release-e2e-fixture/Dockerfile',
+    'ops/ci/release-e2e-fixture/operator.py',
+    'ops/deploy/collector-coordination/README.md',
+    'ops/deploy/collector-coordination/binding.py',
+    'ops/deploy/collector-coordination/budget.py',
+    'ops/deploy/collector-coordination/closure.py',
+    'ops/deploy/collector-coordination/coordinator-hook.sh',
+    'ops/deploy/collector-coordination/coordinator.py',
+    'ops/deploy/collector-coordination/executor.py',
+    'ops/deploy/collector-coordination/ledger.py',
+    'ops/deploy/collector-coordination/ledger_test_support.py',
+    'ops/deploy/collector-coordination/native_guard.py',
+    'ops/deploy/collector-coordination/planner.py',
+    'ops/deploy/collector-coordination/policy.py',
+    'ops/deploy/collector-coordination/records.py',
+    'ops/deploy/collector-coordination/terminal_evidence.py',
+    'ops/deploy/collector-coordination/test_admission_round2_regressions.py',
+    'ops/deploy/collector-coordination/test_budget.py',
+    'ops/deploy/collector-coordination/test_closure.py',
+    'ops/deploy/collector-coordination/test_coordinator_cli.py',
+    'ops/deploy/collector-coordination/test_coordinator_review_regressions.py',
+    'ops/deploy/collector-coordination/test_executor.py',
+    'ops/deploy/collector-coordination/test_executor_review_regressions.py',
+    'ops/deploy/collector-coordination/test_executor_round2_regressions.py',
+    'ops/deploy/collector-coordination/test_hook_review_regressions.py',
+    'ops/deploy/collector-coordination/test_ledger.py',
+    'ops/deploy/collector-coordination/test_ledger_review_regressions.py',
+    'ops/deploy/collector-coordination/test_ledger_round2_regressions.py',
+    'ops/deploy/collector-coordination/test_native_guard.py',
+    'ops/deploy/collector-coordination/test_planner.py',
+    'ops/deploy/collector-coordination/test_process_crash.py',
+    'ops/deploy/collector-coordination/test_reconcile.py',
+    'ops/deploy/collector-coordination/test_records.py',
+    'ops/deploy/collector-coordination/test_scheduling.py',
+    'ops/deploy/collector-coordination/test_terminal_evidence.py',
+    'ops/deploy/collector-coordination/test_terminal_io.py',
+    'ops/ingestion/source-provider-certification.json',
+    'ops/release/hetzner/adapter_denial.py',
+    'ops/release/hetzner/adapter_denial_test.py',
+    'ops/release/hetzner/backend_controller.py',
+    'ops/release/hetzner/backend_probe_test.py',
+    'ops/release/hetzner/cohort_controller.py',
+    'ops/release/hetzner/controller.py',
+    'ops/release/hetzner/evidence.py',
+    'ops/release/hetzner/exact_d5_target_compensation_test.py',
+    'ops/release/hetzner/exact_d5_target_journal_test.py',
+    'ops/release/hetzner/exact_d5_target_partial_rollback_test.py',
+    'ops/release/hetzner/exact_d5_target_policy.py',
+    'ops/release/hetzner/exact_d5_target_policy_test.py',
+    'ops/release/hetzner/exact_d5_target_publications.py',
+    'ops/release/hetzner/exact_d5_target_publications_test.py',
+    'ops/release/hetzner/exact_d5_target_rollback.py',
+    'ops/release/hetzner/exact_d5_target_runtime.py',
+    'ops/release/hetzner/exact_d5_target_runtime_test.py',
+    'ops/release/hetzner/exact_d5_target_test_support.py',
+    'ops/release/hetzner/exact_migration_coordinator.py',
+    'ops/release/hetzner/exact_migration_identity.py',
+    'ops/release/hetzner/exact_migration_identity_test.py',
+    'ops/release/hetzner/exact_migration_journal.py',
+    'ops/release/hetzner/exact_transition_profiles.py',
+    'ops/release/hetzner/host.py',
+    'ops/release/hetzner/host_denial_codes.json',
+    'ops/release/hetzner/image_worker_qualification_test.py',
+    'ops/release/hetzner/install.py',
+    'ops/release/hetzner/install_test.py',
+    'ops/release/hetzner/operator_adapter.py',
+    'ops/release/hetzner/operator_adapter_test.py',
+    'ops/release/hetzner/operator_database_catalog_test.py',
+    'ops/release/hetzner/operator_github.py',
+    'ops/release/hetzner/operator_probe.py',
+    'ops/release/hetzner/worker_credentials_test.py',
+    'ops/security/production-auth-matrix.json',
+    'package.json',
+    'scripts/check-mobile-client-contract.mjs',
+    'scripts/check-openapi.ts',
+    'scripts/check-production-auth-matrix.mjs',
+    'scripts/check-review-ci.mjs',
+    'scripts/check-review-ci.spec.ts',
+    'scripts/ci/check-release-gate-ci.test.mjs',
+    'scripts/ci/hetzner-release-host-denials.mts',
+    'scripts/ci/hetzner-release-host-denials.test.mts',
+    'scripts/ci/hetzner-release-observe.mts',
+    'scripts/lib/reader-post-assessment-audit-auth.ts',
+    'scripts/lib/source-binding-health-rest-smoke-support.ts',
+    'scripts/reader-post-assessment-audit-auth.spec.ts',
+    'scripts/reader-summary-date-lock.spec.ts',
+    'test/support/reader-post-assessment-audit.ts',
+    'test/support/reader-post-catalog.ts',
+))
+
+
 def package_check_key(key):
     return isinstance(key, str) and re.fullmatch(r'check:[a-zA-Z0-9][a-zA-Z0-9:._-]{0,127}', key) is not None
 
@@ -204,8 +397,26 @@ PACKAGE_BUILD = {
                      'dependencies', 'prebuild', 'postbuild', 'preprisma:generate', 'postprisma:generate'],
 }
 
+# Reviewed stable closure present at both 697b86f and 041c367. This permits no
+# transition to it: both trees must already use these exact files and scripts.
+# npm ci's lock binds TypeScript 7.0.2 native platform packages and the 6.0.2
+# rewrite API; package_fields_sha256 binds every manifest field except check:*.
+PACKAGE_BUILD_CURRENT = {
+    **PACKAGE_BUILD,
+    'files': {**PACKAGE_BUILD['files'],
+        'Dockerfile': 'b3cce4f1cb7f131ad5bcaca06a348a206ed9e8a1',
+        'tsconfig.json': '36872c4b6db19c55780a4433d4c42afc3cb29ff0',
+        'package-lock.json': '7723e634fba3ece688502f729a21443f1fb8c0a9',
+        '.dockerignore': '67d67ec4bd9efc7bc72fde60fc11a32361b591b7'},
+    'scripts': {**PACKAGE_BUILD['scripts'],
+        'build': 'node node_modules/@typescript/native/bin/tsc -p tsconfig.build.json && node scripts/rewrite-build-aliases.mjs -p tsconfig.build.json'},
+    'package_fields_sha256': 'sha256:31a685619fb783fdc07065cb406eeed7b5af2f5154791ddab7487a35b99ebc81',
+    'absent_files': ['Dockerfile.dockerignore'],
+}
 
-def package_build_contract(reviewed_767=False, stable_767=False, reviewed_764=False, stable_764=False):
+
+def package_build_contract(reviewed_767=False, stable_767=False, reviewed_764=False, stable_764=False,
+                           stable_current=False):
     if reviewed_764:
         return {**PACKAGE_BUILD, 'files': {**PACKAGE_BUILD['files'], 'Dockerfile': REVIEW_767_DOCKERFILE},
                 'reviewed_dockerfile_after': REVIEW_764_DOCKERFILE}
@@ -215,10 +426,13 @@ def package_build_contract(reviewed_767=False, stable_767=False, reviewed_764=Fa
         return {**PACKAGE_BUILD, 'reviewed_dockerfile_after': REVIEW_767_DOCKERFILE}
     if stable_767:
         return {**PACKAGE_BUILD, 'files': {**PACKAGE_BUILD['files'], 'Dockerfile': REVIEW_767_DOCKERFILE}}
+    if stable_current:
+        return PACKAGE_BUILD_CURRENT
     return PACKAGE_BUILD
 
 
-def package_script_proof(proof, base, head, delta, reviewed_767=False, reviewed_764=False):
+def package_script_proof(proof, base, head, delta, reviewed_767=False, reviewed_764=False,
+                         reviewed_041=False):
     require(isinstance(proof, dict) and set(proof) == {'base', 'head', 'delta_sha256', 'changed_scripts',
             'before_blob', 'after_blob', 'before_sha256', 'after_sha256', 'build_contract_sha256'}
             and proof['base'] == base and proof['head'] == head and proof['delta_sha256'] == delta
@@ -226,10 +440,12 @@ def package_script_proof(proof, base, head, delta, reviewed_767=False, reviewed_
             and all(package_check_key(key) for key in proof['changed_scripts'])
             and proof['changed_scripts'] == sorted(set(proof['changed_scripts']))
             and proof['build_contract_sha256'] in (
+                {digest(package_build_contract(stable_current=True))} if reviewed_041 else
                 {digest(package_build_contract(reviewed_764=True))} if reviewed_764 else
                 {digest(package_build_contract(True))} if reviewed_767 else
                 {digest(package_build_contract()), digest(package_build_contract(stable_767=True)),
-                 digest(package_build_contract(stable_764=True))}), 'backend-sensitive-files')
+                 digest(package_build_contract(stable_764=True)),
+                 digest(package_build_contract(stable_current=True))}), 'backend-sensitive-files')
     require(all(isinstance(proof[k], str) and re.fullmatch(r'[0-9a-f]{40}', proof[k])
                 for k in ('before_blob', 'after_blob')) and
             all(isinstance(proof[k], str) and re.fullmatch(DIGEST, proof[k])
@@ -290,7 +506,7 @@ def backend_compatibility(evidence, revisions, candidate, snapshot):
             all(status == 'success' for status in evidence['jobs']), 'backend-ci')
     deltas = evidence.get('deltas')
     require(isinstance(deltas, dict) and set(deltas) == set(revisions), 'backend-deltas')
-    exact_services = set()
+    exact_services, current_services = set(), set()
     for service, base in revisions.items():
         delta = deltas[service]
         require(delta.get('base') == base and delta.get('head') == candidate and
@@ -312,6 +528,7 @@ def backend_compatibility(evidence, revisions, candidate, snapshot):
         reviewed = None
         review_paths = frozenset()
         reviews = (('reviewed_231421', REVIEW_BASE, REVIEW_DIGEST, REVIEW_PATHS),
+                   ('reviewed_041', REVIEW_041_BASE, REVIEW_041_DIGEST, REVIEW_041_PATHS),
                    ('reviewed_746', REVIEW_746_BASE, REVIEW_746_DIGEST, REVIEW_746_PATHS),
                    ('reviewed_767', REVIEW_767_BASE, REVIEW_767_DIGEST, REVIEW_767_PATHS),
                    ('reviewed_764', REVIEW_764_BASE, REVIEW_764_DIGEST, REVIEW_764_PATHS),
@@ -330,13 +547,19 @@ def backend_compatibility(evidence, revisions, candidate, snapshot):
                     paths == sorted(expected_paths | set(proof['continuation'])),
                     'backend-sensitive-files')
             reviewed, review_paths = proof, expected_paths
+            if field == 'reviewed_041':
+                require(proof['continuation'] == sorted(set(proof['continuation']))
+                        and (candidate != REVIEW_041_HEAD or proof['continuation'] == []
+                             and delta['delta_sha256'] == REVIEW_041_DIGEST), 'backend-sensitive-files')
+                current_services.add(service)
         allowed = lambda p: package_ci_path(p) or reviewed is not None and p in review_paths
         if 'package.json' in paths and exact_proof is None and d5_proof is None:
             require(all(allowed(p) for p in paths),
                     'backend-sensitive-files')
             package_script_proof(delta.get('package_scripts'), base, candidate, delta['delta_sha256'],
                                  reviewed is not None and review_paths == REVIEW_767_PATHS,
-                                 reviewed is not None and review_paths == REVIEW_764_PATHS)
+                                 reviewed is not None and review_paths == REVIEW_764_PATHS,
+                                 service in current_services)
         # Shared libs also run in retained consumers (including summary via delivery
         # composition). Current-version CI does not prove mixed-version compatibility.
         # This limited lane refuses all shared-library changes; it is not an all-backend
@@ -358,6 +581,9 @@ def backend_compatibility(evidence, revisions, candidate, snapshot):
                  '/prisma/migrations/' in p) and exact_proof is None and d5_proof is None
                 and not (reviewed is not None and p in review_paths) for p in paths), 'backend-sensitive-files')
     require(not exact_services or exact_services == set(revisions) == {'api', 'jev-intelligence-worker'},
+            'backend-sensitive-files')
+    require(not current_services or current_services == set(revisions) == {'api', 'jev-intelligence-worker'}
+            and deltas['api']['reviewed_041'] == deltas['jev-intelligence-worker']['reviewed_041'],
             'backend-sensitive-files')
     result = {'policy': 'backend-cohort-ci-v1', 'deltas': deltas,
               'run_attempt': evidence['run_attempt'], 'jobs_sha256': digest(evidence['job_observations'])}
