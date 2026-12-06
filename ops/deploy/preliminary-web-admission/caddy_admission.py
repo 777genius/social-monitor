@@ -23,9 +23,7 @@ WRITE_PATH = '^(' + '|'.join(PATHS) + '|' + WITHDRAW_PATH + ')$'
 JSON_HEADER = r'(?i)^application/json(?:;\s*charset=utf-8)?$'
 
 
-def transform(original):
-    text = original.decode('utf-8')
-    require(MARKER not in text, 'caddy-admission-already-present')
+def admin_site_span(text):
     masked = _masked(text)
     sites = []
     for match in re.finditer(r'(?m)^([^\n{}#]+)\{', masked):
@@ -43,7 +41,13 @@ def transform(original):
         require(depth == 0, 'caddy-site-block')
         sites.append((match.start(), end))
     require(len(sites) == 1, 'caddy-admin-site-count')
-    start, end = sites[0]
+    return sites[0]
+
+
+def transform(original):
+    text = original.decode('utf-8')
+    require(MARKER not in text, 'caddy-admission-already-present')
+    start, end = admin_site_span(text)
     block = text[start:end]
     structure = _masked(block)
     guards = [m for m in GUARD.finditer(block) if structure[m.start():m.start() + len(m.group(0))].lstrip().startswith('@non_read')
@@ -63,7 +67,7 @@ def adapted(binary, path):
     return json.loads(data)
 
 
-def verify_compiled_policy(model):
+def verify_compiled_policy(model, expected_path=WRITE_PATH):
     matches = []
     def visit(node, hosts=None):
         if isinstance(node, dict):
@@ -75,7 +79,7 @@ def verify_compiled_policy(model):
             sets = node.get('not')
             if isinstance(sets, list) and any(isinstance(s, dict) and s.get('method') == ['POST'] for s in sets):
                 post = [s for s in sets if isinstance(s, dict) and s.get('method') == ['POST']]
-                if len(post) == 1 and post[0].get('path_regexp', {}).get('pattern') == WRITE_PATH:
+                if len(post) == 1 and post[0].get('path_regexp', {}).get('pattern') == expected_path:
                     require(hosts == [ADMIN], 'caddy-compiled-admission-host')
                     matches.append(sets)
             for value in node.values():visit(value, hosts)

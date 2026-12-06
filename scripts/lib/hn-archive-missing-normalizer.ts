@@ -1,5 +1,6 @@
 import type { FetchedConversationUnit, FetchedSourceItem } from '@social-monitor/ingestion/ports';
 import type { JsonValue } from '@social-monitor/shared-kernel';
+import { hnArchiveCanonicalUrl } from '../../libs/ingestion/domain/hn-archive-canonical-url';
 import {
   archiveNeed, qualifyHnArchiveItem, validateHnArchivePlanShape,
   type HnArchiveItem, type HnArchiveManifest, type HnArchiveMissingPlan,
@@ -57,7 +58,7 @@ function parse(input: unknown): HnArchiveManifest {
 function normalizeItem(item: HnArchiveItem): FetchedSourceItem {
   return {
     externalId: item.externalId,
-    canonicalUrl: item.url ?? `https://news.ycombinator.com/item?id=${item.objectId}`,
+    canonicalUrl: hnArchiveCanonicalUrl(item.externalId, item.url),
     title: item.title,
     body: item.storyText ?? '',
     authorHandle: item.author,
