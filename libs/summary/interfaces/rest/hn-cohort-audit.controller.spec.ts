@@ -74,6 +74,18 @@ describe("private HN cohort HTTP durable user and read limiter boundary", () => 
     expect(operation.description).toContain("Content-Length");
   });
 
+  it("observes the same binding and visible link for uppercase UUID inputs and numeric-offset timestamps", async () => {
+    const response = await post().send({ ...body(), interestId: f.query.interestId.toUpperCase(),
+      sourceBindingId: f.query.sourceBindingId.toUpperCase(), scanPolicyId: f.query.scanPolicyId.toUpperCase(),
+      startedAt: "2026-10-15T02:00:00+02:00", endedAt: "2026-10-15T20:00:00-04:00",
+      candidates: [{ ...body().candidates[0], publishedAt: "2026-10-15T08:00:00-04:00" }],
+    }).expect(200);
+    expect(response.body.sourceBindingId).toBe(f.query.sourceBindingId);
+    expect(response.body.partition).toMatchObject({ source_present_visible_row_status: 1, source_present_other_binding_or_key_conflict: 0, unknown: 0 });
+    expect(response.body.overlaps).toMatchObject({ sourceOtherBinding: 0, otherBindingKey: 0, sourceOutsideWindow: 0 });
+    expect(rateLimit).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["missing-bearer", "api-key", "token-claim", "missing-membership", "wrong-workspace", "no-reader-role"])("refuses %s before SQL without role/header fallback", async kind => {
     if (kind === "token-claim") membership.mockResolvedValue({ source: "token_claim", roles: ["viewer"] });
     if (kind === "missing-membership") membership.mockResolvedValue(null);

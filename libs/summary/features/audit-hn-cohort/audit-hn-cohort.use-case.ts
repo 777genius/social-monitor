@@ -1,15 +1,17 @@
-import { DomainError, err, ok, type Result, type TenantScope } from "@social-monitor/shared-kernel";
+import { DomainError, err, ok, tenantId, workspaceId, type Result, type TenantScope } from "@social-monitor/shared-kernel";
 import type { HnCohortAuditCatalog, HnCohortAuditQuery } from "../../application/contracts/hn-cohort-audit";
 import type { HnCohortAuditReport } from "../../domain/hn-cohort-audit";
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
-const iso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/u;
+const isUuid = (value: unknown): value is string => typeof value === "string" && uuid.test(value);
+const iso = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u;
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const exactKeys = (value: Record<string, unknown>, keys: readonly string[]) =>
   Object.keys(value).sort().join(",") === [...keys].sort().join(",");
+// Check the caller's calendar fields before offset conversion can change its date or time.
 const timestamp = (value: unknown): value is string => typeof value === "string" && iso.test(value) &&
-  Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 19) === value.slice(0, 19);
+  Number.isFinite(Date.parse(value)) && new Date(`${value.slice(0, 19)}Z`).toISOString().slice(0, 19) === value.slice(0, 19);
 const safeUrl = (value: unknown) => {
   if (value === null) return true;
   if (typeof value !== "string" || new TextEncoder().encode(value).length > 8192 || [...value].some(character => {
@@ -26,9 +28,9 @@ export class AuditHnCohortUseCase {
   constructor(private readonly catalog: HnCohortAuditCatalog) {}
 
   async execute(scope: TenantScope, input: unknown): Promise<Result<HnCohortAuditReport, DomainError>> {
-    if (![scope.tenantId, scope.workspaceId].every(value => uuid.test(value)) || !object(input) ||
+    if (![scope.tenantId, scope.workspaceId].every(isUuid) || !object(input) ||
         !exactKeys(input, ["interestId", "sourceBindingId", "scanPolicyId", "startedAt", "endedAt", "expectedBindingConfigSha256", "candidates"]) ||
-        ![input.interestId, input.sourceBindingId, input.scanPolicyId].every(value => typeof value === "string" && uuid.test(value)) ||
+        !isUuid(input.interestId) || !isUuid(input.sourceBindingId) || !isUuid(input.scanPolicyId) ||
         !timestamp(input.startedAt) || !timestamp(input.endedAt) || Date.parse(input.startedAt) >= Date.parse(input.endedAt) ||
         Date.parse(input.endedAt) - Date.parse(input.startedAt) > 7 * 86400000 ||
         typeof input.expectedBindingConfigSha256 !== "string" || !/^[a-f0-9]{64}$/u.test(input.expectedBindingConfigSha256) ||
@@ -50,6 +52,8 @@ export class AuditHnCohortUseCase {
       return err(new DomainError("validation.failed", "Invalid HN cohort audit input"));
     }
     const query = Object.freeze({ ...input, ...scope,
+      tenantId: tenantId(scope.tenantId.toLowerCase()), workspaceId: workspaceId(scope.workspaceId.toLowerCase()),
+      interestId: input.interestId.toLowerCase(), sourceBindingId: input.sourceBindingId.toLowerCase(), scanPolicyId: input.scanPolicyId.toLowerCase(),
       candidates: Object.freeze(input.candidates.map(candidate => Object.freeze({ ...candidate }))),
     }) as HnCohortAuditQuery;
     try { return ok(await this.catalog.audit(query)); }
