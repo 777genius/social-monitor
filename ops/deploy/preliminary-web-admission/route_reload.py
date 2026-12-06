@@ -54,10 +54,13 @@ def install(component, expected_sha, expected_device, expected_inode, output):
             recheck_names(specs, descriptors, new)
             recheck_names({'lock': lock_spec}, {'lock': lock}, {'lock': lock_bytes})
         except BaseException:
-            # Restore only held, still-named exact candidate files before availability.
+            # A replacement may already have loaded the candidate. Never compensate
+            # that unknown availability effect, even if our reload was not issued.
+            require(component.identity() == baseline, 'route-compensation-runtime-changed')
             recheck_names(specs, descriptors, new)
             write_files(descriptors, old)
             recheck_names(specs, descriptors, old)
+            require(component.identity() == baseline, 'route-post-compensation-runtime-changed')
             record(output, 'restored-before-reload.json', {'status': 'exact-originals-restored-no-reload'})
             raise
         record(output, 'reload-intent.json', {'status': 'one-normal-reload-requested', 'component': component.NAME})

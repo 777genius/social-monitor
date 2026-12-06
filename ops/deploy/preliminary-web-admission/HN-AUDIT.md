@@ -42,8 +42,11 @@ Existing Caddy active PID/start identity must remain stable.
 Both use private exact originals/candidates, recorded hashes/source identities,
 durable source-write and reload intents, held FDs/named-inode checks and fsync.
 A source-write interruption leaves an explicit unknown with backups. Candidate
-validation failure restores exact still-named candidate files before any reload;
-name/content drift refuses restoration. After reload intent, any timeout,
+validation failure restores exact still-named candidate files only while the
+same runtime baseline remains current, and rechecks it after restoration before
+recording success. Runtime/name/content drift refuses compensation; a replacement
+may already have loaded the candidate, so keep UNKNOWN even before our reload.
+After reload intent, any timeout,
 interruption, command/postcheck/receipt failure stays UNKNOWN: preserve candidate
 and intent, never automatically reload again, restore or recreate.
 

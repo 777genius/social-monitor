@@ -13,7 +13,7 @@ class RouteReloadTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='TEST-hn-route-only-') as directory:
             root = Path(directory);source = root / 'config';source.write_bytes(b'original policy')
             source.chmod(0o600);lock = root / 'lock';lock.write_bytes(b'');lock.chmod(0o600)
-            output = root / 'result';reloads = []
+            output = root / 'result';reloads = [];identity_reads = []
             def pin(path):
                 p = lock if str(path) == flow.LOCK else Path(path);s = p.lstat()
                 return {'path': str(p), 'identity': [s.st_dev, s.st_ino], 'mode': s.st_mode & 0o777,
@@ -32,12 +32,17 @@ class RouteReloadTests(unittest.TestCase):
                 @staticmethod
                 def prepare(*args):return {'config': spec}, {'config': original}, {'config': b'candidate policy'}
                 @staticmethod
-                def identity():return b'same-process-image'
+                def identity():
+                    identity_reads.append('read')
+                    if (mode == 'runtime-before-compensation' and len(identity_reads) >= 2) or \
+                       (mode == 'runtime-after-compensation' and len(identity_reads) >= 3):
+                        return b'replaced-process-image'
+                    return b'same-process-image'
                 @staticmethod
                 def validate_before(output):pass
                 @staticmethod
                 def validate_after():
-                    if mode == 'validation':raise Refusal('synthetic-validation')
+                    if mode in ('validation', 'runtime-after-compensation'):raise Refusal('synthetic-validation')
                     if mode == 'name-drift':source.unlink();source.write_bytes(b'replacement')
                 @staticmethod
                 def reload():
@@ -77,6 +82,13 @@ class RouteReloadTests(unittest.TestCase):
                 self.assertEqual(source.read_bytes(), b'candidate policy')
                 self.assertEqual(json.loads((output / 'failure.json').read_text())['phase'], 'reload-unknown')
             if mode == 'name-drift':self.assertEqual(source.read_bytes(), b'replacement')
+            if mode == 'runtime-before-compensation':
+                self.assertEqual(source.read_bytes(), b'candidate policy')
+                self.assertFalse((output / 'restored-before-reload.json').exists())
+            if mode == 'runtime-after-compensation':
+                self.assertEqual(source.read_bytes(), original)
+                self.assertFalse((output / 'restored-before-reload.json').exists())
+                self.assertTrue((output / 'failure.json').exists())
 
     def test_success_durable_intents_one_reload_same_source(self):self.exercise('success')
     def test_pre_reload_validation_restores_exact_original(self):self.exercise('validation')
@@ -84,3 +96,5 @@ class RouteReloadTests(unittest.TestCase):
     def test_reload_interruption_stays_unknown(self):self.exercise('interrupt')
     def test_partial_write_requires_read_only_reconciliation(self):self.exercise('partial')
     def test_replaced_name_refuses_without_overwriting_replacement(self):self.exercise('name-drift')
+    def test_runtime_replacement_preserves_candidate_without_compensation(self):self.exercise('runtime-before-compensation')
+    def test_runtime_drift_after_restore_cannot_record_restored_success(self):self.exercise('runtime-after-compensation')
