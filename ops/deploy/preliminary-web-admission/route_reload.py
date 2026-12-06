@@ -18,6 +18,12 @@ def install(component, expected_sha, expected_device, expected_inode, output):
     require(os.geteuid() == 0 and Path('/etc/machine-id').read_text().strip() == MACHINE_ID, 'machine-identity')
     private_ancestry(output.parent)
     os.mkdir(output, 0o700)  # An existing attempt is never resumed/replayed.
+    # Persist the attempt directory entry before any source can be changed.
+    parent = os.open(output.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(parent)
+    finally:
+        os.close(parent)
     lock_spec, lock_bytes = pin(LOCK)
     lock, _ = open_pinned(lock_spec)
     descriptors = {}

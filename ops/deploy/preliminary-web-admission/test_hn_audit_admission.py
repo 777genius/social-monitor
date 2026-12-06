@@ -38,6 +38,16 @@ class HnAuditPolicyTests(unittest.TestCase):
         shared = edge.transform(CADDY).replace(b'admin.social-monitor.app:8082', b'admin.social-monitor.app:8082 alias.invalid')
         with self.assertRaises(Refusal):hn.caddy(shared)
 
+    def test_nginx_requires_exclusive_admin_server_name(self):
+        old = transform(NGINX)
+        name = f'server_name {ADMIN};'.encode()
+        for shared in (f'server_name {ADMIN} alias.invalid;',
+                       f'server_name {ADMIN} "alias.invalid";',
+                       f'server_name {ADMIN};\n  server_name alias.invalid;'):
+            with self.subTest(shared=shared), self.assertRaisesRegex(Refusal, 'hn-nginx-exclusive-admin'):
+                hn.nginx(old.replace(name, shared.encode()))
+        self.assertIn(hn.MARKER.encode(), hn.nginx(old.replace(name, name + b' # alias.invalid')))
+
     def test_old_compiled_policy_default_and_new_expected_regex_are_distinct(self):
         def model(pattern):
             return {'match': [{'host': [ADMIN]}], 'handle': [{'not': [

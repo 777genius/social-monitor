@@ -13,7 +13,15 @@ class RouteReloadTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='TEST-hn-route-only-') as directory:
             root = Path(directory);source = root / 'config';source.write_bytes(b'original policy')
             source.chmod(0o600);lock = root / 'lock';lock.write_bytes(b'');lock.chmod(0o600)
-            output = root / 'result';reloads = [];identity_reads = []
+            output = root / 'result';reloads = [];identity_reads = [];parent_syncs = []
+            real_fsync = os.fsync
+            def syncing(fd):
+                info, parent = os.fstat(fd), root.stat()
+                if (info.st_dev, info.st_ino) == (parent.st_dev, parent.st_ino):
+                    self.assertTrue(output.is_dir())
+                    self.assertEqual(source.read_bytes(), b'original policy')
+                    parent_syncs.append('synced')
+                real_fsync(fd)
             def pin(path):
                 p = lock if str(path) == flow.LOCK else Path(path);s = p.lstat()
                 return {'path': str(p), 'identity': [s.st_dev, s.st_ino], 'mode': s.st_mode & 0o777,
@@ -51,6 +59,7 @@ class RouteReloadTests(unittest.TestCase):
                     if mode == 'reload':raise Refusal('synthetic-timeout')
                     if mode == 'interrupt':raise KeyboardInterrupt()
             def writing(fds, contents):
+                self.assertEqual(parent_syncs, ['synced'])
                 self.assertTrue((output / 'source-write-intent.json').exists())
                 if mode == 'partial':
                     write_fd(fds['config'], b'candi');raise Refusal('synthetic-write-failed')
@@ -60,7 +69,8 @@ class RouteReloadTests(unittest.TestCase):
             with patch.object(flow.os, 'geteuid', return_value=0), patch.object(Path, 'read_text', read_text), \
                  patch.object(flow, 'private_ancestry'), patch.object(flow, 'pin', side_effect=pin), \
                  patch.object(flow, 'open_pinned', side_effect=opened), patch.object(flow, 'recheck_names', side_effect=recheck), \
-                 patch.object(flow, 'write_files', side_effect=writing):
+                 patch.object(flow, 'write_files', side_effect=writing), \
+                 patch.object(flow.os, 'fsync', side_effect=syncing):
                 if mode == 'success':flow.install(Component, digest(original), *spec['identity'], output)
                 else:
                     with self.assertRaises((Refusal, KeyboardInterrupt)):
@@ -89,6 +99,20 @@ class RouteReloadTests(unittest.TestCase):
                 self.assertEqual(source.read_bytes(), original)
                 self.assertFalse((output / 'restored-before-reload.json').exists())
                 self.assertTrue((output / 'failure.json').exists())
+
+    def test_attempt_parent_sync_failure_refuses_before_source_effects(self):
+        with tempfile.TemporaryDirectory(prefix='TEST-hn-route-parent-') as directory:
+            output = Path(directory) / 'result'
+            with patch.object(flow.os, 'geteuid', return_value=0), \
+                 patch.object(Path, 'read_text', return_value=MACHINE_ID), \
+                 patch.object(flow, 'private_ancestry'), patch.object(flow, 'pin') as pin, \
+                 patch.object(flow, 'write_files') as writing, \
+                 patch.object(flow.os, 'fsync', side_effect=OSError('parent sync failed')):
+                with self.assertRaisesRegex(OSError, 'parent sync failed'):
+                    flow.install(None, '', 0, 0, output)
+                self.assertTrue(output.is_dir())
+                pin.assert_not_called()
+                writing.assert_not_called()
 
     def test_success_durable_intents_one_reload_same_source(self):self.exercise('success')
     def test_pre_reload_validation_restores_exact_original(self):self.exercise('validation')

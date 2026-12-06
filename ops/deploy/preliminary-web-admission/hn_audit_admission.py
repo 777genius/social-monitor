@@ -1,6 +1,7 @@
 """Upgrade only the exact previously admitted admin policy for the private HN query."""
 import re
-from admission import ADMIN, MARKER as NGINX_MARKER, _masked, policy_maps, require, server_span, validate_admin_basic
+from admission import (ADMIN, MARKER as NGINX_MARKER, _masked, auth_directives,
+                       policy_maps, require, server_span, validate_admin_basic)
 import caddy_admission as edge
 
 PATH = '/reader-posts/hn-cohort-audit'
@@ -16,6 +17,7 @@ def nginx(original):
     require(text.count(old) == 1 and text.count(NGINX_MARKER) == 1, 'hn-nginx-legacy-policy')
     start, end = server_span(text, ADMIN)
     block = text[start:end]
+    require(auth_directives(block, 'server_name', 1) == [(1, [ADMIN])], 'hn-nginx-exclusive-admin')
     guard = ('set $preliminary_method_allowed 0;\n'
       '  if ($request_method ~ "^(GET|HEAD|OPTIONS)$") { set $preliminary_method_allowed 1; }\n'
       '  if ($preliminary_post_allowed = 1) { set $preliminary_method_allowed 1; }\n'
