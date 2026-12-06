@@ -10,6 +10,8 @@ import '../models/cadence.dart';
 import '../models/decide_reader_summary_topic_recommendation_request_dto.dart';
 import '../models/decide_reader_summary_topic_recommendation_response_dto.dart';
 import '../models/freshness_status.dart';
+import '../models/hn_cohort_audit_dto.dart';
+import '../models/hn_cohort_audit_input_dto.dart';
 import '../models/list_reader_summaries_response_dto.dart';
 import '../models/list_reader_summary_periods_response_dto.dart';
 import '../models/list_reader_summary_topic_recommendations_response_dto.dart';
@@ -145,6 +147,18 @@ abstract class ReaderSummariesClient {
     @Query('startedAt') required String startedAt,
     @Header('x-workspace-id') required String xWorkspaceId,
     @Header('x-tenant-id') required String xTenantId,
+  });
+
+  /// Read-only aggregate HN cohort observation; no upstream, eligibility or recovery authorization.
+  ///
+  /// Private body, at most 200 distinct HN IDs, half-open window [startedAt,endedAt) at most seven days. Requires fixed Content-Length and uncompressed application/json; raw and decoded UTF8 bounds are 64KiB.
+  ///
+  /// [body] - Name not received - field will be skipped.
+  @POST('/reader-posts/hn-cohort-audit')
+  Future<HnCohortAuditDto> hnCohortAuditControllerRead({
+    @Header('x-workspace-id') required String xWorkspaceId,
+    @Header('x-tenant-id') required String xTenantId,
+    @Body() required HnCohortAuditInputDto body,
   });
 
   /// List tenant/workspace summaries with cursor pagination.

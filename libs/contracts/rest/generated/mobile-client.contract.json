@@ -76,8 +76,8 @@
     "enumStrings": "preserve_raw_value_and_map_to_unknown_in_ui_layer",
     "additionalJsonProperties": "ignore_for_strong_models_preserve_in_raw_payload_when_available"
   },
-  "operationCount": 100,
-  "mobileReadyOperationCount": 100,
+  "operationCount": 101,
+  "mobileReadyOperationCount": 101,
   "devOnlyWorkspaceRoleOperations": [],
   "mobileReadyOperations": [
     "ApiKeysController_create",
@@ -101,6 +101,7 @@
     "HealthController_health[1]",
     "HealthController_ready[0]",
     "HealthController_ready[1]",
+    "HnCohortAuditController_read",
     "InterestController_archive",
     "InterestController_create",
     "InterestController_list",
@@ -1642,6 +1643,32 @@
       "requestBodySchemaRef": null,
       "successResponseSchemaRefs": [
         "#/components/schemas/ReaderPostAssessmentAuditDto"
+      ]
+    },
+    {
+      "operationId": "HnCohortAuditController_read",
+      "clientName": "HnCohortAuditController_read",
+      "method": "POST",
+      "path": "/reader-posts/hn-cohort-audit",
+      "tags": [
+        "reader-summaries"
+      ],
+      "summary": "Read-only aggregate HN cohort observation; no upstream, eligibility or recovery authorization.",
+      "pathParameters": [],
+      "queryParameters": [],
+      "requiredHeaders": [
+        "x-tenant-id",
+        "x-workspace-id"
+      ],
+      "optionalHeaders": [],
+      "requiresTenantWorkspace": true,
+      "supportsBearerApiKey": false,
+      "requiresBearerJwt": true,
+      "usesDevOnlyWorkspaceRoleHeader": false,
+      "devOnlyWorkspaceRoleRequired": false,
+      "requestBodySchemaRef": "#/components/schemas/HnCohortAuditInputDto",
+      "successResponseSchemaRefs": [
+        "#/components/schemas/HnCohortAuditDto"
       ]
     },
     {
