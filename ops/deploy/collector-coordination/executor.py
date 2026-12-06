@@ -43,14 +43,25 @@ def manager_number(properties, key):
     return int(value)
 
 
+def service_leader(unit, properties):
+    """Main's native owner guard requires exactly one live oneshot PID."""
+    if unit != 'social-monitor-posts-auto-current.service':
+        return manager_number(properties, 'MainPID')
+    values = [properties.get(key) for key in ('MainPID', 'ControlPID')]
+    need(all(type(value) is str and re.fullmatch(r'0|[1-9][0-9]{0,9}', value)
+             for value in values), 'executor-manager-shape')
+    live = [int(value) for value in values if value != '0']
+    need(len(live) == 1 and live[0] > 1, 'executor-service-leader')
+    return live[0]
+
+
 def observe_snapshot(unit, properties, chain, boot_id, now_monotonic_us, now_epoch):
     """Validate a bounded fresh process chain and manager observation."""
     need(unit in SERVICE_SECONDS and set(properties) == set(PROPERTIES), 'executor-manager-shape')
     invocation = properties['InvocationID']
     need(re.fullmatch(r'[0-9a-f]{32}', invocation or '') and int(invocation, 16) != 0, 'executor-invocation')
     need(1 <= len(chain) <= 12 and properties['ActiveState'] in ('active', 'activating'), 'executor-active')
-    leader_key = 'ControlPID' if unit == 'social-monitor-posts-auto-current.service' else 'MainPID'
-    leader = manager_number(properties, leader_key)
+    leader = service_leader(unit, properties)
     need(leader > 1 and chain[-1]['pid'] == leader and chain[-1]['ppid'] == 1, 'executor-service-leader')
     need(all(p['cgroup'] == '/system.slice/' + unit for p in chain), 'executor-service-cgroup')
     expected_argv={'social-monitor-posts-auto-current.service':
@@ -74,8 +85,8 @@ def observe_snapshot(unit, properties, chain, boot_id, now_monotonic_us, now_epo
         need(properties['SubState'] == 'running' and properties['RuntimeMaxUSec'] == expected
              and properties['TimeoutStopUSec'] == '45s', 'executor-telegram-budget')
     started = manager_number(properties, 'InactiveExitTimestampMonotonic')
-    # Native main's oneshot process is ControlPID, and its existing owner guard
-    # binds the pid= field in ExecStart (not an assumed nonzero ExecMainPID).
+    # The sole live oneshot process may occupy either manager PID field;
+    # the existing native owner guard binds that same pid= in ExecStart.
     need(re.search(r' ; pid='+str(leader)+r' ; ',properties['ExecStart']) is not None
          and started > 0,'executor-start-binding')
     owner = {'boot_id': boot_id, 'pid': leader, 'start_ticks': chain[-1]['start_ticks'],
@@ -102,7 +113,7 @@ def observe(caller_pid,require_router=True,with_elapsed_bound=False):
     rows = result.stdout.decode('ascii').splitlines()
     need(all('=' in row for row in rows), 'executor-manager-shape')
     props = dict(row.split('=', 1) for row in rows)
-    leader = manager_number(props, 'ControlPID' if unit.endswith('posts-auto-current.service') else 'MainPID')
+    leader = service_leader(unit, props)
     chain = [initial]
     while chain[-1]['pid'] != leader and len(chain) < 12:
         need(chain[-1]['ppid'] > 1, 'executor-not-service-descendant')
