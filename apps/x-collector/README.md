@@ -98,6 +98,75 @@ X_COLLECTOR_SERVICE_TOKEN=local-dev-token
 - `X_COLLECTOR_ACCOUNT_OBSERVABILITY_ENABLED`, default `1`; writes audit-only
   account usage events to the Scweet SQLite state database
 
+## Replacing An Existing Configured Session
+
+Service startup reuses an existing configured account pool with `provision=False`.
+It never makes session-verification HTTP requests or generically imports a
+replacement into that pool. Prepared means generic import is unnecessary;
+native readiness can still refuse `423/locked`, `auth_failed`, cooldowns or
+insufficient accounts. Initial database setup and the one-token fallback retain
+their ordinary provisioning path. Known-id lookup also reuses its DB session
+inside the existing run lock.
+
+An operator can explicitly verify one existing account from the configured,
+protected `X_COLLECTOR_SCWEET_COOKIES_FILE`, using the collector's normal settings:
+
+```sh
+python -m x_collector.session_refresh --username existing_handle
+```
+
+This is one bounded maintenance invocation, with no automatic retry or startup
+hook. It holds the same Scweet run lock, respects all future cooldowns and the
+current effective per-account daily limits, and refuses active leases. It does
+not start collection, log in, solve a challenge or onboard a new account. Input
+credentials belong only in the existing protected operator file, never chat or
+command arguments. A safe JSON receipt reports `updated`, `unchanged` or
+`refused` (exit 2); it does not print session material or provider responses.
+Adaptive observations are read under that run lock immediately before the
+reservation, and a SQLite read failure refuses verification. Disabled adaptive
+budgeting uses configured limits without reading observations. Startup may reuse
+a configured database symlink after checking its resolved target; maintenance
+requires the database path itself to be a regular file. Do not unlink or replace
+the run-lock file while a collector or maintenance invocation is active.
+
+The canonical actual SDK session includes the entire cookie jar and effective
+default bearer. Unchanged healthy material is idempotent without HTTP. Stale
+material, including unchanged material after a manual challenge clearance, can
+be verified only by this explicit command after cooldown/limits permit it.
+Verification uses the actual SDK session builder and fixed legacy
+`account/verify_credentials` request, requiring a positive `id_str` and exact
+expected `screen_name` (case insensitive). HTTP 200, a public profile or cookie
+field presence cannot authorize replacement. Only the SDK's ordinary web
+application bearer, bound to an independently reviewed fingerprint, is accepted;
+an ambient SDK default or unrelated user OAuth bearer cannot prove the cookie
+owner's identity. Guest, login, challenge, suspended, mismatched,
+redirected or unsupported responses fail closed. The read has a 64 KiB body
+limit and no automatic retry. Its native total-transfer timeout is set from
+the remaining ten-second monotonic deadline; headers, body chunks and final EOF
+must satisfy that deadline. An unsupported transport is refused before request
+reservation.
+
+Immediately before the single HTTP request, a SQLite compare-and-swap reserves
+one request from the existing account budget. A reserved request is retained on
+failure, timeout or unknown outcome. Validation refusals before reservation do
+not send or consume a request.
+The existing UTC day rollover resets both daily counters before the new day's
+first debit. No separate maintenance budget or retry loop is introduced.
+An attempt in the final ten seconds before UTC midnight is refused before
+reservation; if the UTC day changes after a committed reservation, it is refused
+before send and that reservation is retained.
+
+After identity proof, an auth-only compare-and-swap uses that post-debit snapshot
+to replace the session and known obsolete `423/locked` or `auth_failed` state.
+Independent cooldowns, limits, leases and the spent request are preserved. Source
+changes, DB/lock replacement or concurrent state changes refuse the session
+replacement without undoing an already spent request. Historical admission and
+the native two-account minimum are unchanged.
+Offline tests prove the connected CLI, strict HTTP boundary and real SQLite
+behavior. They do not establish that the legacy endpoint accepts this
+deployment's cookie authentication today, production readiness or successful
+upstream recovery.
+
 ## Production four-account canary
 
 `bin/run-production-canary.sh` is the fail-closed host entrypoint for the
