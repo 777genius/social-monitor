@@ -68,6 +68,8 @@ class WireAndBoundsTests(unittest.TestCase):
                 value = {'sha': BINDING['sha'], 'ci_run_id': BINDING['ci_run_id']}
             if verb == 'release-evidence':
                 value['production_revision'] = BASE
+            if verb == 'x-release-evidence':
+                value.update(ci_run_attempt='1', archive_bytes='4096')
             if verb in ('backend-release-evidence', 'cohort-backend-release-evidence'):
                 value.update(api_revision=BASE, worker_revision=BASE,
                              non_target_snapshot_sha256='sha256:' + '0' * 64)
