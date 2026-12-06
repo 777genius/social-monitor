@@ -279,6 +279,12 @@ def backend_release(config, runner, binding):
                     require(reviewed['delta_sha256'] == checksum
                             and reviewed['changed_path_count'] == len(paths), 'operator-reviewed-delta')
                     review_field = 'reviewed_exact_transition'
+            import hn823_release_profile as hn823
+            if reviewed is None and base == hn823.BASE:
+                reviewed = hn823.observe(gh, base, sha, checksum,
+                    build_contract=core_policies.PACKAGE_BUILD_CURRENT,
+                    is_ci_path=core_policies.package_ci_path, is_check_key=core_policies.package_check_key)
+                review_field = 'reviewed_hn823'
             reviews = (('reviewed_231421', core_policies.REVIEW_BASE, core_policies.REVIEW_HEAD,
                         core_policies.REVIEW_DIGEST, core_policies.REVIEW_PATHS),
                        ('reviewed_041', core_policies.REVIEW_041_BASE, core_policies.REVIEW_041_HEAD,

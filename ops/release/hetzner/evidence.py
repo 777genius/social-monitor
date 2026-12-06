@@ -507,6 +507,7 @@ def backend_compatibility(evidence, revisions, candidate, snapshot):
     deltas = evidence.get('deltas')
     require(isinstance(deltas, dict) and set(deltas) == set(revisions), 'backend-deltas')
     exact_services, current_services = set(), set()
+    hn_services = set()
     for service, base in revisions.items():
         delta = deltas[service]
         require(delta.get('base') == base and delta.get('head') == candidate and
@@ -527,6 +528,14 @@ def backend_compatibility(evidence, revisions, candidate, snapshot):
             exact_services.add(service)
         reviewed = None
         review_paths = frozenset()
+        hn_proof = delta.get('reviewed_hn823')
+        if hn_proof is not None:
+            import hn823_release_profile as hn823
+            require(exact_proof is None and d5_proof is None, 'backend-sensitive-files')
+            hn823.proof(hn_proof, delta, base, candidate, paths,
+                         build_contract=PACKAGE_BUILD_CURRENT, is_ci_path=package_ci_path)
+            reviewed, review_paths = hn_proof, hn823.ANCHOR_PATHS
+            hn_services.add(service)
         reviews = (('reviewed_231421', REVIEW_BASE, REVIEW_DIGEST, REVIEW_PATHS),
                    ('reviewed_041', REVIEW_041_BASE, REVIEW_041_DIGEST, REVIEW_041_PATHS),
                    ('reviewed_746', REVIEW_746_BASE, REVIEW_746_DIGEST, REVIEW_746_PATHS),
@@ -559,7 +568,7 @@ def backend_compatibility(evidence, revisions, candidate, snapshot):
             package_script_proof(delta.get('package_scripts'), base, candidate, delta['delta_sha256'],
                                  reviewed is not None and review_paths == REVIEW_767_PATHS,
                                  reviewed is not None and review_paths == REVIEW_764_PATHS,
-                                 service in current_services)
+                                 service in current_services or service in hn_services)
         # Shared libs also run in retained consumers (including summary via delivery
         # composition). Current-version CI does not prove mixed-version compatibility.
         # This limited lane refuses all shared-library changes; it is not an all-backend
@@ -584,6 +593,9 @@ def backend_compatibility(evidence, revisions, candidate, snapshot):
             'backend-sensitive-files')
     require(not current_services or current_services == set(revisions) == {'api', 'jev-intelligence-worker'}
             and deltas['api']['reviewed_041'] == deltas['jev-intelligence-worker']['reviewed_041'],
+            'backend-sensitive-files')
+    require(not hn_services or hn_services == set(revisions) == {'api', 'jev-intelligence-worker'}
+            and deltas['api']['reviewed_hn823'] == deltas['jev-intelligence-worker']['reviewed_hn823'],
             'backend-sensitive-files')
     result = {'policy': 'backend-cohort-ci-v1', 'deltas': deltas,
               'run_attempt': evidence['run_attempt'], 'jobs_sha256': digest(evidence['job_observations'])}
