@@ -18,7 +18,6 @@ export class HnCohortAuditController {
   @ApiBearerAuth()
   @ApiHeader({ name: "x-tenant-id", required: true })
   @ApiHeader({ name: "x-workspace-id", required: true })
-  @ApiHeader({ name: "content-length", required: true, description: "Uncompressed JSON request bytes, 1..65536. Chunked and encoded requests are refused." })
   @ApiOperation({ summary: "Read-only aggregate HN cohort observation; no upstream, eligibility or recovery authorization.", description: "Private body, at most 200 distinct HN IDs, half-open window [startedAt,endedAt) at most seven days. Requires fixed Content-Length and uncompressed application/json; raw and decoded UTF8 bounds are 64KiB." })
   @ApiBody({ type: HnCohortAuditInputDto })
   @ApiOkResponse({ type: HnCohortAuditDto })

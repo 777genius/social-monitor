@@ -391,7 +391,6 @@ class _ReaderSummariesClient implements ReaderSummariesClient {
 
   @override
   Future<HnCohortAuditDto> hnCohortAuditControllerRead({
-    required String contentLength,
     required String xWorkspaceId,
     required String xTenantId,
     required HnCohortAuditInputDto body,
@@ -399,7 +398,6 @@ class _ReaderSummariesClient implements ReaderSummariesClient {
     final _extra = <String, dynamic>{};
     final queryParameters = <String, dynamic>{};
     final _headers = <String, dynamic>{
-      r'content-length': contentLength,
       r'x-workspace-id': xWorkspaceId,
       r'x-tenant-id': xTenantId,
     };

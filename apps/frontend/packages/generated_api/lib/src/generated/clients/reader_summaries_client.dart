@@ -153,12 +153,9 @@ abstract class ReaderSummariesClient {
   ///
   /// Private body, at most 200 distinct HN IDs, half-open window [startedAt,endedAt) at most seven days. Requires fixed Content-Length and uncompressed application/json; raw and decoded UTF8 bounds are 64KiB.
   ///
-  /// [contentLength] - Uncompressed JSON request bytes, 1..65536. Chunked and encoded requests are refused.
-  ///
   /// [body] - Name not received - field will be skipped.
   @POST('/reader-posts/hn-cohort-audit')
   Future<HnCohortAuditDto> hnCohortAuditControllerRead({
-    @Header('content-length') required String contentLength,
     @Header('x-workspace-id') required String xWorkspaceId,
     @Header('x-tenant-id') required String xTenantId,
     @Body() required HnCohortAuditInputDto body,

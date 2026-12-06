@@ -14759,15 +14759,6 @@
         "operationId": "HnCohortAuditController_read",
         "parameters": [
           {
-            "description": "Uncompressed JSON request bytes, 1..65536. Chunked and encoded requests are refused.",
-            "in": "header",
-            "name": "content-length",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "in": "header",
             "name": "x-workspace-id",
             "required": true,

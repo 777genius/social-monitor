@@ -1541,7 +1541,6 @@ const socialMonitorApiOperations = <Map<String, Object?>>[
     'pathParameters': [],
     'queryParameters': [],
     'requiredHeaders': [
-      'content-length',
       'x-tenant-id',
       'x-workspace-id',
     ],

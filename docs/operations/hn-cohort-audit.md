@@ -11,6 +11,8 @@ content encodings are refused. The parsed JSON also has a 65536-byte UTF8
 serialization cap. These checks do not change the API's existing body parser
 or retain raw request buffers. Keep private IDs and URLs out of query strings,
 logs, screenshots and committed fixtures.
+Content-Length belongs to the HTTP transport, which computes it from the actual
+serialized request. The public generated method does not ask callers to set it.
 The API error boundary also returns generic, no-store transport errors for this
 operation, including malformed JSON rejected before controller authorization.
 

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { type INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
+import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import { StaticWorkspaceAuthorizationPolicy } from "@social-monitor/identity/adapters/authorization/static-workspace-authorization-policy";
 import { VerifyApiKeyUseCase } from "@social-monitor/identity/features/verify-api-key/verify-api-key.use-case";
 import { UserWorkspaceRequestAuthorizer } from "@social-monitor/identity/interfaces/authorization/user-workspace-request.authorizer";
@@ -62,6 +63,15 @@ describe("private HN cohort HTTP durable user and read limiter boundary", () => 
     for (const privateValue of ["hn:42", "https://example.test/story", "Synthetic"]) expect(serialized).not.toContain(privateValue);
     expect(apiKey).not.toHaveBeenCalled();
     expect(rateLimit).toHaveBeenCalledWith({ subjectKey: `user:${actor}`, operation: "feed.read", limit: 60, windowSeconds: 60 });
+  });
+
+  it("documents transport-owned Content-Length without exposing a client header argument", () => {
+    const document = SwaggerModule.createDocument(app, new DocumentBuilder().build());
+    const operation = document.paths["/reader-posts/hn-cohort-audit"]!.post!;
+    const headers = operation.parameters?.flatMap(parameter => "in" in parameter && parameter.in === "header" ? [parameter.name.toLowerCase()] : []);
+    expect(headers).toEqual(expect.arrayContaining(["x-tenant-id", "x-workspace-id"]));
+    expect(headers).not.toContain("content-length");
+    expect(operation.description).toContain("Content-Length");
   });
 
   it.each(["missing-bearer", "api-key", "token-claim", "missing-membership", "wrong-workspace", "no-reader-role"])("refuses %s before SQL without role/header fallback", async kind => {
