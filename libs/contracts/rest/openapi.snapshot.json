@@ -1470,6 +1470,217 @@
         ],
         "type": "object"
       },
+      "HnCohortAuditDto": {
+        "properties": {
+          "binding": {
+            "$ref": "#/components/schemas/HnCohortBindingObservationDto"
+          },
+          "candidateCount": {
+            "type": "number"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/HnCohortCoverageDto"
+          },
+          "endedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "interestId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "observedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "overlaps": {
+            "additionalProperties": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "description": "Overlapping observational counters; not a partition and never insertion eligibility.",
+            "type": "object"
+          },
+          "partition": {
+            "additionalProperties": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "description": "Mutually exclusive primary states, summing to candidateCount. Unknown includes unobservable cross-workspace key absence.",
+            "type": "object"
+          },
+          "scanPolicyId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "sourceBindingId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "observedAt",
+          "interestId",
+          "sourceBindingId",
+          "scanPolicyId",
+          "startedAt",
+          "endedAt",
+          "candidateCount",
+          "partition",
+          "overlaps",
+          "binding",
+          "coverage"
+        ],
+        "type": "object"
+      },
+      "HnCohortAuditInputDto": {
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/HnCohortCandidateDto"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "type": "array"
+          },
+          "endedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "expectedBindingConfigSha256": {
+            "description": "SHA256 of exact PostgreSQL config::text UTF8 bytes (postgres-jsonb-text.v1), not arbitrary legacy packet config bytes.",
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          },
+          "interestId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "scanPolicyId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "sourceBindingId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "interestId",
+          "sourceBindingId",
+          "scanPolicyId",
+          "startedAt",
+          "endedAt",
+          "expectedBindingConfigSha256",
+          "candidates"
+        ],
+        "type": "object"
+      },
+      "HnCohortBindingObservationDto": {
+        "properties": {
+          "configDigestEncoding": {
+            "enum": [
+              "postgres-jsonb-text.v1"
+            ],
+            "type": "string"
+          },
+          "configSha256": {
+            "nullable": true,
+            "type": "string"
+          },
+          "matchesExpectedConfig": {
+            "nullable": true,
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "current",
+              "unavailable"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "configDigestEncoding",
+          "configSha256",
+          "matchesExpectedConfig"
+        ],
+        "type": "object"
+      },
+      "HnCohortCandidateDto": {
+        "properties": {
+          "externalId": {
+            "pattern": "^hn:[1-9][0-9]*$",
+            "type": "string"
+          },
+          "observedExternalUrl": {
+            "maxLength": 8192,
+            "nullable": true,
+            "type": "string"
+          },
+          "publishedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "externalId",
+          "publishedAt",
+          "observedExternalUrl"
+        ],
+        "type": "object"
+      },
+      "HnCohortCoverageDto": {
+        "properties": {
+          "feed": {
+            "enum": [
+              "selected_interest_all_row_statuses_within_workspace"
+            ],
+            "type": "string"
+          },
+          "outsideWorkspaceKeyCollisions": {
+            "enum": [
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "recoveryAuthorized": {
+            "enum": [
+              false
+            ],
+            "type": "boolean"
+          },
+          "source": {
+            "enum": [
+              "caller_observations_not_upstream_attestation"
+            ],
+            "type": "string"
+          },
+          "visibleRowStatusIsBrowseEligibility": {
+            "enum": [
+              false
+            ],
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "source",
+          "feed",
+          "outsideWorkspaceKeyCollisions",
+          "visibleRowStatusIsBrowseEligibility",
+          "recoveryAuthorized"
+        ],
+        "type": "object"
+      },
       "InterestCoveragePlanAlternativeDraftDto": {
         "properties": {
           "config": {
@@ -14537,6 +14748,70 @@
           }
         ],
         "summary": "Audit saved current assessment outcomes for one selected-interest window; read-only, no model calls or repairs.",
+        "tags": [
+          "reader-summaries"
+        ]
+      }
+    },
+    "/reader-posts/hn-cohort-audit": {
+      "post": {
+        "description": "Private body, at most 200 distinct HN IDs, half-open window [startedAt,endedAt) at most seven days. Requires fixed Content-Length and uncompressed application/json; raw and decoded UTF8 bounds are 64KiB.",
+        "operationId": "HnCohortAuditController_read",
+        "parameters": [
+          {
+            "description": "Uncompressed JSON request bytes, 1..65536. Chunked and encoded requests are refused.",
+            "in": "header",
+            "name": "content-length",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-workspace-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HnCohortAuditInputDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HnCohortAuditDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Read-only aggregate HN cohort observation; no upstream, eligibility or recovery authorization.",
         "tags": [
           "reader-summaries"
         ]

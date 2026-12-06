@@ -40,6 +40,8 @@ type HeaderValue = number | string | readonly string[] | undefined;
 
 type ProblemHttpRequest = {
   header(name: string): string | undefined;
+  readonly method?: string;
+  readonly path?: string;
 };
 
 type ProblemHttpResponse = {
@@ -67,7 +69,16 @@ export class DomainErrorFilter implements ExceptionFilter<unknown> {
     const request = http.getRequest<ProblemHttpRequest>();
     const response = http.getResponse<ProblemHttpResponse>();
     const requestContext = buildProblemRequestContext(request, response);
-    const problem = publicProblemForException(exception);
+    const publicProblem = publicProblemForException(exception);
+    // Body-parser runs before controller metadata/auth. Its SyntaxError messages
+    // can include private JSON fragments, so this private read also sanitizes
+    // pre-controller transport errors at the API composition boundary.
+    const privateCohortInput = request.method === 'POST' &&
+      request.path?.replace(/\/+$/u, '').toLowerCase() === '/reader-posts/hn-cohort-audit';
+    const problem = privateCohortInput && exception instanceof HttpException
+      ? { ...publicProblem, detail: publicProblem.title, details: {} }
+      : publicProblem;
+    if (privateCohortInput) response.setHeader('Cache-Control', 'no-store');
 
     response.setHeader(REQUEST_ID_HEADER, requestContext.requestId);
     response.setHeader(CORRELATION_ID_HEADER, requestContext.correlationId);

@@ -390,6 +390,44 @@ class _ReaderSummariesClient implements ReaderSummariesClient {
   }
 
   @override
+  Future<HnCohortAuditDto> hnCohortAuditControllerRead({
+    required String contentLength,
+    required String xWorkspaceId,
+    required String xTenantId,
+    required HnCohortAuditInputDto body,
+  }) async {
+    final _extra = <String, dynamic>{};
+    final queryParameters = <String, dynamic>{};
+    final _headers = <String, dynamic>{
+      r'content-length': contentLength,
+      r'x-workspace-id': xWorkspaceId,
+      r'x-tenant-id': xTenantId,
+    };
+    _headers.removeWhere((k, v) => v == null);
+    final _data = <String, dynamic>{};
+    _data.addAll(body.toJson());
+    final _options = _setStreamType<HnCohortAuditDto>(
+      Options(method: 'POST', headers: _headers, extra: _extra)
+          .compose(
+            _dio.options,
+            '/reader-posts/hn-cohort-audit',
+            queryParameters: queryParameters,
+            data: _data,
+          )
+          .copyWith(baseUrl: _combineBaseUrls(_dio.options.baseUrl, baseUrl)),
+    );
+    final _result = await _dio.fetch<Map<String, Object?>>(_options);
+    late HnCohortAuditDto _value;
+    try {
+      _value = HnCohortAuditDto.fromJson(_result.data!);
+    } on Object catch (e, s) {
+      errorLogger?.logError(e, s, _options, response: _result);
+      rethrow;
+    }
+    return _value;
+  }
+
+  @override
   Future<ListReaderSummariesResponseDto> readerSummaryControllerList({
     required String xWorkspaceId,
     required String xTenantId,

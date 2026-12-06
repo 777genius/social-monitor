@@ -1529,6 +1529,33 @@ export const mobileApiOperations = [
     ]
   },
   {
+    "operationId": "HnCohortAuditController_read",
+    "clientName": "HnCohortAuditController_read",
+    "method": "POST",
+    "path": "/reader-posts/hn-cohort-audit",
+    "tags": [
+      "reader-summaries"
+    ],
+    "summary": "Read-only aggregate HN cohort observation; no upstream, eligibility or recovery authorization.",
+    "pathParameters": [],
+    "queryParameters": [],
+    "requiredHeaders": [
+      "content-length",
+      "x-tenant-id",
+      "x-workspace-id"
+    ],
+    "optionalHeaders": [],
+    "requiresTenantWorkspace": true,
+    "supportsBearerApiKey": false,
+    "requiresBearerJwt": true,
+    "usesDevOnlyWorkspaceRoleHeader": false,
+    "devOnlyWorkspaceRoleRequired": false,
+    "requestBodySchemaRef": "#/components/schemas/HnCohortAuditInputDto",
+    "successResponseSchemaRefs": [
+      "#/components/schemas/HnCohortAuditDto"
+    ]
+  },
+  {
     "operationId": "ReaderSummaryController_list",
     "clientName": "ReaderSummaryController_list",
     "method": "GET",
