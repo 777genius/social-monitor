@@ -245,6 +245,13 @@ class Controller:
         return receipt
 
     def exclusive(self, key):
+        for other in (self.state / 'x' / 'transactions').glob('*.json'):
+            from x_controller import transaction_closed
+            require((key.startswith('x-') and other.stem == key[2:])
+                    or transaction_closed(other), 'unfinished-x-release')
+        for other in (self.state / 'x' / 'refresh').glob('*.json'):
+            from x_controller import refresh_closed
+            require(refresh_closed(other), 'x-refresh-unknown')
         for other in (self.state / 'cohort' / 'transactions').glob('*.json'):
             same = key.startswith('cohort-') and other.name == key[len('cohort-'):] + '.json'
             require(same or read_json(other).get('outcome') in ('activated', 'rolled-back'), 'unfinished-cohort-release')
@@ -351,13 +358,16 @@ class Controller:
         with Lock(self.state / 'controller.lock'):
             from exact_migration_fence import check as check_migration_fence
             check_migration_fence(self, verb, args)
-            if verb in ('github-auth', 'github-auth-clear'):
-                if verb == 'github-auth':
+            if verb in ('github-auth', 'github-auth-clear', 'x-github-auth', 'x-github-auth-clear'):
+                if verb in ('github-auth', 'x-github-auth'):
                     require(not (self.state / 'latch.json').exists(), 'latched')
-                    self.exclusive('cohort-' + '-'.join(args))
+                    if verb == 'x-github-auth':
+                        from x_config import load as load_x_config
+                        load_x_config()
+                    self.exclusive(('x-' if verb == 'x-github-auth' else 'cohort-') + '-'.join(args))
                 from operator_adapter import read_request
                 from operator_config import github_auth_update
-                return github_auth_update(*args, read_request(stream), clear=verb == 'github-auth-clear')
+                return github_auth_update(*args, read_request(stream), clear=verb in ('github-auth-clear', 'x-github-auth-clear'))
             if verb in ('cohort-receive-frontend', 'cohort-receive-frontend-auth', 'cohort-receive-backend'):
                 require(not (self.state / 'latch.json').exists(), 'latched')
                 self.exclusive('cohort-' + '-'.join(args[:2]))
@@ -370,6 +380,9 @@ class Controller:
             if verb.startswith('cohort-'):
                 from cohort_wire import dispatch as dispatch_cohort
                 return dispatch_cohort(self, verb[len('cohort-'):], args)
+            if verb.startswith('x-'):
+                from x_controller import XRelease
+                return XRelease(self).dispatch(verb[2:], args, stream)
             if verb.startswith('backend-'):
                 from backend_controller import BackendRelease
                 return BackendRelease(self).dispatch(verb[8:], args, stream)

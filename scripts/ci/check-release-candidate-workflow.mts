@@ -40,6 +40,16 @@ const FILES = [
   'image-id.txt', 'source-sha.txt',
 ];
 
+const X_HOST_FIXTURE = [
+  'set -euo pipefail', 'fixture=/root/social-monitor-x-component-contract-tests',
+  'sudo test ! -e "$fixture"',
+  'sudo mkdir -p "$fixture/ops/release" "$fixture/ops/deploy/production-runtime"',
+  'sudo cp -R ops/release/hetzner "$fixture/ops/release/"',
+  'sudo cp ops/deploy/production-runtime/x-launch-guard.py "$fixture/ops/deploy/production-runtime/"',
+  'sudo chmod -R go-w "$fixture"',
+  'sudo /usr/bin/env -i PATH=/usr/bin:/bin PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B -m unittest discover -v -s "$fixture/ops/release/hetzner" -p \'x_*_test.py\'',
+].join('\n');
+
 type Mapping = Record<string, unknown>;
 function mapping(value: unknown): value is Mapping {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -91,7 +101,7 @@ export function candidateWorkflowViolations(workflow: unknown, fragment: unknown
   const aggregateSteps = aggregate.steps as Mapping[];
   const checkoutOptions = { ref: '${{ github.sha }}', 'fetch-depth': 0, 'persist-credentials': false };
   if (job.name !== 'Production immutable candidate' || (job.steps as Mapping[]).length !== 7 ||
-      lifecycle.name !== 'Production deploy lifecycle fixtures' || lifecycleSteps.length !== 8 ||
+      lifecycle.name !== 'Production deploy lifecycle fixtures' || lifecycleSteps.length !== 10 ||
       !action(lifecycleSteps[0], CHECKOUT, checkoutOptions) ||
       !action(lifecycleSteps[1], NODE, { 'node-version': '24.22.3' }) ||
       !run(lifecycleSteps[2], ['set -euo pipefail', ...GATES].join('\n')) ||
@@ -109,6 +119,8 @@ export function candidateWorkflowViolations(workflow: unknown, fragment: unknown
         name: 'x-collector-image-${{ github.run_id }}-${{ github.run_attempt }}',
         path: '${{ runner.temp }}/x-collector-candidate/', 'if-no-files-found': 'error', 'retention-days': 7,
       }) ||
+      !run(lifecycleSteps[8], X_HOST_FIXTURE) ||
+      !run(lifecycleSteps[9], 'node --experimental-strip-types --test scripts/ci/hetzner-x-release.test.mts') ||
       aggregate.name !== 'Production container and deploy lifecycle' ||
       !isDeepStrictEqual(aggregate.needs, ['production_candidate', 'production_lifecycle']) ||
       aggregateSteps.length !== 1 ||

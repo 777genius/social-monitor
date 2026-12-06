@@ -74,6 +74,8 @@ REQUESTS['worker-probe'] = {**REQUESTS['probe'], 'runtime_sha256': DIGEST,
                             'restart_policy_sha256': DIGEST}
 REQUESTS['cohort-worker-probe-v1'] = REQUESTS['worker-probe']
 REQUESTS['migration-restore-proof'] = STANDARD
+REQUESTS['x-release-evidence'] = {**STANDARD, 'ci_run_attempt': RUN,
+                                  'archive_bytes': r'[1-9][0-9]{0,11}'}
 
 
 def request(verb, raw):
@@ -150,13 +152,17 @@ class Runner:
 
 
 def dispatch(verb, binding, config, runner):
-    authenticated = verb in ('cohort-frontend-authority', 'cohort-backend-release-evidence')
+    authenticated = verb in ('cohort-frontend-authority', 'cohort-backend-release-evidence', 'x-release-evidence')
     config.github_binding = ({key: binding[key] for key in ('sha', 'ci_run_id')}
                             if authenticated else None)
-    if authenticated:
+    if verb.startswith('cohort-') and authenticated:
         verb = verb[len('cohort-'):]
     now = int(time.time())
-    if verb == 'postgres-identity':
+    if verb == 'x-release-evidence':
+        trusted(Path(__file__).with_name('operator_x.py'))
+        import operator_x
+        result = operator_x.authority(config, runner, binding)
+    elif verb == 'postgres-identity':
         result = operator_database.identity(config, runner)
     elif verb == 'database':
         result = operator_database.database(config, runner)

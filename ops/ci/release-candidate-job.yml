@@ -111,6 +111,18 @@ production_lifecycle:
         path: ${{ runner.temp }}/x-collector-candidate/
         if-no-files-found: error
         retention-days: 7
+    - name: Verify standalone X host contracts in a disposable root fixture
+      run: |
+        set -euo pipefail
+        fixture=/root/social-monitor-x-component-contract-tests
+        sudo test ! -e "$fixture"
+        sudo mkdir -p "$fixture/ops/release" "$fixture/ops/deploy/production-runtime"
+        sudo cp -R ops/release/hetzner "$fixture/ops/release/"
+        sudo cp ops/deploy/production-runtime/x-launch-guard.py "$fixture/ops/deploy/production-runtime/"
+        sudo chmod -R go-w "$fixture"
+        sudo /usr/bin/env -i PATH=/usr/bin:/bin PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B -m unittest discover -v -s "$fixture/ops/release/hetzner" -p 'x_*_test.py'
+    - name: Verify manual X dispatcher contracts
+      run: node --experimental-strip-types --test scripts/ci/hetzner-x-release.test.mts
 
 production_runtime:
   name: Production container and deploy lifecycle

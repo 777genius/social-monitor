@@ -34,6 +34,7 @@ BASE_FILES = ('controller.py', 'contract.py', 'adapter_denial.py', 'archive.py',
               'exact_migration_fence.py',
               'exact_transition_profiles.py', 'exact_d5_target_policy.py', 'exact_d5_target_runtime.py',
               'exact_d5_target_publications.py', 'exact_d5_target_rollback.py',
+              'x_controller.py', 'x_host.py', 'x_network.py', 'x_config.py', 'x_archive.py', 'x-launch-guard.py',
               'host.py', 'worker_host.py', 'backend_host.py', 'backend_controller.py', 'compose_contract.py',
               'cohort_frontend_receive.py', 'cohort_backend_receive.py', 'frontend_ingress.py', 'frontend_bundle.py', 'frontend_tree.py',
               'cohort_controller.py', 'cohort_host.py', 'cohort_compose.py', 'cohort_wire.py', 'frontend_host.py',
@@ -43,7 +44,7 @@ BASE_FILES = ('controller.py', 'contract.py', 'adapter_denial.py', 'archive.py',
 # Only reviewed operator assets may be added to this finite installation list.
 # Until the operator lane supplies this closure in the approved SHA, install denies.
 OPERATOR_FILES = ('operator-adapter', 'operator_adapter.py', 'operator_config.py',
-                  'operator_github.py', 'frontend_authority.py', 'operator_backup.py', 'operator_database.py',
+                  'operator_github.py', 'operator_x.py', 'frontend_authority.py', 'operator_backup.py', 'operator_database.py',
                   'operator_probe.py', 'operator_restore.py')
 WHEEL = 'pyyaml-6.0.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl'
 WHEEL_HASH = 'ba1cc08a7ccde2d2ec775841541641e4548226580ab850948cbfda66a1befcdc'
@@ -112,7 +113,8 @@ def git_check(source, sha, files, execute=run):
               '-c', 'core.attributesFile=/dev/null', '-c', 'diff.external=',
               '-c', 'core.pager=cat', '-C', str(source)]
     require(execute(prefix + ['rev-parse', '--verify', 'HEAD']).decode().strip() == sha, 'source-head')
-    relative = ['ops/release/hetzner/' + name for name in files]
+    relative = [('ops/deploy/production-runtime/x-launch-guard.py' if name == 'x-launch-guard.py'
+                 else 'ops/release/hetzner/' + name) for name in files]
     listing = execute(prefix + ['ls-files', '--stage', '-z', '--', *relative]).decode().split('\0')
     tracked = {}
     for row in filter(None, listing):
