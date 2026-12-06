@@ -80,7 +80,9 @@ whose container is still unstarted returns `x-start-unobserved`; recovery does
 not repeat that start. Use the existing rollback action for that interrupted
 activation. Rollback keeps a pending stop pending, and never reports success
 while the original process is still draining. Activation and rollback use
-separate immutable image overrides.
+separate immutable image overrides. A definite refusal during signal preparation
+leaves the journal prepared; stop intent is persisted only immediately before
+SIGTERM dispatch. Uncertain dispatch remains fenced and is never resent.
 
 The rollback window is deliberately bounded by the original non-target snapshot.
 An ordinary app release or other non-target change closes that window and yields

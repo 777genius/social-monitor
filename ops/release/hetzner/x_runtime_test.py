@@ -167,6 +167,16 @@ class XRuntime(unittest.TestCase):
         self.assertEqual(self.docker.effects.count('kill'), 1)
         self.assertFalse(self.engine.path('receipts', self.key).exists())
 
+    def test_known_signal_preparation_refusal_can_preserve_the_original_on_rollback(self):
+        with patch('x_host.WorkerHost.signal_ready', return_value=False):
+            with self.assertRaisesRegex(Denied, 'x-graceful-signal-unavailable'):
+                self.engine.activate(self.key)
+        tx = read_json(self.engine.path('transactions', self.key))
+        self.assertEqual(tx['phase'], 'prepared')
+        self.assertEqual(self.engine.activate(self.key, rollback=True)['outcome'], 'rolled-back')
+        self.assertEqual(self.docker.value['Id'], OLD_ID)
+        self.assertNotIn('kill', self.docker.effects)
+
     def test_app_release_keeps_verification_but_explicitly_closes_old_rollback_window(self):
         receipt = self.engine.activate(self.key)
         self.docker.non_targets['api']['id'] = 'api-next-release'

@@ -8,11 +8,12 @@ from contextlib import contextmanager
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from contract import Denied, GRAMMAR, atomic, digest, parse, read_json
 from controller import Controller
 from x_controller import XRelease, refresh_closed
 from x_host import SERVICE
+from x_retention_test import Docker
 from x_test_support import ATTEMPT, NEW_ID, OLD, OLD_ID, RUN, SHA
 
 
@@ -46,7 +47,7 @@ class SyntheticHost:
         self.ownership_calls.append((database, exclusive))
         if self.busy:
             raise Denied('fixture-ownership-busy')
-        yield
+        yield lambda: None
 
     def refresh(self, target, username):
         self.refresh_calls.append((target['id'], username))
@@ -95,6 +96,56 @@ class XRecovery(unittest.TestCase):
         self.host.refresh_error = None
         self.assertEqual(read_json(self.refresh_path)['phase'], 'intent')
         return self.refresh_path.read_bytes()
+
+    @contextmanager
+    def original_activation(self):
+        """Qualified bytes/host are synthetic; journal and tag ownership stay real."""
+        self.admission['artifact'] = {'policy': 'synthetic-qualified-artifact'}
+        atomic(self.engine.path('admissions', self.key), self.admission)
+        self.engine.path('transactions', self.key).unlink()
+        self.engine.path('receipts', self.key).unlink()
+        self.host.target.update(id=OLD_ID, image=OLD)
+        self.host.value['Id'] = OLD_ID
+        self.host.model_matches = Mock()
+        self.host.restart_policy = Mock()
+        self.host.create = Mock(side_effect=AssertionError('original owner must not be recreated'))
+        self.core.host = Docker(self.engine.root)
+        self.core.host.import_image = Mock()
+        with patch.object(self.engine, 'authority', return_value=self.admission['artifact']), \
+                patch.object(self.engine, 'archive', return_value={}):
+            yield
+
+    def test_definite_pre_signal_refusal_keeps_prepared_and_can_preserve_original(self):
+        def refuse_before_signal(target, value, before_signal):
+            raise Denied('x-graceful-signal-unavailable')
+        self.host.term = Mock(side_effect=refuse_before_signal)
+        with self.original_activation():
+            with self.assertRaisesRegex(Denied, 'x-graceful-signal-unavailable'):
+                self.engine.activate(self.key)
+            self.assertEqual(read_json(self.engine.path('transactions', self.key))['phase'], 'prepared')
+            receipt = self.engine.activate(self.key, rollback=True)
+            self.assertEqual((receipt['outcome'], receipt['container_id']), ('rolled-back', OLD_ID))
+            self.assertEqual(self.host.term.call_count, 1)
+            self.host.create.assert_not_called()
+            self.host.restart_policy.assert_called_once_with(self.host.target, self.admission['restart_policy'])
+            self.core.exclusive('cohort-' + 'f' * 40 + '-999')
+
+    def test_uncertain_signal_dispatch_keeps_stop_intent_and_never_reports_preservation(self):
+        def uncertain_signal(target, value, before_signal):
+            before_signal()
+            raise Denied('host-docker-failed')
+        self.host.term = Mock(side_effect=uncertain_signal)
+        with self.original_activation():
+            with self.assertRaisesRegex(Denied, 'host-docker-failed'):
+                self.engine.activate(self.key)
+            self.assertEqual(read_json(self.engine.path('transactions', self.key))['phase'], 'stop-intent')
+            self.assertEqual(self.engine.activate(self.key, rollback=True)['phase'], 'draining')
+            self.assertEqual(self.engine.recover(self.key)['phase'], 'draining')
+            self.assertEqual(self.host.term.call_count, 1)
+            self.host.create.assert_not_called()
+            self.assertFalse(self.engine.path('receipts', self.key + '-rollback').exists())
+            with self.assertRaisesRegex(Denied, 'unfinished-x-release'):
+                self.core.exclusive('cohort-' + 'f' * 40 + '-999')
 
     def test_refresh_result_survives_failed_readiness_and_retry_only_requalifies(self):
         self.host.fail_ready_after_refresh = True

@@ -10,12 +10,12 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from contract import Denied
 from x_host import REFRESH_SUPERVISOR, XHost
 import x_runtime_test
-from x_test_support import OLD
+from x_test_support import DockerModel, OLD
 
 
 @unittest.skipUnless(sys.platform == 'linux' and os.geteuid() == 0,
@@ -64,6 +64,7 @@ class XHostRecovery(unittest.TestCase):
         policy = copy.deepcopy(self.docker.value['HostConfig']['RestartPolicy'])
         value, target = copy.deepcopy(self.docker.value), self.docker.target()
         docker = self.docker.docker
+        before_signal = Mock()
 
         def failed_signal(*args):
             if args[0] == 'kill':
@@ -73,7 +74,8 @@ class XHostRecovery(unittest.TestCase):
 
         with patch.object(self.docker, 'docker', side_effect=failed_signal):
             with self.assertRaisesRegex(Denied, 'host-docker-failed'):
-                self.engine.host.term(target, value)
+                self.engine.host.term(target, value, before_signal)
+        before_signal.assert_called_once_with()
         self.assertEqual(self.docker.value['HostConfig']['RestartPolicy'], policy)
         self.assertNotIn('create', self.docker.effects)
         self.assertNotIn('start', self.docker.effects)
@@ -83,6 +85,84 @@ class XHostRecovery(unittest.TestCase):
         with self.assertRaisesRegex(Denied, 'x-stop-target-drift'):
             self.engine.host.restore_restart('e' * 64, policy)
         self.assertEqual(self.docker.effects, [])
+
+
+class XStopDispatch(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix='TEST-x-stop-dispatch-')
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.docker = DockerModel(root, {})
+        self.host = XHost(self.docker, root)
+        self.target = self.docker.target()
+        self.value = copy.deepcopy(self.docker.value)
+        self.before_signal = Mock()
+        patcher = patch('x_host.WorkerHost.signal_ready', return_value=True)
+        self.signal_ready = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_missing_signal_handler_does_not_publish_stop_intent(self):
+        self.signal_ready.return_value = False
+        with self.assertRaisesRegex(Denied, 'x-graceful-signal-unavailable'):
+            self.host.term(self.target, self.value, self.before_signal)
+        self.before_signal.assert_not_called()
+        self.assertEqual(self.docker.effects, [])
+
+    def test_process_change_after_restart_preparation_does_not_publish_stop_intent(self):
+        docker = self.docker.docker
+
+        def restarted(*args):
+            result = docker(*args)
+            if args[:2] == ('update', '--restart=no'):
+                self.docker.value['RestartCount'] += 1
+            return result
+
+        with patch.object(self.docker, 'docker', side_effect=restarted):
+            with self.assertRaisesRegex(Denied, 'x-stop-process-changed'):
+                self.host.term(self.target, self.value, self.before_signal)
+        self.before_signal.assert_not_called()
+        self.assertNotIn('kill', self.docker.effects)
+        self.assertEqual(self.docker.value['HostConfig']['RestartPolicy'], self.value['HostConfig']['RestartPolicy'])
+
+    def test_restart_preparation_failure_does_not_publish_stop_intent(self):
+        docker = self.docker.docker
+
+        def failed_update(*args):
+            if args[:2] == ('update', '--restart=no'):
+                raise Denied('host-docker-failed')
+            return docker(*args)
+
+        with patch.object(self.docker, 'docker', side_effect=failed_update):
+            with self.assertRaisesRegex(Denied, 'host-docker-failed'):
+                self.host.term(self.target, self.value, self.before_signal)
+        self.before_signal.assert_not_called()
+        self.assertNotIn('kill', self.docker.effects)
+        self.assertEqual(self.docker.value['HostConfig']['RestartPolicy'], self.value['HostConfig']['RestartPolicy'])
+
+    def test_journal_failure_prevents_signal_and_restores_restart_policy(self):
+        self.before_signal.side_effect = Denied('synthetic-journal-failure')
+        with self.assertRaisesRegex(Denied, 'synthetic-journal-failure'):
+            self.host.term(self.target, self.value, self.before_signal)
+        self.before_signal.assert_called_once_with()
+        self.assertNotIn('kill', self.docker.effects)
+        self.assertEqual(self.docker.value['HostConfig']['RestartPolicy'], self.value['HostConfig']['RestartPolicy'])
+
+    def test_uncertain_signal_result_publishes_intent_exactly_once_before_dispatch(self):
+        docker = self.docker.docker
+
+        def failed_signal(*args):
+            if args[0] == 'kill':
+                self.before_signal.assert_called_once_with()
+                docker(*args)
+                raise Denied('host-docker-failed')
+            return docker(*args)
+
+        with patch.object(self.docker, 'docker', side_effect=failed_signal):
+            with self.assertRaisesRegex(Denied, 'host-docker-failed'):
+                self.host.term(self.target, self.value, self.before_signal)
+        self.before_signal.assert_called_once_with()
+        self.assertEqual(self.docker.effects.count('kill'), 1)
+        self.assertEqual(self.docker.value['HostConfig']['RestartPolicy'], self.value['HostConfig']['RestartPolicy'])
 
 
 @unittest.skipUnless(sys.platform == 'linux', 'Linux process supervision required')

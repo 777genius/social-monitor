@@ -331,7 +331,7 @@ class XHost:
         host.command(host.compose(override) +
                           ['up', '--no-start', '--force-recreate', '--no-deps', '--no-build', '--pull', 'never', SERVICE])
 
-    def term(self, target, value):
+    def term(self, target, value, before_signal):
         require(WorkerHost(self.host).signal_ready(value), 'x-graceful-signal-unavailable')
         policy = dict(value['HostConfig']['RestartPolicy'])
         try:
@@ -340,6 +340,7 @@ class XHost:
             require(current['State']['Running'] and current['State']['StartedAt'] == value['State']['StartedAt']
                     and current['RestartCount'] == value['RestartCount']
                     and WorkerHost(self.host).signal_ready(current), 'x-stop-process-changed')
+            before_signal()
             self.host.docker('kill', '--signal', 'SIGTERM', target['id'])
         except Exception:
             self.restore_restart(target['id'], policy)

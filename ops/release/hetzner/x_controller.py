@@ -349,9 +349,12 @@ class XRelease:
                 if not rollback:
                     self.core.host.import_image(self.path('inbox', key + '-' + admission['ci_run_attempt'], '.tar'), admission)
                 retain_images(self.core, self.root, admission)
-                tx['phase'] = 'stop-intent'; atomic(path, tx)
+                def before_signal():
+                    tx['phase'] = 'stop-intent'; atomic(path, tx)
                 if target['running']:
-                    self.host.term(target, value)
+                    self.host.term(target, value, before_signal)
+                else:
+                    before_signal()
             if tx['phase'] == 'stop-intent':
                 # Never replay SIGTERM or invent drain completion after an unknown effect.
                 _, target, value = self.observe(admission, transitional=True)
