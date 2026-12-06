@@ -152,9 +152,9 @@ failure, timeout or unknown outcome. Validation refusals before reservation do
 not send or consume a request.
 The existing UTC day rollover resets both daily counters before the new day's
 first debit. No separate maintenance budget or retry loop is introduced.
-An attempt within ten seconds of UTC midnight is refused before reservation;
-if the UTC day changes after a committed reservation, it is refused before send
-and that reservation is retained.
+An attempt in the final ten seconds before UTC midnight is refused before
+reservation; if the UTC day changes after a committed reservation, it is refused
+before send and that reservation is retained.
 
 After identity proof, an auth-only compare-and-swap uses that post-debit snapshot
 to replace the session and known obsolete `423/locked` or `auth_failed` state.
