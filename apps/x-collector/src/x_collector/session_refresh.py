@@ -6,10 +6,6 @@ import json
 import sys
 
 from .account_limit_profiles import load_account_limit_profiles
-from .adaptive_account_limits import (
-    AdaptiveAccountLimitPolicy, adapt_account_pool_limits,
-    read_sqlite_account_limit_observations,
-)
 from .config import XCollectorSettings
 from .ports import Clock
 from .scweet_adapter import SystemClock, build_account_pool_limits
@@ -38,11 +34,7 @@ def main(
             file_path=settings.scweet_account_limits_file,
         )
         configured = build_account_pool_limits(settings=settings, account_limit_profiles=profiles)
-        limits = adapt_account_pool_limits(
-            configured, read_sqlite_account_limit_observations(settings.scweet_db_path, clock.now()),
-            AdaptiveAccountLimitPolicy(enabled=settings.scweet_adaptive_budget_enabled),
-        )
-        changed = refresh_configured_session(settings, limits, clock, arguments.username)
+        changed = refresh_configured_session(settings, configured, clock, arguments.username)
     except Exception:
         print(json.dumps({"result": "refused"}))
         return 2

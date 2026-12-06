@@ -68,7 +68,8 @@ def verified_identity(raw: bytes, expected_handle: str) -> str:
 
 
 def verify_candidate_identity(
-    candidate: Mapping[str, Any], *, before_request: Callable[[], None], proxy: Any = None,
+    candidate: Mapping[str, Any], *, before_request: Callable[[], None],
+    before_send: Callable[[], None], proxy: Any = None,
 ) -> str:
     """One read through Scweet's own cookie/header builder, with no retries.
 
@@ -96,6 +97,7 @@ def verify_candidate_identity(
         if type(curl_options) is not dict:
             raise refused()
         before_request()
+        before_send()
         remaining_ms = int((deadline - monotonic()) * 1000)
         if remaining_ms <= 0:
             raise refused()

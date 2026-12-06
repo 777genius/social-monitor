@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 import fcntl
 import json
 import logging
@@ -14,8 +14,9 @@ import stat
 from typing import Any, Callable, Iterator
 
 from .account_pool import AccountPoolLimits
+from .adaptive_account_limits import adapt_account_pool_limits, read_sqlite_account_limit_observations
 from .canary_account_inventory import (
-    account_candidates, account_identity, has_usable_auth_material,
+    COOKIE_CONTAINER_KEYS, account_candidates, account_identity, has_usable_auth_material,
 )
 from .config import XCollectorSettings
 from .ports import Clock
@@ -94,16 +95,28 @@ def _exclusive(path: Path) -> Iterator[Callable[[], None]]:
         local.release()
 
 
+def _decode_cookie_containers(account: dict[str, Any]) -> dict[str, Any]:
+    return {key: json.loads(value, object_pairs_hook=_unique)
+            if key in COOKIE_CONTAINER_KEYS and isinstance(value, str) else value
+            for key, value in account.items()}
+
+
 def _candidates(raw: bytes) -> dict[str, dict[str, Any]]:
     from Scweet.auth import normalize_account_record
 
     payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
     accounts, _, malformed = account_candidates(payload)
+    if malformed and isinstance(payload, dict):
+        # A single named SDK record may have its cookie map encoded as text.
+        accounts, _, malformed = account_candidates(_decode_cookie_containers(payload))
     if malformed or not 1 <= len(accounts) <= 64:
         raise refused()
     result = {}
     for mapping_key, account in accounts:
-        if not isinstance(account, dict) or not has_usable_auth_material(account):
+        if not isinstance(account, dict):
+            raise refused()
+        account = _decode_cookie_containers(account)
+        if not has_usable_auth_material(account):
             raise refused()
         identity = account_identity(account, mapping_key, "")
         if identity is None or not identity.startswith("username:"):
@@ -138,11 +151,10 @@ def _session(record: dict[str, Any]) -> dict[str, str] | None:
 
 
 def _allow_verification(
-    old: dict[str, Any], limits: AccountPoolLimits, clock: Clock,
+    old: dict[str, Any], limits: AccountPoolLimits, now: datetime,
 ) -> tuple[datetime, int]:
     require_idle(old)
     auth_recovery(old)
-    now = clock.now()
     if now.tzinfo is None:
         raise refused()
     now = now.astimezone(UTC)
@@ -211,20 +223,41 @@ def refresh_configured_session(
             if candidate_session == _session(old) and not recovering:
                 return False
             candidate["username"] = old["username"]
-            proxy = old.get("proxy_json") or settings.scweet_proxy
-            verification = dict(candidate, **candidate_session)
+            verification = dict(candidate, **candidate_session, proxy_json=old.get("proxy_json"))
             def validate_custody() -> None:
-                validate_lock()
                 if _source(source_path) != raw:
                     raise refused()
+                validate_lock()
+            debit_day = None
             def before_request() -> None:
-                nonlocal snapshot
-                now, request_limit = _allow_verification(snapshot.fields, limits, clock)
+                nonlocal snapshot, debit_day
+                now = clock.now()
+                if now.tzinfo is None:
+                    raise refused()
+                now = now.astimezone(UTC)
+                # The whole transfer is bounded to ten seconds. Do not admit
+                # an attempt whose send window straddles UTC daily rollover.
+                if (now + timedelta(seconds=10)).date() != now.date():
+                    raise refused()
+                effective = limits
+                if settings.scweet_adaptive_budget_enabled:
+                    effective = adapt_account_pool_limits(limits, read_sqlite_account_limit_observations(
+                        str(path), now, strict=True,
+                    ))
+                now, request_limit = _allow_verification(snapshot.fields, effective, now)
                 snapshot = debit_verification_request(
                     path, snapshot, now=now, request_limit=request_limit,
                     validate_custody=validate_custody,
                 )
-            verify_candidate_identity(verification, before_request=before_request, proxy=proxy)
+                debit_day = now.date()
+            def before_send() -> None:
+                sent = clock.now()
+                if sent.tzinfo is None or sent.astimezone(UTC).date() != debit_day:
+                    raise refused()
+            verify_candidate_identity(
+                verification, before_request=before_request, before_send=before_send,
+                proxy=settings.scweet_proxy,
+            )
             updates = [VerifiedSessionUpdate(snapshot, candidate_session)]
             replace_verified_sessions(path, updates, validate_custody=validate_custody)
             LOGGER.info("Verified X session maintenance completed accounts=1")

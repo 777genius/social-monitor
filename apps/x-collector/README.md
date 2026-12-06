@@ -122,6 +122,12 @@ not start collection, log in, solve a challenge or onboard a new account. Input
 credentials belong only in the existing protected operator file, never chat or
 command arguments. A safe JSON receipt reports `updated`, `unchanged` or
 `refused` (exit 2); it does not print session material or provider responses.
+Adaptive observations are read under that run lock immediately before the
+reservation, and a SQLite read failure refuses verification. Disabled adaptive
+budgeting uses configured limits without reading observations. Startup may reuse
+a configured database symlink after checking its resolved target; maintenance
+requires the database path itself to be a regular file. Do not unlink or replace
+the run-lock file while a collector or maintenance invocation is active.
 
 The canonical actual SDK session includes the entire cookie jar and effective
 default bearer. Unchanged healthy material is idempotent without HTTP. Stale
@@ -146,6 +152,9 @@ failure, timeout or unknown outcome. Validation refusals before reservation do
 not send or consume a request.
 The existing UTC day rollover resets both daily counters before the new day's
 first debit. No separate maintenance budget or retry loop is introduced.
+An attempt within ten seconds of UTC midnight is refused before reservation;
+if the UTC day changes after a committed reservation, it is refused before send
+and that reservation is retained.
 
 After identity proof, an auth-only compare-and-swap uses that post-debit snapshot
 to replace the session and known obsolete `423/locked` or `auth_failed` state.

@@ -42,14 +42,27 @@ def update(snapshot):
     })
 
 
-def test_cas_rolls_back_first_rotation_when_second_snapshot_changed(tmp_path):
+def test_cas_rolls_back_first_rotation_when_second_snapshot_changed(tmp_path, monkeypatch):
+    import x_collector.sqlite_verified_session_repository as repository
     path = fixture(tmp_path, 2)
-    snapshots = read_accounts(path)
+    by_name = {snapshot.fields["username"]: snapshot for snapshot in read_accounts(path)}
+    snapshots = [by_name["fixture_0"], by_name["fixture_1"]]
     with sqlite3.connect(path) as connection:
         connection.execute("UPDATE accounts SET daily_tweets=25 WHERE username='fixture_1'")
     before = rows(path)
+    outcomes = []
+    compare_and_swap = repository._compare_and_swap
+    def observed_cas(connection, old, fields):
+        try:
+            compare_and_swap(connection, old, fields)
+        except XCollectorAuthError:
+            outcomes.append((old["username"], "refused"))
+            raise
+        outcomes.append((old["username"], "written"))
+    monkeypatch.setattr(repository, "_compare_and_swap", observed_cas)
     with pytest.raises(XCollectorAuthError):
         replace_verified_sessions(path, [update(s) for s in snapshots])
+    assert outcomes == [("fixture_0", "written"), ("fixture_1", "refused")]
     assert rows(path) == before
 
 

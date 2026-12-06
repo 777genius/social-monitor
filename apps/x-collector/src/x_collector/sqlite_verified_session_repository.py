@@ -33,12 +33,15 @@ def database_identity(path: Path) -> tuple[int, int]:
 
 def has_existing_accounts(path: Path) -> bool:
     """Startup metadata only: never read a candidate or perform auth HTTP."""
-    if path.is_symlink():
-        raise refused()
     if not path.exists():
+        if path.is_symlink():
+            raise refused()
         return False
-    identity = database_identity(path)
-    connection = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)
+    # Ordinary SDK startup accepts a configured alias. Maintenance continues
+    # to use database_identity(path), which refuses symlinks independently.
+    target = path.resolve(strict=True)
+    identity = database_identity(target)
+    connection = sqlite3.connect(target.as_uri() + "?mode=ro", uri=True, timeout=1)
     try:
         connection.execute("PRAGMA query_only=ON")
         connection.execute("PRAGMA trusted_schema=OFF")
@@ -47,7 +50,7 @@ def has_existing_accounts(path: Path) -> bool:
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='accounts'",
         ).fetchone()
         present = table is not None and connection.execute("SELECT 1 FROM accounts LIMIT 1").fetchone() is not None
-        if database_identity(path) != identity:
+        if path.resolve(strict=True) != target or database_identity(target) != identity:
             raise refused()
         return present
     finally:
