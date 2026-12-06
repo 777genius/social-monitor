@@ -33,7 +33,8 @@ if a[:2]==['image','inspect']:
  if '.Id' in template: value='sha256:'+'b'*64
  elif '.Descriptor' in template:
   value=json.dumps({'digest':'sha256:'+('c' if mode=='digest' else 'b')*64,
-    'mediaType':'application/vnd.oci.image.'+('index' if mode=='index' else 'manifest')+'.v1+json'})
+    'mediaType':'application/vnd.docker.distribution.manifest.v2+json' if mode=='docker_manifest'
+      else 'application/vnd.oci.image.'+('index' if mode=='index' else 'manifest')+'.v1+json'})
  elif '.Os' in template: value='linux/arm64' if mode=='platform' else 'linux/amd64'
  else: value='c'*40 if mode=='revision' else os.environ['GITHUB_SHA']
  print(value); sys.exit(0)
@@ -70,7 +71,7 @@ sys.exit(9)
         self.assertNotEqual(code,0); self.assertIsNone(data); self.assertNotIn('save -o',calls)
 
     def test_rejects_store_platform_and_manifest_mismatch(self):
-        for mode in ('docker28', 'legacy_store', 'digest', 'index', 'platform'):
+        for mode in ('docker28', 'legacy_store', 'digest', 'index', 'docker_manifest', 'platform'):
             with self.subTest(mode=mode):
                 code,data,calls=self.run_candidate(mode)
                 self.assertNotEqual(code,0); self.assertIsNone(data); self.assertNotIn('save -o',calls)

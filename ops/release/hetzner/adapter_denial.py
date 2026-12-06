@@ -8,7 +8,7 @@ VERBS = frozenset(('preflight', 'postgres-identity', 'database', 'backup', 'prob
     'release-evidence', 'frontend-authority', 'backend-release-evidence',
     'cohort-frontend-authority', 'cohort-backend-release-evidence',
     'migration-restore-proof', 'worker-capability', 'worker-drain', 'worker-probe',
-    'cohort-worker-probe-v1'))
+    'cohort-worker-probe-v1', 'x-release-evidence'))
 # Deliberately small diagnostic vocabulary. Other typed refusals stay generic.
 CODES = frozenset((GENERIC, 'operator-command-status', 'operator-command-deadline',
     'operator-command-output', 'operator-command-failed', 'operator-not-current-main',

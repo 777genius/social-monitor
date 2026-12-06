@@ -83,7 +83,7 @@ export async function checksum(path: string, limit: number): Promise<{ digest: s
     return { digest: 'sha256:' + hash.digest('hex'), bytes };
   } finally { await handle.close(); }
 }
-async function download(artifact: { id: string; bytes: number; digest: string }, target: string, env: NodeJS.ProcessEnv): Promise<void> {
+export async function download(artifact: { id: string; bytes: number; digest: string }, target: string, env: NodeJS.ProcessEnv): Promise<void> {
   const file = await open(target, F.O_WRONLY | F.O_CREAT | F.O_EXCL | F.O_NOFOLLOW, 0o600);
   const child = spawn('/usr/bin/gh', ['api', '--hostname', 'github.com', '--method', 'GET',
     '-H', 'Accept: application/vnd.github+json', '-H', 'X-GitHub-Api-Version: 2022-11-28',
