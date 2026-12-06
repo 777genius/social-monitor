@@ -227,7 +227,7 @@ class FiniteProfileClosure(unittest.TestCase):
     def test_bootstrap_inventory_contains_every_new_production_profile_module(self):
         # Omitting one module would leave a fresh root-owned installation unable
         # to import its controller/adapter. No installer effect is executed.
-        names = {'exact_transition_profiles.py', 'exact_d5_target_policy.py', 'exact_d5_target_runtime.py',
+        names = {'adapter_denial.py', 'exact_transition_profiles.py', 'exact_d5_target_policy.py', 'exact_d5_target_runtime.py',
                  'exact_d5_target_publications.py', 'exact_d5_target_rollback.py'}
         self.assertTrue(names.issubset(install.BASE_FILES))
         self.assertEqual(len(install.BASE_FILES), len(set(install.BASE_FILES)))

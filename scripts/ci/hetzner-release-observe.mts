@@ -7,6 +7,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { ClientError, command, runnerConfig, sshTransport, validateManifest } from './hetzner-release-client.mjs';
 import type { MigrationRecoveryAction } from './hetzner-release-migration.mts';
+import type { AdapterFailure } from './hetzner-release-host-denials.mts';
 import type { Manifest, Transport, TransportResult } from './hetzner-release-client.mjs';
 import type { Authority, FrontendAuthority, Get, Trigger } from './hetzner-release-authority.mjs';
 
@@ -363,6 +364,10 @@ export function safePreflightDiagnostic(action: string | undefined, error: unkno
   return action === 'preflight' && error instanceof ClientError && allowed.has(error.code) ? error.code : undefined;
 }
 const HOST_DENIALS = new Set(D.HOST_DENIAL_CODES);
+class HostAdapterError extends A.AuthorityError {
+  readonly detail: AdapterFailure;
+  constructor(detail: AdapterFailure) { super('host-host-adapter-failed'); this.detail = detail; }
+}
 class CohortUnstartedError extends A.AuthorityError {
   readonly activationDenial: string | undefined;
   constructor(denial: string | undefined) {
@@ -383,18 +388,23 @@ const RELEASE_DIAGNOSTICS = new Set(['migration-reconciliation-required', 'migra
   'frontend-artifact-identity', 'frontend-artifact-binding', 'frontend-artifact-digest',
   ...[...HOST_DENIALS].map(code => `host-${code}`), ...[...SSH_DIAGNOSTICS].map(code => `ssh-${code}`)]);
 /** Public receipt fields are finite constants; never copy error messages, causes or transport bodies. */
-export function safeReleaseFailure(step: string, error: unknown): { step: string; diagnostic: string; activation_denial?: string } {
+export function safeReleaseFailure(step: string, error: unknown): { step: string; diagnostic: string; activation_denial?: string; adapter_failure?: AdapterFailure } {
   const code = error instanceof A.AuthorityError || error instanceof ClientError ? error.code : undefined;
+  const detail = error instanceof HostAdapterError ? D.adapterFailure(error.detail) : undefined;
   return { step: RELEASE_STEPS.has(step) ? step : 'unknown',
     diagnostic: typeof code === 'string' && RELEASE_DIAGNOSTICS.has(code) ? code : 'unknown',
     ...(error instanceof CohortUnstartedError && error.activationDenial && HOST_DENIALS.has(error.activationDenial)
-      ? { activation_denial: error.activationDenial } : {}) };
+      ? { activation_denial: error.activationDenial } : {}),
+    ...(detail ? { adapter_failure: detail } : {}) };
 }
 function requireHostResponse(response: TransportResult, fallback: string): void {
   if (response.code === 0 && Buffer.isBuffer(response.stdout)) return;
   if (response.code === 255 && response.diagnostic && SSH_DIAGNOSTICS.has(response.diagnostic))
     throw new ClientError(`ssh-${response.diagnostic}`);
-  const denial = cohortHostDenial(response);
+  const envelope = D.hostDenial(response);
+  const denial = envelope?.denied;
+  const detail = envelope?.adapter_failure;
+  if (detail) throw new HostAdapterError(detail);
   throw new A.AuthorityError(denial && HOST_DENIALS.has(denial) ? `host-${denial}` : fallback);
 }
 export async function observeReadonly(transport: Transport): Promise<Observation> {
@@ -634,12 +644,7 @@ export function cohortReceipt(input: unknown, sha: string, run: string, outcome:
 }
 
 function cohortHostDenial(response: { code: number; stdout: Buffer }): string | undefined {
-  if (response.code !== 1 || !Buffer.isBuffer(response.stdout)) return undefined;
-  try {
-    const value = A.exact(A.parseJson(response.stdout, 4096), ['denied']);
-    return typeof value.denied === 'string' && /^[a-z][a-z0-9-]{0,127}$/u.test(value.denied)
-      ? value.denied : undefined;
-  } catch { return undefined; }
+  return D.hostDenial(response)?.denied;
 }
 /** Resume a previously begun rollback; an absent transaction is never a rollback receipt. */
 export async function recoverCohort(transport: Transport, sha: string, run: string,
@@ -723,6 +728,8 @@ export async function activateCohort(frontend: FrontendAuthority, backend: Manif
     throw new A.AuthorityError('cohort-activation-timeout');
   } catch (error) {
     if (!activationCalls) throw error;
+    // Recovery owns the outcome and may change the current step. Its replacement
+    // errors intentionally omit adapter context from the original operation.
     try { onStep('cohort-rollback'); await recoverCohort(transport, sha, run, pause); }
     catch (recoveryError) {
       if (firstActivationDenial !== undefined && recoveryError instanceof A.AuthorityError &&

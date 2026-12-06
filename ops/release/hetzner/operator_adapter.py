@@ -12,7 +12,8 @@ import time
 INSTALL = Path('/opt/social-monitor-release')
 MODULES = ('contract', 'evidence', 'prisma_history', 'operator_adapter', 'operator_config', 'operator_github',
            'operator_backup', 'operator_database', 'operator_probe', 'worker_host', 'frontend_authority',
-           'operator_restore', 'exact_migration_policy', 'exact_d5_target_policy', 'exact_d5_target_runtime')
+           'operator_restore', 'exact_migration_policy', 'exact_d5_target_policy', 'exact_d5_target_runtime',
+           'adapter_denial')
 
 # Only the fixed installed code directory enters the isolated interpreter path.
 # Normal test imports use the canonical worktree modules; ignored copies never load.
@@ -48,6 +49,7 @@ if __name__ == '__main__':
 
 from contract import DIGEST, RUN, SHA, MACHINE, Denied, canonical, require, trusted
 from operator_config import ENV, EXECUTABLES, decode, exact, load, match, private_bytes
+from adapter_denial import failure
 import operator_backup
 import operator_database
 import operator_github
@@ -207,6 +209,7 @@ def read_request(stream):
 
 
 def main():
+    verb = None
     try:
         require(len(sys.argv) == 2, 'operator-arguments')
         verb = sys.argv[1]
@@ -218,8 +221,9 @@ def main():
         config = load()
         sys.stdout.buffer.write(dispatch(verb, binding, config, runner))
         return 0
-    except Exception:
+    except Exception as error:
         # Never expose config, tokens, SQL, provider bodies, manifest or exceptions.
+        sys.stdout.buffer.write(failure(verb, error))
         sys.stderr.write('operator-denied\n')
         return 1
 
