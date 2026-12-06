@@ -19,7 +19,7 @@ export const HOST_DENIAL_CODES: readonly string[] = parsed;
 export const ADAPTER_FAILURE_VERBS = ['preflight', 'postgres-identity', 'database', 'backup', 'probe',
   'release-evidence', 'frontend-authority', 'backend-release-evidence', 'cohort-frontend-authority',
   'cohort-backend-release-evidence', 'migration-restore-proof', 'worker-capability', 'worker-drain',
-  'worker-probe', 'cohort-worker-probe-v1'] as const;
+  'worker-probe', 'cohort-worker-probe-v1', 'x-release-evidence'] as const;
 export const ADAPTER_FAILURE_CODES = ['operator-denied', 'operator-command-status', 'operator-command-deadline',
   'operator-command-output', 'operator-command-failed', 'operator-not-current-main', 'operator-ci-run',
   'operator-ci-job', 'operator-ci-incomplete-jobs', 'operator-reviewed-delta', 'operator-package-build-contract',

@@ -110,7 +110,8 @@ def migration_layer(tar, members, name, diff, compressed, files, root, budget, a
                 if path.rsplit('/', 1)[-1].startswith('.wh.'):
                     require(item.isfile() and item.size == 0, 'migration-whiteout')
                     continue
-                if path == root or path.startswith(root + '/') or root.startswith(path + '/'):
+                if any(path == r or path.startswith(r + '/') or r.startswith(path + '/')
+                       for r in ((root,) if isinstance(root, str) else root)):
                     require(item.isfile() or item.isdir(), 'migration-link-forbidden')
                     # An ancestor replaced by a file masks the entire migration subtree.
                     if not item.isdir():
@@ -126,7 +127,7 @@ def migration_layer(tar, members, name, diff, compressed, files, root, budget, a
                         'file', hash_stream(inner.extractfile(item), budget)[7:])
 
 
-def _inspect_archive(path, archive_digest, image_id, sha, ci_run, migration_root):
+def inspect_image(path, archive_digest, image_id, sha, ci_run, roots):
     budget = Budget()
     with path.open('rb') as stream:
         require(hash_stream(stream, budget) == archive_digest, 'archive-digest')
@@ -195,24 +196,31 @@ def _inspect_archive(path, archive_digest, image_id, sha, ci_run, migration_root
         if graph['kind'] == 'classic-config':
             graph['layers'] = [{'digest': d, 'mediaType': LAYER, 'size': members[n].size}
                                for n, d in zip(layers, diffs)]
-        files, aliases, root = {}, set(), migration_root.strip('/')
+        files, aliases = {}, set()
+        root = roots.strip('/') if isinstance(roots, str) else tuple(r.strip('/') for r in roots)
         for name, diff, zipped in zip(layers, diffs, compressed):
             migration_layer(tar, members, name, diff, zipped, files, root, budget, aliases)
-        migrations = []
-        for name, (kind, checksum) in sorted(files.items()):
-            if not name.startswith(root + '/'):
-                continue
-            relative = name[len(root) + 1:]
-            if kind == 'dir':
-                require('/' not in relative and re.fullmatch(r'[0-9]{14}_[a-z0-9_]+', relative), 'migration-layout')
-            elif relative != 'migration_lock.toml':
-                parts = relative.split('/')
-                require(len(parts) == 2 and parts[1] == 'migration.sql'
-                        and re.fullmatch(r'[0-9]{14}_[a-z0-9_]+', parts[0]), 'migration-layout')
-                migrations.append({'name': parts[0], 'checksum': checksum})
-        require(migrations and all(any(m['name'] == n[len(root)+1:] for m in migrations)
-                for n, v in files.items() if n.startswith(root + '/') and v[0] == 'dir'), 'migration-layout')
-        return {'migrations': migrations, 'image_graph': graph}
+        return config, files, graph
+
+
+def _inspect_archive(path, archive_digest, image_id, sha, ci_run, migration_root):
+    _, files, graph = inspect_image(path, archive_digest, image_id, sha, ci_run, migration_root)
+    root = migration_root.strip('/')
+    migrations = []
+    for name, (kind, checksum) in sorted(files.items()):
+        if not name.startswith(root + '/'):
+            continue
+        relative = name[len(root) + 1:]
+        if kind == 'dir':
+            require('/' not in relative and re.fullmatch(r'[0-9]{14}_[a-z0-9_]+', relative), 'migration-layout')
+        elif relative != 'migration_lock.toml':
+            parts = relative.split('/')
+            require(len(parts) == 2 and parts[1] == 'migration.sql'
+                    and re.fullmatch(r'[0-9]{14}_[a-z0-9_]+', parts[0]), 'migration-layout')
+            migrations.append({'name': parts[0], 'checksum': checksum})
+    require(migrations and all(any(m['name'] == n[len(root)+1:] for m in migrations)
+            for n, v in files.items() if n.startswith(root + '/') and v[0] == 'dir'), 'migration-layout')
+    return {'migrations': migrations, 'image_graph': graph}
 
 
 def inspect_archive(path, archive_digest, image_id, sha, ci_run, migration_root):

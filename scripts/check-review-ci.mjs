@@ -84,6 +84,7 @@ export function releaseGateCiViolations(source, assets) {
     "sudo cp ops/deploy/reader-summary-publication-post-migration.sql /root/social-monitor-release-contract-tests/ops/deploy/",
     "sudo mkdir -p /root/social-monitor-release-contract-tests/ops/deploy/production-runtime",
     "sudo cp ops/deploy/production-runtime/compose.jev-child-init.yml /root/social-monitor-release-contract-tests/ops/deploy/production-runtime/",
+    "sudo cp ops/deploy/production-runtime/x-launch-guard.py /root/social-monitor-release-contract-tests/ops/deploy/production-runtime/",
     "sudo cp scripts/sql/reader-summary-publication-tenant-ownership.sql /root/social-monitor-release-contract-tests/scripts/sql/",
     "sudo cp -R \"$RELEASE_GATE_VENV\" /root/social-monitor-release-contract-tests/python",
     "sudo test -f /root/social-monitor-release-contract-tests/ops/ci/static-quality-root.sh",
@@ -136,7 +137,7 @@ export function hetznerReleaseCiViolations(source, scripts) {
   const fail = ["Static architecture and quality must run the exact unconditional Hetzner strict typecheck and native tests once after Node 24.22.3 and npm ci"];
   const expected = {
     "check:hetzner-release-typecheck": "tsc -p scripts/ci/tsconfig.hetzner-release.json",
-    "check:hetzner-release-tests": "node --experimental-strip-types --test scripts/ci/hetzner-release-client.test.mjs scripts/ci/hetzner-release-authority.test.mts scripts/ci/hetzner-release-observe.test.mts scripts/ci/hetzner-release-migration.test.mts scripts/ci/preliminary-web-admission.test.mts scripts/ci/hetzner-release-preflight.test.mts scripts/ci/hetzner-release-host-denials.test.mts scripts/ci/review-ci/release-workflow-contract.test.mts scripts/ci/review-ci/candidate-workflow-contract.test.mts scripts/ci/candidate-runtime.test.mts",
+    "check:hetzner-release-tests": "node --experimental-strip-types --test scripts/ci/hetzner-release-client.test.mjs scripts/ci/hetzner-x-release.test.mts scripts/ci/hetzner-release-authority.test.mts scripts/ci/hetzner-release-observe.test.mts scripts/ci/hetzner-release-migration.test.mts scripts/ci/preliminary-web-admission.test.mts scripts/ci/hetzner-release-preflight.test.mts scripts/ci/hetzner-release-host-denials.test.mts scripts/ci/review-ci/release-workflow-contract.test.mts scripts/ci/review-ci/candidate-workflow-contract.test.mts scripts/ci/candidate-runtime.test.mts",
     "check:hetzner-release-contract": "node --experimental-strip-types scripts/ci/check-hetzner-release-workflow.mts",
   };
   if (Object.entries(expected).some(([key, value]) => scripts?.[key] !== value)) return fail;
