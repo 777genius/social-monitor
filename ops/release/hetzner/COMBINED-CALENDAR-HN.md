@@ -18,8 +18,10 @@ After public review and exact current-main CI, a separately reviewed private Roo
 finalizer may bind freshly observed actual paired revisions/images, canonical
 receipts, final merged anchor and exact delta/path roster. A different deployed
 base requires new source qualification, not an override. Deliver only the coherent
-reviewed three-target policy through the normal controller updater, with explicit
+reviewed four-target policy through the normal controller updater, with explicit
 absent-before handling for the new module and existing cold/native/fence guards.
+The existing adapter update adds the profile to its custody roster while retaining
+the other installed adapter behavior.
 Do not copy main wholesale, manufacture proof, bypass current CI or infer deployed
 state from a merge. No app, native controller, X or edge effect runs in this module.
 
