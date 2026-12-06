@@ -137,8 +137,10 @@ establish that behavior for the running owner.
 After that image-specific qualification and explicit authorization of the root
 recovery action, hold the controller lock and exclusive native launch/run
 ownership, confirm idle leases and empty exec inventory, and recheck the exact
-recorded process. The operator may request SIGINT **once** against that exact
-container ID. Record the dispatch as a separate administrative recovery action;
+recorded process and confirm `HostConfig.RestartPolicy.Name` is `no` in the same
+inspection. Do not send SIGINT unless both checks pass. The operator may request
+SIGINT **once** against that exact container ID immediately after that check.
+Record the dispatch as a separate administrative recovery action;
 do not resend an uncertain SIGTERM or overwrite its intent. If SIGTERM had already
 entered the qualified handler, SIGINT is ignored by its one-shot shutdown guard.
 Do not use generic `docker stop`, forced termination or the legacy `hold` helper

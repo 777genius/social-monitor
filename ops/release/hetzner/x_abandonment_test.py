@@ -106,7 +106,7 @@ class XAbandonment(unittest.TestCase):
             with self.assertRaisesRegex(Denied, 'x-release-abandoned'):
                 self.engine.activate(self.key, rollback=rollback)
 
-    def test_unready_original_owner_can_abandon_for_a_fresh_repair_release(self):
+    def test_unready_owner_abandonment_closes_transaction_without_readiness(self):
         self.host.ready_state = False
         self.reconcile()
         self.host.ready.assert_not_called()
