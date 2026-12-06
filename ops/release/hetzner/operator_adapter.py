@@ -13,7 +13,7 @@ INSTALL = Path('/opt/social-monitor-release')
 MODULES = ('contract', 'evidence', 'prisma_history', 'operator_adapter', 'operator_config', 'operator_github',
            'operator_backup', 'operator_database', 'operator_probe', 'worker_host', 'frontend_authority',
            'operator_restore', 'exact_migration_policy', 'exact_d5_target_policy', 'exact_d5_target_runtime',
-           'adapter_denial')
+           'adapter_denial', 'hn823_release_profile')
 
 # Only the fixed installed code directory enters the isolated interpreter path.
 # Normal test imports use the canonical worktree modules; ignored copies never load.
