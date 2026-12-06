@@ -80,8 +80,11 @@ describe("private HN cohort HTTP durable user and read limiter boundary", () => 
     if (kind === "wrong-workspace") verify.mockResolvedValue({ tenantId: f.query.tenantId, workspaceId: randomUUID(), subject: actor, roles: ["viewer"] });
     if (kind === "no-reader-role") membership.mockResolvedValue({ source: "durable", roles: [] });
     const before = f.statements.length;
-    await post(kind === "missing-bearer" ? null : kind === "api-key" ? "smk_synthetic" : undefined).send(body()).expect(403);
+    await post(kind === "missing-bearer" ? null : kind === "api-key" ? "smk_test-secret" : undefined).send(body()).expect(403);
     expect(f.statements).toHaveLength(before); expect(rateLimit).not.toHaveBeenCalled(); expect(apiKey).not.toHaveBeenCalled();
+    if (kind === "api-key") {
+      expect(verify).not.toHaveBeenCalled(); expect(membership).not.toHaveBeenCalled();
+    }
   });
 
   it("rate limits before cohort SQL", async () => {
