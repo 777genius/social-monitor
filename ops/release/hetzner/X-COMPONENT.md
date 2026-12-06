@@ -4,13 +4,16 @@ This source adds a separate manual X route. The automatic app cohort still targe
 API, intelligence worker and frontend; X remains its required non-target.
 No source installation, host rights change or production action is included.
 
-The finite grammar is `x-receive`, `x-admit`, `x-activate`, `x-verify`,
+The finite grammar is `x-receive`, `x-admit`, `x-activate`, `x-recover`, `x-verify`,
 `x-rollback`, `x-receipt`, and explicit `x-session-refresh`. X-scoped ephemeral
 GitHub auth uses the existing credential lifecycle. There is no shell, arbitrary
 exec, account grant/reset, historical replay, migration or database restore verb.
 The manual workflow shares the existing production concurrency group/environment.
 
 The received bytes are the entire `x-collector-image-RUN-ATTEMPT` artifact ZIP.
+Staging paths include the attempt. A qualified rerun may replace an unadmitted
+selection; admission permanently binds one attempt to its SHA/run key. Repeated
+identical admission is idempotent, and later attempts cannot replace it.
 Independent host GitHub observations require successful current-main push CI,
 the complete existing job roster, repository/source/run/attempt identity,
 disabled legacy deployment, and the exact artifact digest and byte count.
@@ -49,12 +52,12 @@ resource configuration and static attachment options. Dynamic endpoint IDs and
 assigned addresses are excluded. Network drift is checked before stop, before
 start and on verification/rollback; no external-network boolean is inferred. Image default-environment parity is checked against the prior immutable image
 before admission, so a changed base-image environment fails before stopping X. The only
-Compose delta is that service's image field. Every other container and fenced
-unit stays bound to the original snapshot. The native launch lock is exclusive
+Compose delta is that service's image field. During cutover, every other container
+and fenced unit stays bound to the original snapshot. The native launch lock is exclusive
 during graceful stop and `compose up --no-start --force-recreate --no-deps`, with the existing persistent database run lock and
 every account idle/lease field checked. It downgrades to shared ownership before
-starting the image's native container guard. No forced termination or data restore
-is implemented. Interrupted create/start is observed by exact ID/image/time;
+starting the image's native container guard. Collector cutover uses graceful stop
+only and never restores data. Interrupted create/start is observed by exact ID/image/time;
 unknown journal phases and missing/unproved targets fail closed.
 
 Session refresh requires the qualified active receipt and a distinct explicit
@@ -62,9 +65,60 @@ intent. The exact foreground chain is host native guard, normal Docker exec,
 image native container guard, then the existing session-refresh CLI with one
 validated nonsecret handle. The application owns known-account checks, every
 lease, cooldown, effective budget, durable request debit, identity proof and CAS.
-A completed intent returns its stored result; an unknown intent blocks effects
-and is never retried. Activation and startup never invoke authentication.
+A completed intent returns its stored result. The application result is persisted
+before the follow-up readiness check; if that check fails, retrying the same intent
+only completes readiness qualification. An unknown intent blocks effects and is
+never retried. Activation and startup never invoke authentication.
 Native collection minimum-two eligibility and the Nov30 [00,04) denial remain.
+
+## Recovery, rollback and retained storage
+
+`recover` follows the existing journal's activation or rollback direction. It
+cannot begin an admitted-only release: `x-recover-unstarted` directs the operator
+to rerun `activate`, which provisions fresh CI authority. A persisted start intent
+whose container is still unstarted returns `x-start-unobserved`; recovery does
+not repeat that start. Use the existing rollback action for that interrupted
+activation. Rollback keeps a pending stop pending, and never reports success
+while the original process is still draining. Activation and rollback use
+separate immutable image overrides.
+
+The rollback window is deliberately bounded by the original non-target snapshot.
+An ordinary app release or other non-target change closes that window and yields
+`x-rollback-window-closed` before an X effect. It does not invalidate read-only
+verification or explicit refresh of the exact active X container: those operations
+check a fresh stable snapshot, the admitted database and runtime, and readiness.
+A subsequent X change requires a fresh qualified current-main release. This path
+does not authorize historical rollback across independently changed app state.
+
+The in-container refresh supervisor limits its application child to 45 seconds,
+terminates and reaps its own child on expiry, and returns `x-refresh-timeout`.
+This remains an unknown application outcome. The foreground launch guard stays
+alive until Docker exec exits; a stuck Docker transport is not declared quiescent
+by killing its client. No successful refresh receipt is synthesized on timeout.
+
+For an unknown refresh, a root operator may invoke the separately installed local
+entrypoint with the original SHA, CI run and refresh intent:
+
+```sh
+/opt/social-monitor-release-python/bin/python3 -I -B \
+  /opt/social-monitor-release/x_refresh_reconcile.py SHA CI_RUN INTENT
+```
+
+This operation is absent from the SSH release grammar. It holds the controller
+lock, checks other transaction fences and exact active-container authority, then
+requires exclusive native launch/run ownership, idle account leases and no Docker
+exec IDs. It preserves the original intent unchanged and writes an immutable
+`abandoned-unknown` disposition. That disposition releases the shared release
+fence; it proves no authentication result and never permits replay of that intent.
+An active or unobservable exec remains fenced. This is an explicit root-local
+reconciliation procedure, not a new permission for the release runner.
+
+X image retention uses its own `smrel-x-keep-` tags and durable ledger. Completed
+payload ZIP/TARs retire only after their terminal journal and receipt are durable.
+The current candidate/rollback images and unfinished transactions remain retained;
+container-used images and other release tags are protected. Admissions, journals
+and receipts remain available as historical evidence. Cleanup may be retried
+after completion without repeating cutover or refresh.
 
 ## Qualification and retained authority
 

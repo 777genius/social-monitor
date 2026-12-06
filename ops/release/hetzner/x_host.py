@@ -39,6 +39,73 @@ with grpc.insecure_channel('127.0.0.1:'+port) as channel:
 print(json.dumps({'ready':True}))
 '''
 
+# A host-side Docker timeout cannot terminate the in-container exec process.
+# This fixed supervisor owns the refresh child and reaps it before releasing
+# the foreground native launch guard. Timed-out effects remain non-replayable.
+REFRESH_SUPERVISOR = '''import ctypes,json,os,selectors,signal,subprocess,sys,time
+TIMEOUT_SECONDS = 45
+PR_SET_PDEATHSIG = 1
+supervisor_pid = os.getpid()
+libc = ctypes.CDLL(None,use_errno=True)
+libc.prctl.argtypes = [ctypes.c_int,ctypes.c_ulong,ctypes.c_ulong,ctypes.c_ulong,ctypes.c_ulong]
+libc.prctl.restype = ctypes.c_int
+def bind_parent():
+ # This single-threaded owner binds death before exec imports maintenance code.
+ # Recheck parent identity to close death-before-prctl as well as death-after.
+ if libc.prctl(PR_SET_PDEATHSIG,signal.SIGKILL,0,0,0) != 0 or os.getppid() != supervisor_pid:
+  os._exit(125)
+child = subprocess.Popen([sys.executable,'-m','x_collector.session_refresh',
+    '--username',sys.argv[1]],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
+    stderr=subprocess.DEVNULL,start_new_session=True,preexec_fn=bind_parent)
+data = bytearray()
+size = 0
+timed_out = False
+deadline = time.monotonic() + TIMEOUT_SECONDS
+try:
+ with selectors.DefaultSelector() as selector:
+  selector.register(child.stdout,selectors.EVENT_READ)
+  while selector.get_map():
+   remaining = deadline - time.monotonic()
+   if remaining <= 0:
+    timed_out = True
+    break
+   for key,_ in selector.select(remaining):
+    chunk = os.read(key.fd,1024)
+    if not chunk:
+     selector.unregister(key.fileobj)
+     continue
+    size += len(chunk)
+    if size <= 1024:
+     data.extend(chunk)
+  if not timed_out:
+   try:
+    child.wait(timeout=max(0,deadline-time.monotonic()))
+   except subprocess.TimeoutExpired:
+    timed_out = True
+finally:
+ if timed_out or child.poll() is None:
+  try:
+   os.killpg(child.pid,signal.SIGKILL)
+  except ProcessLookupError:
+   pass
+ child.wait()
+ child.stdout.close()
+if timed_out:
+ print(json.dumps({'result':'timeout'}))
+ sys.exit(3)
+try:
+ value = json.loads(data) if size <= 1024 else None
+ if value not in ({'result':'updated'},{'result':'unchanged'},{'result':'refused'}):
+  raise ValueError()
+ if child.returncode not in (0,2) or (child.returncode == 2) != (value['result'] == 'refused'):
+  raise ValueError()
+except ValueError:
+ print(json.dumps({'result':'unknown'}))
+ sys.exit(3)
+print(json.dumps(value))
+sys.exit(child.returncode)
+'''
+
 
 def native_guard():
     path = guard_source()
@@ -107,6 +174,10 @@ class XHost:
 
     def compose_fingerprint(self):
         host, checksum = self.composition()
+        return self.captured_fingerprint(host, checksum)
+
+    @staticmethod
+    def captured_fingerprint(host, checksum):
         require(set(host.model().get('services', {})) == {SERVICE}, 'x-model-scope')
         observed = host.compose_fingerprint()
         require(observed == host.c['baseline_model_sha256'], 'x-qualified-model-changed')
@@ -185,7 +256,8 @@ class XHost:
         require(files[:len(roots)] == roots and len(files) == len(roots) + 1, 'x-compose-roots')
         if len(files) > len(roots):
             path = Path(files[-1])
-            require(path.parent == self.root / 'overrides' and re.fullmatch(KEY + r'\.json', path.name), 'x-overlay-root')
+            require(path.parent == self.root / 'overrides'
+                    and re.fullmatch(KEY + r'(?:-rollback)?\.json', path.name), 'x-overlay-root')
             model = read_json(trusted(path))
             require(model == {'services': {SERVICE: {'image': value['Image']}}}, 'x-overlay-scope')
 
@@ -246,26 +318,41 @@ class XHost:
                 os.close(fd)
 
     def create(self, image, override, compose_hash):
-        atomic(override, {'services': {SERVICE: {'image': image}}})
-        host, _ = self.composition()
+        atomic(override, {'services': {SERVICE: {'image': image}}}, immutable=True)
+        host, checksum = self.composition()
         before, after = host.model(), host.model(override)
         require(SERVICE in before['services'] and after['services'][SERVICE].get('image') == image,
                 'x-compose-missing')
         after['services'][SERVICE].pop('image', None)
         original = before['services'][SERVICE].pop('image', None)
-        require(before == after and self.compose_fingerprint() == compose_hash, 'x-compose-scope')
+        require(before == after and self.captured_fingerprint(host, checksum) == compose_hash,
+                'x-compose-scope')
         require(original is not None, 'x-compose-image')
         host.command(host.compose(override) +
                           ['up', '--no-start', '--force-recreate', '--no-deps', '--no-build', '--pull', 'never', SERVICE])
 
     def term(self, target, value):
         require(WorkerHost(self.host).signal_ready(value), 'x-graceful-signal-unavailable')
-        self.host.docker('update', '--restart=no', target['id'])
-        current = self.inspect(target)
-        require(current['State']['Running'] and current['State']['StartedAt'] == value['State']['StartedAt']
-                and current['RestartCount'] == value['RestartCount']
-                and WorkerHost(self.host).signal_ready(current), 'x-stop-process-changed')
-        self.host.docker('kill', '--signal', 'SIGTERM', target['id'])
+        policy = dict(value['HostConfig']['RestartPolicy'])
+        try:
+            self.host.docker('update', '--restart=no', target['id'])
+            current = self.inspect(target)
+            require(current['State']['Running'] and current['State']['StartedAt'] == value['State']['StartedAt']
+                    and current['RestartCount'] == value['RestartCount']
+                    and WorkerHost(self.host).signal_ready(current), 'x-stop-process-changed')
+            self.host.docker('kill', '--signal', 'SIGTERM', target['id'])
+        except Exception:
+            self.restore_restart(target['id'], policy)
+            raise
+
+    def restore_restart(self, target_id, policy):
+        require(isinstance(target_id, str) and re.fullmatch(r'[0-9a-f]{64}', target_id),
+                'x-stop-target-drift')
+        records = json.loads(self.host.docker('inspect', target_id))
+        require(isinstance(records, list) and len(records) == 1
+                and records[0].get('Id') == target_id, 'x-stop-target-drift')
+        self.inspect({'id': target_id, 'image': records[0]['Image']})
+        WorkerHost(self.host).restart(target_id, policy)
 
     def restart_policy(self, target, policy):
         WorkerHost(self.host).restart(target['id'], policy)
@@ -290,7 +377,7 @@ class XHost:
 
     def refresh(self, target, username):
         require(re.fullmatch(r'[A-Za-z0-9_]{1,15}', username), 'x-refresh-handle')
-        argv = self.guarded(target, ['python', '-m', 'x_collector.session_refresh', '--username', username])
+        argv = self.guarded(target, ['python', '-c', REFRESH_SUPERVISOR, username])
         # The foreground native guard owns the lock until Docker exec exits. Do not
         # kill that owner on a transport observation deadline; the CLI bounds its HTTP.
         with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -301,8 +388,13 @@ class XHost:
                 if size <= 1024:
                     data.extend(chunk)
             status = child.wait()
-        require(size <= 1024 and status in (0, 2), 'x-refresh-unknown')
-        value = json.loads(data)
+        require(size <= 1024, 'x-refresh-unknown')
+        try:
+            value = json.loads(data)
+        except ValueError:
+            raise Denied('x-refresh-unknown') from None
+        require(not (status == 3 and value == {'result': 'timeout'}), 'x-refresh-timeout')
+        require(status in (0, 2), 'x-refresh-unknown')
         require(value in ({'result': 'updated'}, {'result': 'unchanged'}, {'result': 'refused'})
                 and (status == 2) == (value['result'] == 'refused'), 'x-refresh-unknown')
         return value['result']

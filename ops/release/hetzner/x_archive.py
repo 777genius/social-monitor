@@ -36,7 +36,22 @@ def image_environment_digest(value):
     return digest(sorted(value))
 
 
-def unpack(path, checksum, image, sha, run, attempt, destination):
+def publish_artifact(source, destination, checksum, reason, budget=None):
+    """Publish without replacement; a concurrent identical publication is idempotent."""
+    try:
+        os.link(source, destination)
+    except FileExistsError:
+        try:
+            fd = os.open(destination, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            raise Denied(reason) from None
+        with os.fdopen(fd, 'rb') as existing:
+            require(stat.S_ISREG(os.fstat(existing.fileno()).st_mode), reason)
+            require(hash_stream(existing, budget) == checksum, reason)
+    sync_dir(destination.parent)
+
+
+def unpack(path, checksum, image, sha, run, attempt, destination, scratch=None):
     budget = Budget()
     with path.open('rb') as stream:
         require(hash_stream(stream, budget) == checksum, 'x-artifact-digest')
@@ -57,7 +72,7 @@ def unpack(path, checksum, image, sha, run, attempt, destination):
         require(0 < entry.file_size <= LIMIT and entry.compress_size > 0
                 and entry.file_size <= max(65536, entry.compress_size * 100), 'x-artifact-expansion')
         require(shutil.disk_usage(path.parent).free >= entry.file_size + 2 * 1024**3, 'disk-space')
-        fd, name = tempfile.mkstemp(prefix='.x-image-', dir=path.parent)
+        fd, name = tempfile.mkstemp(prefix='.x-image-', dir=scratch or path.parent)
         try:
             total, hasher = 0, hashlib.sha256()
             with os.fdopen(fd, 'wb') as output, bundle.open(entry) as source:
@@ -85,12 +100,7 @@ def unpack(path, checksum, image, sha, run, attempt, destination):
             require(all(files.get(p, (None,))[0] == 'file' for p in expected), 'x-image-modules')
             guard_hash = hashlib.sha256(guard_source().read_bytes()).hexdigest()
             require(files[GUARD.lstrip('/')][1] == guard_hash, 'x-image-guard')
-            if destination.exists():
-                require(not destination.is_symlink(), 'x-tar-custody')
-                with destination.open('rb') as existing:
-                    require(hash_stream(existing, budget) == tar_hash, 'x-tar-custody')
-            else:
-                os.link(name, destination); sync_dir(destination.parent)
+            publish_artifact(name, destination, tar_hash, 'x-tar-custody', budget)
             return {'image_env_sha256': environment,
                     'image_graph': graph, 'tar_sha256': tar_hash, 'tar_bytes': total, 'sdk': SDK,
                     'source_files': {p: files[p][1] for p in expected}}
@@ -100,21 +110,28 @@ def unpack(path, checksum, image, sha, run, attempt, destination):
 
 def inspect_bundle(path, checksum, image, sha, run, attempt, destination):
     require(stat.S_ISREG(path.lstat().st_mode), 'x-artifact-regular')
+    # The parent owns inspection scratch so a killed parser cannot leave full image
+    # TARs behind. Published custody stays outside this disposable directory.
+    with tempfile.TemporaryDirectory(prefix='.x-inspect-', dir=destination.parent) as scratch:
+        try:
+            result = subprocess.run([sys.executable, '-I', '-B', str(Path(__file__).resolve()),
+                str(path), checksum, image, sha, run, attempt, str(destination), scratch],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=PROCESS_SECONDS,
+                env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}, check=False)
+        except subprocess.TimeoutExpired:
+            raise Denied('x-artifact-deadline') from None
     try:
-        result = subprocess.run([sys.executable, '-I', '-B', str(Path(__file__).resolve()),
-            str(path), checksum, image, sha, run, attempt, str(destination)],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=PROCESS_SECONDS,
-            env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}, check=False)
-    except subprocess.TimeoutExpired:
-        raise Denied('x-artifact-deadline') from None
-    answer = json.loads(result.stdout)
+        answer = json.loads(result.stdout)
+    except (ValueError, UnicodeDecodeError):
+        raise Denied('x-artifact-invalid') from None
+    require(isinstance(answer, dict), 'x-artifact-invalid')
     require(result.returncode == 0, answer.get('denied', 'x-artifact-invalid'))
     return answer
 
 
 if __name__ == '__main__':
     try:
-        answer = unpack(Path(sys.argv[1]), *sys.argv[2:7], Path(sys.argv[7]))
+        answer = unpack(Path(sys.argv[1]), *sys.argv[2:7], Path(sys.argv[7]), Path(sys.argv[8]))
         sys.stdout.buffer.write(canonical(answer))
     except Exception as error:
         sys.stdout.buffer.write(canonical({'denied': str(error) if isinstance(error, Denied)

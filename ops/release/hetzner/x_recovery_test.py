@@ -1,0 +1,215 @@
+"""Durable controller recovery with explicitly synthetic host/ownership boundaries.
+
+These portable tests execute the real journal, receipt and cohort-fence code.
+They do not qualify native locks, Docker, operating-system root or X sessions.
+"""
+import copy
+from contextlib import contextmanager
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from contract import Denied, GRAMMAR, atomic, digest, parse, read_json
+from controller import Controller
+from x_controller import XRelease, refresh_closed
+from x_host import SERVICE
+from x_test_support import ATTEMPT, NEW_ID, OLD, OLD_ID, RUN, SHA
+
+
+class SyntheticHost:
+    def __init__(self, admission, snapshot):
+        self.admission, self.non_targets = admission, snapshot
+        self.target = {'id': NEW_ID, 'image': admission['image_id'], 'running': True,
+                       'service': SERVICE, 'project': 'fixture-project'}
+        self.value = {'Id': NEW_ID, 'HostConfig': {'RestartPolicy': admission['restart_policy']},
+                      'ExecIDs': []}
+        self.ready_state = True
+        self.fail_ready_after_refresh = False
+        self.refresh_error = None
+        self.refresh_result = 'updated'
+        self.refresh_calls = []
+        self.ownership_calls = []
+        self.busy = False
+
+    def snapshot(self, complete=True):
+        return copy.deepcopy(self.non_targets), copy.deepcopy(self.target)
+
+    def inspect(self, target): return copy.deepcopy(self.value)
+    def roots(self, value): pass
+    def compose_fingerprint(self): return self.admission['compose_hash']
+    def runtime_policy(self, value): return self.admission['runtime_sha256']
+    def database(self, value): return self.admission['database']
+    def ready(self, target, image): return self.ready_state
+
+    @contextmanager
+    def ownership(self, database=None, exclusive=False):
+        self.ownership_calls.append((database, exclusive))
+        if self.busy:
+            raise Denied('fixture-ownership-busy')
+        yield
+
+    def refresh(self, target, username):
+        self.refresh_calls.append((target['id'], username))
+        if self.refresh_error:
+            raise self.refresh_error
+        if self.fail_ready_after_refresh:
+            self.ready_state = False
+        return self.refresh_result
+
+
+class XRecovery(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='TEST-x-recovery-')
+        self.addCleanup(self.temp.cleanup)
+        state = Path(self.temp.name)
+        self.core = Controller({'state': str(state), 'inbox': str(state / 'inbox')}, None)
+        self.engine = XRelease(self.core)
+        for family in ('admissions', 'transactions', 'receipts', 'refresh', 'refresh-reconciliations'):
+            (state / 'x' / family).mkdir(parents=True)
+        self.key, self.intent = SHA + '-' + RUN, '456'
+        self.snapshot = {'api': {'id': 'fixture-api'}, 'worker': {'id': 'fixture-worker'}}
+        self.admission = {'sha': SHA, 'ci_run_id': RUN, 'ci_run_attempt': ATTEMPT,
+            'image_id': 'sha256:' + 'a' * 64, 'previous_image_id': OLD,
+            'previous_container_id': OLD_ID, 'archive_sha256': 'sha256:' + 'c' * 64,
+            'database': {'relative': 'fixture.db', 'device': 1, 'inode': 2},
+            'runtime_sha256': 'sha256:' + 'e' * 64, 'snapshot_sha256': digest(self.snapshot),
+            'compose_hash': 'sha256:' + 'f' * 64,
+            'restart_policy': {'Name': 'unless-stopped', 'MaximumRetryCount': 0}}
+        self.tx = {'admission': self.admission, 'direction': 'activate', 'phase': 'finished',
+            'outcome': 'activated', 'origin_id': OLD_ID, 'created_id': NEW_ID, 'started_at_ns': 123456789}
+        receipt = {'schema': 'social-monitor-x-release-receipt-v1', **self.admission,
+            'admission_sha256': digest(self.admission), 'outcome': 'activated', 'scope': [SERVICE],
+            'container_id': NEW_ID, 'started_at_ns': 123456789, 'active_image_id': self.admission['image_id']}
+        atomic(self.engine.path('admissions', self.key), self.admission, immutable=True)
+        atomic(self.engine.path('transactions', self.key), self.tx)
+        atomic(self.engine.path('receipts', self.key), receipt, immutable=True)
+        self.host = SyntheticHost(self.admission, self.snapshot)
+        self.engine.host = self.host
+        self.refresh_path = self.engine.path('refresh', self.key + '-' + self.intent)
+        self.resolution_path = self.engine.path('refresh-reconciliations', self.key + '-' + self.intent)
+
+    def unknown_refresh(self):
+        self.host.refresh_error = Denied('x-refresh-timeout')
+        with self.assertRaisesRegex(Denied, 'x-refresh-timeout'):
+            self.engine.refresh(self.key, 'fixture_handle', self.intent)
+        self.host.refresh_error = None
+        self.assertEqual(read_json(self.refresh_path)['phase'], 'intent')
+        return self.refresh_path.read_bytes()
+
+    def test_refresh_result_survives_failed_readiness_and_retry_only_requalifies(self):
+        self.host.fail_ready_after_refresh = True
+        with self.assertRaisesRegex(Denied, 'x-not-qualified-active'):
+            self.engine.refresh(self.key, 'fixture_handle', self.intent)
+        stored = read_json(self.refresh_path)
+        self.assertEqual((stored['phase'], stored['result']), ('applied', 'updated'))
+        self.assertTrue(refresh_closed(self.refresh_path))
+        self.assertEqual(self.host.refresh_calls, [(NEW_ID, 'fixture_handle')])
+
+        self.host.ready_state = True
+        self.host.fail_ready_after_refresh = False
+        finished = self.engine.refresh(self.key, 'fixture_handle', self.intent)
+        self.assertEqual((finished['phase'], finished['result']), ('finished', 'updated'))
+        self.assertEqual(self.host.refresh_calls, [(NEW_ID, 'fixture_handle')])
+        self.assertEqual(self.engine.refresh(self.key, 'fixture_handle', self.intent), finished)
+        self.assertEqual(self.host.refresh_calls, [(NEW_ID, 'fixture_handle')])
+
+    def test_completed_intent_cannot_be_rebound_to_another_handle(self):
+        self.engine.refresh(self.key, 'fixture_handle', self.intent)
+        before = self.refresh_path.read_bytes()
+        with self.assertRaisesRegex(Denied, 'x-refresh-unknown'):
+            self.engine.refresh(self.key, 'another_fixture', self.intent)
+        self.assertEqual(self.refresh_path.read_bytes(), before)
+        self.assertEqual(self.host.refresh_calls, [(NEW_ID, 'fixture_handle')])
+
+    def test_unknown_result_fences_same_and_new_intents_and_unrelated_releases(self):
+        before = self.unknown_refresh()
+        self.assertFalse(refresh_closed(self.refresh_path))
+        for intent in (self.intent, '457'):
+            with self.subTest(intent=intent), self.assertRaisesRegex(Denied, 'x-refresh-unknown'):
+                self.engine.refresh(self.key, 'fixture_handle', intent)
+        with self.assertRaisesRegex(Denied, 'x-refresh-unknown'):
+            self.core.exclusive('cohort-' + 'f' * 40 + '-999')
+        self.assertEqual(self.refresh_path.read_bytes(), before)
+        self.assertEqual(self.host.refresh_calls, [(NEW_ID, 'fixture_handle')])
+
+    def test_reconciliation_requires_root_without_altering_unknown_intent(self):
+        before = self.unknown_refresh()
+        with patch('x_controller.os.geteuid', return_value=1000), \
+                self.assertRaisesRegex(Denied, 'x-reconciliation-root'):
+            self.engine.reconcile_refresh(self.key, self.intent)
+        self.assertEqual(self.refresh_path.read_bytes(), before)
+        self.assertFalse(self.resolution_path.exists())
+
+    def test_reconciliation_refuses_missing_and_active_exec_inventory(self):
+        before = self.unknown_refresh()
+        for execs in ('missing', ['fixture-active-exec'], 'unknown'):
+            self.host.value.pop('ExecIDs', None)
+            if execs != 'missing': self.host.value['ExecIDs'] = execs
+            with self.subTest(execs=execs), patch('x_controller.os.geteuid', return_value=0), \
+                    self.assertRaisesRegex(Denied, 'x-refresh-still-running'):
+                self.engine.reconcile_refresh(self.key, self.intent)
+            self.assertFalse(self.resolution_path.exists())
+            self.assertEqual(self.refresh_path.read_bytes(), before)
+        self.assertEqual(self.host.refresh_calls, [(NEW_ID, 'fixture_handle')])
+        self.assertTrue(all(exclusive and database == self.admission['database']
+                            for database, exclusive in self.host.ownership_calls[1:]))
+
+    def test_reconciliation_cannot_bypass_unavailable_native_ownership(self):
+        before = self.unknown_refresh()
+        self.host.busy = True
+        with patch('x_controller.os.geteuid', return_value=0), \
+                self.assertRaisesRegex(Denied, 'fixture-ownership-busy'):
+            self.engine.reconcile_refresh(self.key, self.intent)
+        self.assertEqual(self.refresh_path.read_bytes(), before)
+        self.assertFalse(self.resolution_path.exists())
+
+    def test_reconciliation_preserves_unknown_intent_and_never_authorizes_its_replay(self):
+        before = self.unknown_refresh()
+        with patch('x_controller.os.geteuid', return_value=0):
+            resolution = self.engine.reconcile_refresh(self.key, self.intent)
+            self.assertEqual(self.engine.reconcile_refresh(self.key, self.intent), resolution)
+        self.assertEqual(resolution['disposition'], 'abandoned-unknown')
+        self.assertEqual(resolution['intent_sha256'], digest(read_json(self.refresh_path)))
+        self.assertEqual(self.refresh_path.read_bytes(), before)
+        self.assertTrue(refresh_closed(self.refresh_path))
+        self.core.exclusive('cohort-' + 'f' * 40 + '-999')
+        with self.assertRaisesRegex(Denied, 'x-refresh-unknown'):
+            self.engine.refresh(self.key, 'fixture_handle', self.intent)
+        self.assertEqual(self.host.refresh_calls, [(NEW_ID, 'fixture_handle')])
+        self.assertEqual(self.refresh_path.read_bytes(), before)
+
+    def test_foreign_reconciliation_receipt_does_not_release_the_fence(self):
+        self.unknown_refresh()
+        with patch('x_controller.os.geteuid', return_value=0):
+            resolution = self.engine.reconcile_refresh(self.key, self.intent)
+        for change in ({'intent_sha256': 'sha256:' + '9' * 64}, {'container_id': OLD_ID},
+                       {'intent': '457'}, {'observed_at_ns': True}, {'disposition': 'updated'}):
+            atomic(self.resolution_path, {**resolution, **change})
+            with self.subTest(change=change), self.assertRaisesRegex(Denied, 'x-refresh-unknown'):
+                self.core.exclusive('cohort-' + 'f' * 40 + '-999')
+
+    def test_recover_follows_recorded_direction_and_rejects_missing_or_unknown_journals(self):
+        path = self.engine.path('transactions', self.key)
+        with patch.object(self.engine, 'activate', return_value={'phase': 'synthetic'}) as activate:
+            for direction, rollback in (('activate', False), ('rollback', True)):
+                atomic(path, {**self.tx, 'direction': direction})
+                self.assertEqual(self.engine.recover(self.key), {'phase': 'synthetic'})
+                activate.assert_called_with(self.key, rollback=rollback)
+            activate.reset_mock()
+            atomic(path, {**self.tx, 'direction': 'unknown'})
+            with self.assertRaisesRegex(Denied, 'x-journal-unknown'):
+                self.engine.recover(self.key)
+            path.unlink()
+            with self.assertRaisesRegex(Denied, 'x-recover-unstarted'):
+                self.engine.recover(self.key)
+            activate.assert_not_called()
+
+    def test_root_local_disposition_is_not_in_remote_command_grammar(self):
+        self.assertEqual(parse(f'x-recover {SHA} {RUN}'), ('x-recover', [SHA, RUN]))
+        self.assertFalse(any('reconcil' in verb for verb in GRAMMAR))
+        for verb in ('x-reconcile-refresh', 'x-refresh-reconcile', 'x-session-refresh-reconcile'):
+            with self.subTest(verb=verb), self.assertRaisesRegex(Denied, 'grammar'):
+                parse(f'{verb} {SHA} {RUN} {self.intent}')
+
+
+if __name__ == '__main__': unittest.main()

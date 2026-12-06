@@ -111,7 +111,7 @@ export function command(verb, args = []) {
     'cohort-receive-backend': [SHA, RUN, DIGEST, DIGEST, /^[1-9][0-9]{0,11}$/u],
     'x-receive': [SHA, RUN, RUN, DIGEST, DIGEST, /^[1-9][0-9]{0,11}$/u],
     'x-github-auth': [SHA, RUN], 'x-github-auth-clear': [SHA, RUN],
-    'x-admit': [SHA, RUN], 'x-activate': [SHA, RUN], 'x-verify': [SHA, RUN],
+    'x-admit': [SHA, RUN], 'x-activate': [SHA, RUN], 'x-recover': [SHA, RUN], 'x-verify': [SHA, RUN],
     'x-rollback': [SHA, RUN], 'x-receipt': [/^[0-9a-f]{40}-[1-9][0-9]{0,14}(?:-rollback)?$/u],
     'x-session-refresh': [SHA, RUN, /^[A-Za-z0-9_]{1,15}$/u, RUN],
     'backend-preflight': [], 'backend-receive': [SHA, RUN, DIGEST, DIGEST, /^[1-9][0-9]{0,11}$/u],

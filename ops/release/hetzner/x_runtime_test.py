@@ -106,7 +106,8 @@ class XRuntime(unittest.TestCase):
     def test_unknown_journal_and_non_target_drift_deny_before_effects(self):
         path = self.engine.path('transactions', self.key)
         atomic(path, {'admission': self.engine.admission(self.key), 'phase': 'unknown',
-                      'direction': 'activate', 'outcome': None})
+                      'direction': 'activate', 'outcome': None, 'origin_id': OLD_ID,
+                      'started_at_ns': 123456789})
         with self.assertRaisesRegex(Denied, 'x-journal-unknown'): self.engine.activate(self.key)
         self.assertEqual(self.docker.effects, [])
         path.unlink()
@@ -123,6 +124,58 @@ class XRuntime(unittest.TestCase):
         self.assertEqual(self.docker.value['Id'], OLD_ID)
         self.assertNotIn('kill', self.docker.effects); self.assertNotIn('create', self.docker.effects)
         self.assertEqual(self.db.read_bytes(), self.original_db)
+
+    def test_rollback_waits_for_original_stop_and_recover_keeps_direction(self):
+        self.docker.hold_stop = True
+        self.assertEqual(self.engine.activate(self.key)['phase'], 'draining')
+        self.assertEqual(self.engine.activate(self.key, rollback=True)['phase'], 'draining')
+        tx = read_json(self.engine.path('transactions', self.key))
+        self.assertEqual((tx['direction'], tx['phase']), ('rollback', 'stop-intent'))
+        self.assertFalse(self.engine.path('receipts', self.key + '-rollback').exists())
+        self.assertEqual(self.docker.effects.count('kill'), 1)
+        self.docker.hold_stop = False
+        self.docker.value['State'].update(Running=False, Status='exited', ExitCode=0)
+        self.assertEqual(self.engine.recover(self.key)['outcome'], 'rolled-back')
+        self.assertEqual(self.docker.effects.count('kill'), 1)
+
+    def test_journaled_candidate_cannot_be_substituted_before_rollback(self):
+        self.docker.fail_start_after_effect = True
+        with self.assertRaises(RuntimeError): self.engine.activate(self.key)
+        self.docker.value['Id'] = 'e' * 64
+        before = list(self.docker.effects)
+        with self.assertRaisesRegex(Denied, 'x-rollback-target-drift'):
+            self.engine.activate(self.key, rollback=True)
+        self.assertEqual(self.docker.effects, before)
+
+    def test_recover_never_starts_an_admitted_only_release_or_replays_start(self):
+        with self.assertRaisesRegex(Denied, 'x-recover-unstarted'): self.engine.recover(self.key)
+        original = self.docker.docker
+        def fail_before_start(*args):
+            if args[0] == 'start': raise RuntimeError('synthetic pre-start interruption')
+            return original(*args)
+        with patch.object(self.docker, 'docker', side_effect=fail_before_start):
+            with self.assertRaises(RuntimeError): self.engine.activate(self.key)
+        with self.assertRaisesRegex(Denied, 'x-start-unobserved'): self.engine.recover(self.key)
+        self.assertNotIn('start', self.docker.effects)
+        self.assertEqual(self.engine.activate(self.key, rollback=True)['outcome'], 'rolled-back')
+
+    def test_failed_stop_restores_original_restart_policy_without_claiming_drain(self):
+        self.docker.value['State']['ExitCode'] = 7
+        with self.assertRaisesRegex(Denied, 'x-graceful-stop-unproved'): self.engine.activate(self.key)
+        self.assertEqual(self.docker.value['HostConfig']['RestartPolicy'],
+                         self.engine.admission(self.key)['restart_policy'])
+        self.assertEqual(self.docker.effects.count('kill'), 1)
+        self.assertFalse(self.engine.path('receipts', self.key).exists())
+
+    def test_app_release_keeps_verification_but_explicitly_closes_old_rollback_window(self):
+        receipt = self.engine.activate(self.key)
+        self.docker.non_targets['api']['id'] = 'api-next-release'
+        self.assertEqual(self.engine.current(self.key)[2]['id'], receipt['container_id'])
+        self.assertEqual(self.engine.recover(self.key), receipt)
+        before = list(self.docker.effects)
+        with self.assertRaisesRegex(Denied, 'x-rollback-window-closed'):
+            self.engine.activate(self.key, rollback=True)
+        self.assertEqual(self.docker.effects, before)
 
     def test_network_resource_drift_denies_before_effects_and_wrong_candidate_never_starts(self):
         resource = copy.deepcopy(self.docker.network)

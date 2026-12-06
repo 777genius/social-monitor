@@ -1,0 +1,224 @@
+"""Exact-owner recovery and native disposable refresh supervision regressions."""
+import copy
+import io
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+from contract import Denied
+from x_host import REFRESH_SUPERVISOR, XHost
+import x_runtime_test
+from x_test_support import OLD
+
+
+@unittest.skipUnless(sys.platform == 'linux' and os.geteuid() == 0,
+                     'Linux root custody fixture required')
+class XHostRecovery(unittest.TestCase):
+    def setUp(self):
+        self.fixture = x_runtime_test.XRuntime()
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.tearDown)
+        self.engine, self.docker = self.fixture.engine, self.fixture.docker
+        self.key = self.fixture.key
+
+    def test_rollback_creation_failure_preserves_activation_override_and_owner(self):
+        self.engine.activate(self.key)
+        activation = self.engine.path('overrides', self.key)
+        original = activation.read_bytes()
+        rollback = self.engine.path('overrides', self.key + '-rollback')
+        command = self.docker.command
+
+        def fail_before_create(argv, data=None):
+            if 'up' in argv:
+                raise RuntimeError('synthetic failure before replacement')
+            return command(argv, data)
+
+        with patch.object(self.docker, 'command', side_effect=fail_before_create):
+            with self.assertRaisesRegex(RuntimeError, 'before replacement'):
+                self.engine.host.create(OLD, rollback, self.engine.admission(self.key)['compose_hash'])
+        self.assertEqual(activation.read_bytes(), original)
+        self.engine.host.roots(self.docker.value)
+        self.assertEqual(json.loads(rollback.read_text())['services']['social-x-collector']['image'], OLD)
+        with self.assertRaisesRegex(Denied, 'immutable-conflict'):
+            self.engine.host.create(OLD, activation, self.engine.admission(self.key)['compose_hash'])
+        self.assertEqual(activation.read_bytes(), original)
+
+    def test_create_qualifies_the_captured_composition_before_invoking_it(self):
+        actual = self.engine.host.composition()
+        drifted = (actual[0], 'sha256:' + 'f' * 64)
+        admission = self.engine.admission(self.key)
+        with patch.object(self.engine.host, 'composition', side_effect=[drifted, actual]):
+            with self.assertRaisesRegex(Denied, 'x-component-config-changed'):
+                self.engine.host.create(admission['image_id'], self.engine.path('overrides', self.key),
+                                        admission['compose_hash'])
+        self.assertNotIn('create', self.docker.effects)
+
+    def test_signal_failure_restores_restart_policy_for_exact_origin(self):
+        policy = copy.deepcopy(self.docker.value['HostConfig']['RestartPolicy'])
+        value, target = copy.deepcopy(self.docker.value), self.docker.target()
+        docker = self.docker.docker
+
+        def failed_signal(*args):
+            if args[0] == 'kill':
+                self.docker.value['State'].update(Running=False, Status='exited', ExitCode=1)
+                raise Denied('host-docker-failed')
+            return docker(*args)
+
+        with patch.object(self.docker, 'docker', side_effect=failed_signal):
+            with self.assertRaisesRegex(Denied, 'host-docker-failed'):
+                self.engine.host.term(target, value)
+        self.assertEqual(self.docker.value['HostConfig']['RestartPolicy'], policy)
+        self.assertNotIn('create', self.docker.effects)
+        self.assertNotIn('start', self.docker.effects)
+
+    def test_restart_restore_does_not_touch_a_replacement_owner(self):
+        policy = copy.deepcopy(self.docker.value['HostConfig']['RestartPolicy'])
+        with self.assertRaisesRegex(Denied, 'x-stop-target-drift'):
+            self.engine.host.restore_restart('e' * 64, policy)
+        self.assertEqual(self.docker.effects, [])
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'Linux process supervision required')
+class XRefreshSupervision(unittest.TestCase):
+    def test_timeout_denial_waits_for_foreground_guard_exit(self):
+        observed = []
+
+        class Guard:
+            stdout = io.BytesIO(b'{"result":"timeout"}')
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *error):
+                observed.append('guard-closed')
+
+            def wait(self):
+                observed.append('guard-exited')
+                return 3
+
+        with patch('x_host.subprocess.Popen', return_value=Guard()):
+            with self.assertRaisesRegex(Denied, 'x-refresh-timeout'):
+                XHost(None, Path('/unused')).refresh({'id': 'c' * 64}, 'fixture_handle')
+        self.assertEqual(observed, ['guard-exited', 'guard-closed'])
+
+    def execute(self, source, *, deadline=2, prefix=''):
+        temporary = tempfile.TemporaryDirectory(prefix='TEST-x-refresh-')
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        package = root / 'x_collector'
+        package.mkdir()
+        (package / '__init__.py').write_text('')
+        (package / 'session_refresh.py').write_text(source)
+        command = prefix + REFRESH_SUPERVISOR.replace('TIMEOUT_SECONDS = 45', f'TIMEOUT_SECONDS = {deadline}')
+        result = subprocess.run([sys.executable, '-c', command, 'fixture_handle'],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            cwd=root, env={'PATH': '/usr/bin:/bin', 'PYTHONPATH': str(root)}, timeout=8)
+        return root, result
+
+    def test_dead_parent_binding_fails_before_maintenance_imports(self):
+        fail_prctl = ('import ctypes,types\n'
+            'ctypes.CDLL = lambda *args,**kwargs: types.SimpleNamespace(prctl=lambda *args:-1)\n')
+        changed_parent = 'import os\nos.getppid = lambda: 0\n'
+        for prefix in (fail_prctl, changed_parent):
+            with self.subTest(prefix=prefix):
+                root, result = self.execute('from pathlib import Path\n'
+                    'Path("maintenance-imported").touch()\n', prefix=prefix)
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertEqual(json.loads(result.stdout), {'result': 'unknown'})
+                self.assertFalse((root / 'maintenance-imported').exists())
+
+    def test_abrupt_supervisor_death_stops_its_refresh_child(self):
+        with tempfile.TemporaryDirectory(prefix='TEST-x-refresh-parent-') as temporary:
+            root = Path(temporary)
+            package = root / 'x_collector'
+            package.mkdir()
+            (package / '__init__.py').write_text('')
+            (package / 'session_refresh.py').write_text('import os,time\n'
+                'from pathlib import Path\nPath("child.pid.pending").write_text(str(os.getpid()))\n'
+                'Path("child.pid.pending").replace("child.pid")\n'
+                'time.sleep(10)\n')
+            supervisor = subprocess.Popen([sys.executable, '-c', REFRESH_SUPERVISOR, 'fixture_handle'],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                cwd=root, env={'PATH': '/usr/bin:/bin', 'PYTHONPATH': str(root)})
+            child_pid, identity = None, None
+
+            def child_state():
+                try:
+                    fields = Path(f'/proc/{child_pid}/stat').read_text().rsplit(')', 1)[1].split()
+                except (FileNotFoundError, ProcessLookupError):
+                    return None
+                return fields[0], fields[19]  # State and kernel start-time identity.
+
+            try:
+                deadline = time.monotonic() + 3
+                while not (root / 'child.pid').exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                child_pid = int((root / 'child.pid').read_text())
+                observed = child_state()
+                self.assertIsNotNone(observed)
+                identity = observed[1]
+                supervisor.kill()
+                self.assertEqual(supervisor.wait(timeout=2), -signal.SIGKILL)
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline:
+                    observed = child_state()
+                    if observed is None or observed[1] != identity or observed[0] in ('Z', 'X'):
+                        break
+                    time.sleep(0.01)
+                self.assertTrue(observed is None or observed[1] != identity or observed[0] in ('Z', 'X'),
+                                'refresh child can still execute after its supervisor died')
+            finally:
+                if supervisor.poll() is None:
+                    supervisor.kill()
+                supervisor.wait(timeout=2)
+                if child_pid is not None and identity is not None:
+                    observed = child_state()
+                    if observed and observed[1] == identity and observed[0] not in ('Z', 'X'):
+                        os.kill(child_pid, signal.SIGKILL)
+
+    def test_supervisor_preserves_only_bound_terminal_results(self):
+        for status, value in ((0, 'updated'), (0, 'unchanged'), (2, 'refused')):
+            with self.subTest(value=value):
+                _, result = self.execute('import json,sys\n'
+                    'assert sys.argv[1:] == ["--username", "fixture_handle"]\n'
+                    f'print(json.dumps({{"result": "{value}"}}))\nsys.exit({status})\n')
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertEqual(json.loads(result.stdout), {'result': value})
+
+    def test_supervisor_reaps_stalled_refresh_before_timeout_result(self):
+        root, result = self.execute('import os,time\n'
+            'from pathlib import Path\nPath("child.pid").write_text(str(os.getpid()))\n'
+            'time.sleep(3)\n', deadline=0.2)
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {'result': 'timeout'})
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int((root / 'child.pid').read_text()), 0)
+
+    def test_closed_stdout_does_not_bypass_the_deadline_or_quiescence(self):
+        root, result = self.execute('import os,time\n'
+            'from pathlib import Path\nPath("child.pid").write_text(str(os.getpid()))\n'
+            'os.close(1)\ntime.sleep(3)\n', deadline=0.2)
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {'result': 'timeout'})
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int((root / 'child.pid').read_text()), 0)
+
+    def test_invalid_oversized_or_contradictory_output_is_never_a_terminal_receipt(self):
+        for source in ('print("not a result")', 'print("x" * 2048)',
+                       'print(\'{"result":"refused"}\')',
+                       'import sys\nprint(\'{"result":"updated"}\')\nsys.exit(2)'):
+            with self.subTest(source=source):
+                _, result = self.execute(source)
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertEqual(json.loads(result.stdout), {'result': 'unknown'})
+
+
+if __name__ == '__main__':
+    unittest.main()

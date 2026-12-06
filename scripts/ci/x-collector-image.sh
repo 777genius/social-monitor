@@ -27,7 +27,7 @@ revision=$(docker image inspect "$id" --format '{{index .Config.Labels "org.open
 [[ $revision == "$GITHUB_SHA" ]] || exit 1
 descriptor=$(docker image inspect "$id" --format '{{json .Descriptor}}')
 platform=$(docker image inspect "$id" --format '{{.Os}}/{{.Architecture}}')
-DESCRIPTOR="$descriptor" IMAGE_ID="$id" PLATFORM="$platform" python3 -c 'import json,os; d=json.loads(os.environ["DESCRIPTOR"]); assert os.environ["PLATFORM"] == "linux/amd64"; assert d["digest"] == os.environ["IMAGE_ID"]; assert d["mediaType"] in ("application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json")'
+DESCRIPTOR="$descriptor" IMAGE_ID="$id" PLATFORM="$platform" python3 -c 'import json,os; d=json.loads(os.environ["DESCRIPTOR"]); assert os.environ["PLATFORM"] == "linux/amd64"; assert d["digest"] == os.environ["IMAGE_ID"]; assert d["mediaType"] == "application/vnd.oci.image.manifest.v1+json"'
 # Run the image's real guard entrypoint, offline, with only synthetic state.
 docker run --rm --network none --read-only --mount "type=bind,src=$state,dst=/run/social-monitor-x-launch-state,readonly" "$id" python -c 'from importlib.metadata import version; from x_collector import session_refresh, session_identity_verifier, verified_session_provisioning, sqlite_verified_session_repository; assert [version(p) for p in ("Scweet", "SQLAlchemy", "curl_cffi")] == ["5.8.3", "2.1.9", "0.17.0"]; from x_collector import server, post_lookup; from x_collector.v1 import x_collector_pb2; assert "LookupPosts" in x_collector_pb2.DESCRIPTOR.services_by_name["XCollectorService"].methods_by_name'
 printf 'version=social-monitor-x-launch-hold-v1\nphase=held\n' | sudo tee "$state/x-launch-state.v1" >/dev/null

@@ -8,8 +8,9 @@ import time
 from cohort_backend_receive import receive_budget
 from bounds import receive_bytes
 from contract import DIGEST, KEY, RUN, SHA, atomic, digest, read_json, require, sync_dir, trusted
-from x_archive import inspect_bundle
+from x_archive import inspect_bundle, publish_artifact
 from x_host import SERVICE, XHost
+from x_retention import finish_retention, retain_images
 
 TERMINAL = ('activated', 'rolled-back')
 
@@ -22,9 +23,18 @@ def historical_admission(root, key):
         return None
     item = read_json(path)
     patterns = {'sha': SHA, 'ci_run_id': RUN, 'ci_run_attempt': RUN, 'image_id': DIGEST,
-                'previous_image_id': DIGEST, 'archive_sha256': DIGEST}
+                'previous_image_id': DIGEST, 'archive_sha256': DIGEST,
+                'runtime_sha256': DIGEST, 'snapshot_sha256': DIGEST}
     if not isinstance(item, dict) or not all(isinstance(item.get(k), str) and re.fullmatch(p, item[k])
                                             for k, p in patterns.items()):
+        return None
+    database = item.get('database')
+    if (not isinstance(database, dict) or set(database) != {'relative', 'device', 'inode'}
+            or not isinstance(database['relative'], str)
+            or not re.fullmatch(r'[A-Za-z0-9_./-]{1,200}', database['relative'])
+            or any(part in ('', '.', '..') for part in database['relative'].split('/'))
+            or type(database['device']) is not int or database['device'] < 0
+            or type(database['inode']) is not int or database['inode'] <= 0):
         return None
     return item if item['sha'] + '-' + item['ci_run_id'] == key else None
 
@@ -38,7 +48,8 @@ def receipt_matches(receipt, admission, outcome, container):
             and type(receipt.get('started_at_ns')) is int and receipt['started_at_ns'] > 0
             and receipt.get('admission_sha256') == digest(admission)
             and all(receipt.get(k) == admission[k] for k in
-                    ('sha', 'ci_run_id', 'ci_run_attempt', 'image_id', 'archive_sha256', 'previous_image_id'))
+                    ('sha', 'ci_run_id', 'ci_run_attempt', 'image_id', 'archive_sha256', 'previous_image_id',
+                     'database', 'runtime_sha256', 'snapshot_sha256'))
             and receipt.get('active_image_id') == admission['image_id' if outcome == 'activated' else 'previous_image_id'])
 
 
@@ -65,8 +76,8 @@ def transaction_closed(path):
 
 def refresh_closed(path):
     value = read_json(path)
-    if not isinstance(value, dict) or set(value) != {
-            'schema', 'admission_sha256', 'container_id', 'username', 'intent', 'phase', 'result'}:
+    fields = {'schema', 'admission_sha256', 'container_id', 'username', 'intent', 'phase'}
+    if not isinstance(value, dict) or set(value) not in (fields, fields | {'result'}):
         return False
     patterns = {'admission_sha256': DIGEST, 'container_id': r'[0-9a-f]{64}',
                 'username': r'[A-Za-z0-9_]{1,15}', 'intent': RUN}
@@ -74,10 +85,28 @@ def refresh_closed(path):
         return False
     key, separator, intent = path.stem.rpartition('-')
     if (not separator or value['schema'] != 'social-monitor-x-session-refresh-receipt-v1'
-            or intent != value['intent'] or value['phase'] != 'finished' or value['result'] not in (
-            'updated', 'unchanged', 'refused')):
+            or intent != value['intent']):
         return False
     root = path.parent.parent
+    if value['phase'] in ('applied', 'finished'):
+        if value.get('result') not in ('updated', 'unchanged', 'refused'):
+            return False
+    elif value['phase'] == 'intent' and set(value) == fields:
+        resolution_path = root / 'refresh-reconciliations' / path.name
+        if not resolution_path.exists():
+            return False
+        resolution = read_json(resolution_path)
+        if (not isinstance(resolution, dict) or set(resolution) != {
+                'schema', 'intent_sha256', 'admission_sha256', 'container_id', 'intent',
+                'disposition', 'observed_at_ns'}
+                or resolution.get('schema') != 'social-monitor-x-refresh-reconciliation-v1'
+                or resolution.get('intent_sha256') != digest(value)
+                or resolution.get('disposition') != 'abandoned-unknown'
+                or type(resolution.get('observed_at_ns')) is not int or resolution['observed_at_ns'] <= 0
+                or any(resolution.get(k) != value[k] for k in ('admission_sha256', 'container_id', 'intent'))):
+            return False
+    else:
+        return False
     admission = historical_admission(root, key)
     tx_path, receipt_path = root / 'transactions' / (key + '.json'), root / 'receipts' / (key + '.json')
     if admission is None or not tx_path.exists() or not receipt_path.exists():
@@ -100,16 +129,17 @@ class XRelease:
 
     def initialize(self):
         for path in (self.root, *(self.root / n for n in
-                ('inbox', 'imports', 'admissions', 'transactions', 'receipts', 'overrides', 'refresh'))):
+                ('inbox', 'imports', 'admissions', 'transactions', 'receipts', 'overrides', 'refresh',
+                 'refresh-reconciliations'))):
             path.mkdir(mode=0o700, exist_ok=True); trusted(path, directory=True)
 
-    def exclusive(self, key):
-        self.core.exclusive('x-' + key)
+    def exclusive(self, key, refresh_reconciliation=None):
+        self.core.exclusive('x-' + key, refresh_reconciliation=refresh_reconciliation)
         for path in (self.root / 'transactions').glob('*.json'):
             require(path == self.path('transactions', key) or transaction_closed(path),
                     'unfinished-x-release')
         for path in (self.root / 'refresh').glob('*.json'):
-            require(refresh_closed(path), 'x-refresh-unknown')
+            require(path == refresh_reconciliation or refresh_closed(path), 'x-refresh-unknown')
 
     def authority(self, item):
         binding = {**self.core.binding(item), 'ci_run_attempt': item['ci_run_attempt'],
@@ -118,13 +148,15 @@ class XRelease:
         require(proof.get('policy') == 'x-component-ci-v1', 'x-ci-policy')
         return proof['artifact']
 
-    def observe(self, admission=None, complete=True, transitional=False):
+    def observe(self, admission=None, complete=True, transitional=False, historical_snapshot=True,
+                snapshot_denial='x-non-target-changed'):
         snapshot, target = self.host.snapshot(complete)
         value = self.host.inspect(target) if target else None
         if value:
             self.host.roots(value)
         if admission:
-            require(digest(snapshot) == admission['snapshot_sha256'], 'x-non-target-changed')
+            if historical_snapshot:
+                require(digest(snapshot) == admission['snapshot_sha256'], snapshot_denial)
             require(self.host.compose_fingerprint() == admission['compose_hash'], 'x-compose-changed')
             if value:
                 require(target['image'] in (admission['image_id'], admission['previous_image_id'])
@@ -137,6 +169,7 @@ class XRelease:
         return snapshot, target, value
 
     def archive(self, item, key):
+        key += '-' + item['ci_run_attempt']
         path = self.path('inbox', key, '.zip')
         require(path.stat().st_size == item['archive_bytes'], 'x-artifact-size')
         return inspect_bundle(path, item['archive_sha256'], item['image_id'], item['sha'],
@@ -148,6 +181,12 @@ class XRelease:
         require(size <= min(self.core.c['max_archive_bytes'], 10_000_000_000), 'archive-size-limit')
         item = {'sha': sha, 'ci_run_id': run, 'ci_run_attempt': attempt,
                 'archive_sha256': checksum, 'image_id': image, 'archive_bytes': size}
+        admitted = self.path('admissions', key)
+        if admitted.exists():
+            previous = self.admission(key)
+            require(all(previous.get(k) == v for k, v in item.items()), 'x-admitted-artifact-conflict')
+        previous_import = read_json(self.path('imports', key)) if self.path('imports', key).exists() else None
+        stage = key + '-' + attempt
         artifact = self.authority(item)  # Independent CI custody before accepting candidate bytes.
         require(shutil.disk_usage(self.root).free >= size * 2 + 2 * 1024**3, 'disk-space')
         fd, name = tempfile.mkstemp(prefix='.upload-', dir=self.root / 'inbox')
@@ -156,15 +195,14 @@ class XRelease:
                 receive_bytes(stream, output, size, receive_seconds=receive_budget(size), idle_seconds=30)
                 output.flush(); os.fsync(output.fileno())
             metadata = inspect_bundle(Path(name), checksum, image, sha, run, attempt,
-                                      self.path('inbox', key, '.tar'))
-            destination = self.path('inbox', key, '.zip')
-            if destination.exists():
-                require(destination.stat().st_size == size, 'x-artifact-conflict')
-                self.archive(item, key)
-            else:
-                os.link(name, destination); sync_dir(destination.parent)
+                                      self.path('inbox', stage, '.tar'))
+            publish_artifact(Path(name), self.path('inbox', stage, '.zip'), checksum, 'x-artifact-conflict')
             item.update(metadata, artifact=artifact)
-            atomic(self.path('imports', key), item, immutable=True)
+            atomic(self.path('imports', key), item, immutable=admitted.exists())
+            if previous_import and previous_import['ci_run_attempt'] != attempt and not admitted.exists():
+                for suffix in ('.zip', '.tar'):
+                    self.path('inbox', key + '-' + previous_import['ci_run_attempt'], suffix).unlink(missing_ok=True)
+                sync_dir(self.root / 'inbox')
             return item
         finally:
             os.unlink(name)
@@ -175,6 +213,10 @@ class XRelease:
         require(self.authority(item) == item['artifact'], 'x-artifact-authority-changed')
         require(self.archive(item, key) == {k: item[k] for k in
                 ('image_graph', 'tar_sha256', 'tar_bytes', 'sdk', 'source_files', 'image_env_sha256')}, 'x-artifact-changed')
+        if self.path('admissions', key).exists():
+            admitted = self.admission(key)
+            require(all(admitted.get(k) == v for k, v in item.items()), 'x-admitted-artifact-conflict')
+            return admitted
         snapshot, target, value = self.observe()
         require(self.host.image_environment(target['image']) == item['image_env_sha256'],
                 'x-image-environment-changed')
@@ -205,9 +247,11 @@ class XRelease:
         receipt = read_json(self.path('receipts', key))
         require(receipt.get('admission_sha256') == digest(admission) and receipt.get('outcome') == 'activated'
                 and receipt.get('container_id') == tx['created_id'], 'x-receipt-binding')
-        _, target, value = self.observe(admission)
+        snapshot, target, value = self.observe(admission, historical_snapshot=False)
         require(target['id'] == tx['created_id'] and self.host.ready(target, admission['image_id']),
                 'x-not-qualified-active')
+        after, observed, _ = self.observe(admission, historical_snapshot=False)
+        require(after == snapshot and observed == target, 'x-verification-changed')
         return admission, tx, target, value
 
     def finish(self, key, admission, tx, target, rollback):
@@ -224,6 +268,8 @@ class XRelease:
         atomic(self.path('receipts', key + ('-rollback' if rollback else '')), receipt, immutable=True)
         tx.update(phase='finished', outcome=receipt['outcome'])
         atomic(self.path('transactions', key), tx)
+        finish_retention(self.core, self.root, key, admission,
+                         transaction_closed=transaction_closed, historical_admission=historical_admission)
         return receipt
 
     def activate(self, key, rollback=False):
@@ -232,6 +278,8 @@ class XRelease:
         tx = read_json(path) if path.exists() else None
         require(tx is None or tx.get('admission') == admission, 'x-transaction-binding')
         require(not rollback or tx is not None, 'x-rollback-unstarted')
+        if rollback:
+            self.observe(admission, transitional=True, snapshot_denial='x-rollback-window-closed')
         if tx:
             require(type(tx.get('started_at_ns')) is int and tx['started_at_ns'] > 0
                     and isinstance(tx.get('origin_id'), str) and re.fullmatch(r'[0-9a-f]{64}', tx['origin_id'])
@@ -247,8 +295,15 @@ class XRelease:
                 tx.pop('created_id', None)
             else:
                 require(rollback == (tx['outcome'] == 'rolled-back'), 'x-direction-conflict')
-                _, target, _ = self.observe(admission, transitional=True)
-                return self.finish(key, admission, tx, target, rollback)
+                if not rollback:
+                    self.current(key)
+                else:
+                    _, target, _ = self.observe(admission)
+                    require(target['id'] == tx['created_id'] and self.host.ready(target, admission['previous_image_id']),
+                            'x-not-qualified-active')
+                finish_retention(self.core, self.root, key, admission,
+                                 transaction_closed=transaction_closed, historical_admission=historical_admission)
+                return read_json(self.path('receipts', key + ('-rollback' if rollback else '')))
         if tx:
             require(tx.get('phase') in ('prepared', 'stop-intent', 'stopped', 'create-intent', 'created', 'start-intent'),
                     'x-journal-unknown')
@@ -258,9 +313,15 @@ class XRelease:
                 if observed['id'] != tx['origin_id']:
                     require(tx.get('phase') in ('create-intent', 'created', 'start-intent')
                             and observed['image'] == admission['image_id'], 'x-rollback-target-drift')
-                    self.host.created_after(observed_value, tx['create_at_ns'])
-                tx = {'admission': admission, 'phase': 'prepared', 'direction': 'rollback',
+                    if tx.get('created_id'):
+                        require(observed['id'] == tx['created_id'], 'x-rollback-target-drift')
+                    else:
+                        require(tx['phase'] == 'create-intent', 'x-rollback-target-drift')
+                        self.host.created_after(observed_value, tx['create_at_ns'])
+                phase = 'stop-intent' if observed['id'] == tx['origin_id'] and tx['phase'] == 'stop-intent' else 'prepared'
+                tx = {'admission': admission, 'phase': phase, 'direction': 'rollback',
                       'origin_id': observed['id'], 'outcome': None, 'started_at_ns': time.time_ns()}
+                atomic(path, tx)
             require(tx['direction'] == ('rollback' if rollback else 'activate'), 'x-direction-conflict')
         _, target, value = self.observe(admission, transitional=True)
         if tx is None:
@@ -272,7 +333,7 @@ class XRelease:
                   'origin_id': target['id'], 'started_at_ns': time.time_ns(), 'outcome': None}
         image = admission['previous_image_id'] if rollback else admission['image_id']
         with self.host.ownership(admission['database'], exclusive=True) as share:
-            if (rollback and tx['phase'] in ('prepared', 'stop-intent') and target['running']
+            if (rollback and tx['phase'] == 'prepared' and target['running']
                     and target['id'] == admission['previous_container_id']
                     and target['image'] == admission['previous_image_id']):
                 # Preserve the exact original live owner before any image cutover.
@@ -286,8 +347,8 @@ class XRelease:
                 # succeed; a held/leased refusal must not authorize a later stale start.
                 atomic(path, tx, immutable=not path.exists())
                 if not rollback:
-                    self.core.host.import_image(self.path('inbox', key, '.tar'), admission)
-                self.core.host.retain([admission['image_id'], admission['previous_image_id']])
+                    self.core.host.import_image(self.path('inbox', key + '-' + admission['ci_run_attempt'], '.tar'), admission)
+                retain_images(self.core, self.root, admission)
                 tx['phase'] = 'stop-intent'; atomic(path, tx)
                 if target['running']:
                     self.host.term(target, value)
@@ -297,13 +358,15 @@ class XRelease:
                 require(target['id'] == tx['origin_id'], 'x-stop-target-drift')
                 if target['running']:
                     return {'phase': 'draining', **self.core.binding(admission)}
-                require(value['State'].get('ExitCode') == 0, 'x-graceful-stop-unproved')
+                if value['State'].get('ExitCode') != 0:
+                    self.host.restore_restart(target['id'], admission['restart_policy'])
+                    require(False, 'x-graceful-stop-unproved')
                 tx['phase'] = 'stopped'; atomic(path, tx)
             if tx['phase'] == 'stopped':
                 require(target['id'] == tx['origin_id'] and not target['running']
                         and value['State'].get('ExitCode') == 0, 'x-stop-target-drift')
                 tx.update(phase='create-intent', create_at_ns=time.time_ns()); atomic(path, tx)
-                self.host.create(image, self.path('overrides', key), admission['compose_hash'])
+                self.host.create(image, self.path('overrides', key + ('-rollback' if rollback else '')), admission['compose_hash'])
             if tx['phase'] == 'create-intent':
                 _, target, value = self.observe(admission, transitional=True)
                 require(target['id'] != tx['origin_id'] and target['image'] == image
@@ -320,10 +383,18 @@ class XRelease:
                 self.core.host.docker('start', target['id'])
             _, target, value = self.observe(admission, transitional=True)
             require(target['id'] == tx['created_id'], 'x-start-target-drift')
+            require(target['running'] or value['State'].get('Status') != 'created', 'x-start-unobserved')
             if not self.host.ready(target, image):
                 return {'phase': 'starting', **self.core.binding(admission)}
             self.host.restart_policy(target, admission['restart_policy'])
             return self.finish(key, admission, tx, target, rollback)
+
+    def recover(self, key):
+        path = self.path('transactions', key)
+        require(path.exists(), 'x-recover-unstarted')
+        tx = read_json(path)
+        require(isinstance(tx, dict) and tx.get('direction') in ('activate', 'rollback'), 'x-journal-unknown')
+        return self.activate(key, rollback=tx['direction'] == 'rollback')
 
     def refresh(self, key, username, intent):
         self.exclusive(key)
@@ -333,22 +404,61 @@ class XRelease:
                    'username': username, 'intent': intent}
         if path.exists():
             old = read_json(path)
-            require(all(old.get(k) == v for k, v in binding.items()) and old.get('phase') == 'finished',
+            require(all(old.get(k) == v for k, v in binding.items())
+                    and old.get('phase') in ('applied', 'finished') and refresh_closed(path),
                     'x-refresh-unknown')
+            if old['phase'] == 'applied':
+                # The application result is durable; retry only readiness, never authentication.
+                self.current(key)
+                old = {**old, 'phase': 'finished'}
+                atomic(path, old)
             return old
         # The application acquires its own run lock, validates the selected known
         # handle, every lease, cooldown, debit, self identity and full-row CAS.
         with self.host.ownership():
-            atomic(path, {**binding, 'phase': 'intent'}, immutable=True)
+            record = {'schema': 'social-monitor-x-session-refresh-receipt-v1', **binding, 'phase': 'intent'}
+            atomic(path, record, immutable=True)
             result = self.host.refresh(target, username)
+            require(result in ('updated', 'unchanged', 'refused'), 'x-refresh-unknown')
+            atomic(path, {**record, 'phase': 'applied', 'result': result})
             self.current(key)
             receipt = {'schema': 'social-monitor-x-session-refresh-receipt-v1',
                        **binding, 'phase': 'finished', 'result': result}
             atomic(path, receipt)
             return receipt
 
+    def reconcile_refresh(self, key, intent):
+        """Root-local disposition only; never exposed by the SSH command grammar."""
+        require(os.geteuid() == 0, 'x-reconciliation-root')
+        require(re.fullmatch(KEY, key) and re.fullmatch(RUN, intent), 'x-reconciliation-binding')
+        path = self.path('refresh', key + '-' + intent)
+        value = read_json(path)
+        require(isinstance(value, dict) and set(value) == {
+            'schema', 'admission_sha256', 'container_id', 'username', 'intent', 'phase'}
+            and value.get('schema') == 'social-monitor-x-session-refresh-receipt-v1'
+            and value.get('phase') == 'intent' and value.get('intent') == intent, 'x-refresh-unknown')
+        self.exclusive(key, refresh_reconciliation=path)
+        admission, _, target, _ = self.current(key)
+        require(value['admission_sha256'] == digest(admission) and value['container_id'] == target['id'],
+                'x-reconciliation-binding')
+        with self.host.ownership(admission['database'], exclusive=True):
+            _, observed, inspected = self.observe(admission, historical_snapshot=False)
+            require(observed == target and 'ExecIDs' in inspected and inspected['ExecIDs'] in (None, []),
+                    'x-refresh-still-running')
+            resolution_path = self.path('refresh-reconciliations', key + '-' + intent)
+            if resolution_path.exists():
+                require(refresh_closed(path), 'x-reconciliation-binding')
+                return read_json(resolution_path)
+            resolution = {'schema': 'social-monitor-x-refresh-reconciliation-v1',
+                'intent_sha256': digest(value), 'admission_sha256': digest(admission),
+                'container_id': target['id'], 'intent': intent,
+                'disposition': 'abandoned-unknown', 'observed_at_ns': time.time_ns()}
+            atomic(resolution_path, resolution, immutable=True)
+            require(refresh_closed(path), 'x-reconciliation-binding')
+            return resolution
+
     def dispatch(self, verb, args, stream):
-        require(verb in ('receive', 'admit', 'activate', 'verify', 'rollback', 'receipt', 'session-refresh'), 'x-verb')
+        require(verb in ('receive', 'admit', 'activate', 'recover', 'verify', 'rollback', 'receipt', 'session-refresh'), 'x-verb')
         require(not (self.core.state / 'latch.json').exists(), 'latched')
         self.host.configuration()
         self.initialize()
@@ -360,6 +470,8 @@ class XRelease:
         key = args[0] + '-' + args[1]
         if verb == 'admit':
             return self.admit(key)
+        if verb == 'recover':
+            return self.recover(key)
         if verb == 'verify':
             admission, _, target, _ = self.current(key)
             return {'verified': True, **self.core.binding(admission), 'container_id': target['id'], 'scope': [SERVICE]}

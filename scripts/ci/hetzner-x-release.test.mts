@@ -36,6 +36,8 @@ test('X requires explicit manual owner intent and never joins an automatic cohor
 test('X SSH grammar admits one known command and refuses arbitrary exec and whitespace', () => {
   assert.equal(command('x-session-refresh', [sha, run, 'fixture_handle', '456']),
     `x-session-refresh ${sha} ${run} fixture_handle 456`);
+  assert.equal(command('x-recover', [sha, run]), `x-recover ${sha} ${run}`);
+  assert.throws(() => command('x-recover', [sha, run, 'rollback']));
   for (const verb of ['x-exec', 'x-reset', 'x-replay', 'x-shell']) assert.throws(() => command(verb));
   for (const bad of ['456\n', '--shell', '456 extra'])
     assert.throws(() => command('x-session-refresh', [sha, run, 'fixture_handle', bad]));
@@ -73,6 +75,39 @@ test('interrupted transport is never replayed or silently rolled back', async ()
       outcome: 'rolled-back', active_image_id: terminal.previous_image_id })) };
   });
   assert.equal(result.outcome, 'rolled-back');
+});
+
+test('recovery resumes either journaled direction through the host without starting a new activation', async () => {
+  const req = { sha, run, action: 'recover' as const, username: '' };
+  for (const outcome of ['activated', 'rolled-back']) {
+    const recorded = { ...terminal, outcome,
+      active_image_id: outcome === 'rolled-back' ? terminal.previous_image_id : terminal.image_id };
+    const calls: string[] = [];
+    const result = await converge(req, async wire => {
+      calls.push(wire);
+      return { code: 0, stdout: Buffer.from(JSON.stringify(recorded)) };
+    });
+    assert.deepEqual(calls, [`x-recover ${sha} ${run}`]);
+    assert.equal(result.outcome, outcome);
+    assert.equal(result.active_image_id, recorded.active_image_id);
+    assert.throws(() => releaseReceipt({ ...recorded, active_image_id:
+      outcome === 'rolled-back' ? terminal.image_id : terminal.previous_image_id }, req));
+  }
+  assert.throws(() => releaseReceipt({ ...terminal, outcome: 'prepared' }, req));
+  assert.throws(() => releaseReceipt({ ...terminal, ci_run_id: '124' }, req));
+});
+
+test('recovery stops after an unstarted admission or unknown transport and never provisions or retries', async () => {
+  const req = { sha, run, action: 'recover' as const, username: '' };
+  for (const unavailable of ['admitted-only', 'lost-response']) {
+    const calls: string[] = [];
+    await assert.rejects(converge(req, async wire => {
+      calls.push(wire);
+      if (unavailable === 'lost-response') throw new Error('synthetic unknown transport');
+      return { code: 1, stdout: Buffer.from(JSON.stringify({ denied: 'x-recover-unstarted' })) };
+    }), unavailable === 'admitted-only' ? { code: 'x-recover-unstarted' } : /synthetic unknown transport/u);
+    assert.deepEqual(calls, [`x-recover ${sha} ${run}`]);
+  }
 });
 
 test('terminal release receipts require complete typed bindings and the activation artifact without retry', async () => {

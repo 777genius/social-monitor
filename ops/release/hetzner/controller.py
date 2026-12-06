@@ -244,14 +244,17 @@ class Controller:
         atomic(self.path('transactions', key), tx)
         return receipt
 
-    def exclusive(self, key):
+    def exclusive(self, key, refresh_reconciliation=None):
+        require(refresh_reconciliation is None or
+                (key.startswith('x-') and refresh_reconciliation.parent == self.state / 'x' / 'refresh'
+                 and refresh_reconciliation.stem.startswith(key[2:] + '-')), 'x-reconciliation-binding')
         for other in (self.state / 'x' / 'transactions').glob('*.json'):
             from x_controller import transaction_closed
             require((key.startswith('x-') and other.stem == key[2:])
                     or transaction_closed(other), 'unfinished-x-release')
         for other in (self.state / 'x' / 'refresh').glob('*.json'):
             from x_controller import refresh_closed
-            require(refresh_closed(other), 'x-refresh-unknown')
+            require(other == refresh_reconciliation or refresh_closed(other), 'x-refresh-unknown')
         for other in (self.state / 'cohort' / 'transactions').glob('*.json'):
             same = key.startswith('cohort-') and other.name == key[len('cohort-'):] + '.json'
             require(same or read_json(other).get('outcome') in ('activated', 'rolled-back'), 'unfinished-cohort-release')

@@ -3,14 +3,16 @@ import copy
 import io
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from archive import _inspect_archive
 from contract import Denied, parse
 from frontend_authority_test import FakeGitHub, artifact
 import operator_x
-from x_archive import unpack
+from x_archive import inspect_bundle, publish_artifact, unpack
 from x_host import XHost, SERVICE
 from x_test_support import image_bundle, runtime_value, SHA, RUN, ATTEMPT, NETWORK, NETWORK_MODEL
 
@@ -29,6 +31,86 @@ class XPolicy(unittest.TestCase):
             tar.write_bytes(b'changed custody')
             with self.assertRaisesRegex(Denied, 'x-tar-custody'):
                 unpack(path, checksum, image, SHA, RUN, ATTEMPT, tar)
+
+    def test_backend_migration_layout_rejects_malformed_entries_beside_valid_sql(self):
+        from test_support import MIGRATION, layer, layered_archive
+        valid = [('app/prisma/migrations/' + MIGRATION + '/migration.sql', b'SELECT 1;')]
+        malformed = [('app/prisma/migrations/not_a_migration', None),
+                     ('app/prisma/migrations/' + MIGRATION + '/unexpected.sql', b'SELECT 2;')]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            def inspect(entries):
+                (path, image, checksum), _ = layered_archive(root, [layer(entries)], modern=True)
+                return _inspect_archive(path, checksum, image, SHA, RUN, '/app/prisma/migrations')
+            self.assertEqual(inspect(valid)['migrations'][0]['name'], MIGRATION)
+            for entry in malformed:
+                with self.subTest(entry=entry), self.assertRaisesRegex(Denied, 'migration-layout'):
+                    inspect([*valid, entry])
+
+    def test_atomic_custody_accepts_identical_publication_and_refuses_other_bytes(self):
+        import os
+        from x_test_support import checksum
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); source, destination = root / 'source.tar', root / 'published.tar'
+            source.write_bytes(b'synthetic image archive')
+            expected = checksum(source.read_bytes())
+            def competing_publication(*args):
+                destination.write_bytes(source.read_bytes())
+                raise FileExistsError()
+            with patch('x_archive.os.link', side_effect=competing_publication):
+                publish_artifact(source, destination, expected, 'x-tar-custody')
+            self.assertEqual(destination.read_bytes(), source.read_bytes())
+            publish_artifact(source, destination, expected, 'x-tar-custody')
+            destination.write_bytes(b'other synthetic image')
+            with self.assertRaisesRegex(Denied, 'x-tar-custody'):
+                publish_artifact(source, destination, expected, 'x-tar-custody')
+            destination.unlink(); destination.symlink_to(source)
+            with self.assertRaisesRegex(Denied, 'x-tar-custody'):
+                publish_artifact(source, destination, expected, 'x-tar-custody')
+            destination.unlink(); os.mkfifo(destination)
+            with self.assertRaisesRegex(Denied, 'x-tar-custody'):
+                publish_artifact(source, destination, expected, 'x-tar-custody')
+
+    def test_inspection_subprocess_preserves_publication_and_removes_scratch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); path, image, checksum = image_bundle(root)
+            destination = root / 'output.tar'
+            result = inspect_bundle(path, checksum, image, SHA, RUN, ATTEMPT, destination)
+            self.assertTrue(destination.is_file())
+            self.assertEqual(result, unpack(path, checksum, image, SHA, RUN, ATTEMPT, destination))
+            self.assertFalse(list(root.glob('.x-inspect-*')))
+
+    def test_inspection_timeout_reaps_worker_scratch_without_deleting_publication(self):
+        run = subprocess.run
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); path = root / 'artifact.zip'; path.write_bytes(b'synthetic input')
+            destination = root / 'published.tar'
+            scratch_paths = []
+            def interrupted_worker(argv, **kwargs):
+                scratch = Path(argv[-1]); scratch_paths.append(scratch)
+                self.assertEqual(scratch.parent, root)
+                self.assertEqual(scratch.stat().st_mode & 0o777, 0o700)
+                child = ('import pathlib,signal,sys; '
+                         'pathlib.Path(sys.argv[1], "partial.tar").write_bytes(b"partial"); '
+                         'pathlib.Path(sys.argv[2]).write_bytes(b"published"); signal.pause()')
+                return run([sys.executable, '-I', '-B', '-c', child, str(scratch), str(destination)],
+                           timeout=1, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
+            with patch('x_archive.subprocess.run', side_effect=interrupted_worker), \
+                    self.assertRaisesRegex(Denied, 'x-artifact-deadline'):
+                inspect_bundle(path, 'unused', 'unused', SHA, RUN, ATTEMPT, destination)
+            self.assertTrue(scratch_paths)
+            self.assertTrue(all(not scratch.exists() for scratch in scratch_paths))
+            self.assertEqual(destination.read_bytes(), b'published')
+
+    def test_inspection_crash_is_a_bounded_denial(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); path = root / 'artifact.zip'; path.write_bytes(b'synthetic input')
+            for output in (b'', b'[]'):
+                with self.subTest(output=output), \
+                        patch('x_archive.subprocess.run', return_value=subprocess.CompletedProcess([], -9, output)), \
+                        self.assertRaisesRegex(Denied, 'x-artifact-invalid'):
+                    inspect_bundle(path, 'unused', 'unused', SHA, RUN, ATTEMPT, root / 'output.tar')
+                self.assertFalse(list(root.glob('.x-inspect-*')))
 
     def test_bad_artifact_image_sdk_source_attempt_guard_and_paths_deny(self):
         cases = [({'bad_tar': True}, 'x-tar-digest'), ({'missing': True}, 'x-image-modules'),
@@ -93,6 +175,10 @@ class XPolicy(unittest.TestCase):
         fake = FakeGitHub(row); fake.main = lambda: 'f' * 40
         with patch('operator_x.GitHub', return_value=fake), self.assertRaisesRegex(Denied, 'x-not-current-main'):
             operator_x.authority(config, None, binding)
+        fake = FakeGitHub(row); fake.main = Mock(side_effect=[SHA, 'f' * 40])
+        with patch('operator_x.GitHub', return_value=fake), self.assertRaisesRegex(Denied, 'x-ci-race'):
+            operator_x.authority(config, None, binding)
+        self.assertEqual(fake.main.call_count, 2)
 
     def test_network_pin_preserves_static_options_and_ignores_only_dynamic_identity(self):
         value = runtime_value(Path('/trusted/compose'))
@@ -134,6 +220,7 @@ class XPolicy(unittest.TestCase):
         with self.assertRaises(Denied): operator_adapter.request('x-exec', b'{}')
 
     def test_refresh_adapter_constructs_only_the_fixed_foreground_guard_chain(self):
+        from x_host import REFRESH_SUPERVISOR
         class Child:
             def __enter__(self): return self
             def __exit__(self, *args): pass
@@ -145,7 +232,7 @@ class XPolicy(unittest.TestCase):
             '/opt/social-monitor-release/x-launch-guard.py', 'run', '/usr/bin/docker', 'exec',
             '--user', '1000:1000', '--workdir', '/app/apps/x-collector', 'c' * 64,
             'python', '/usr/local/lib/social-monitor/x-launch-guard.py', 'container-exec',
-            'python', '-m', 'x_collector.session_refresh', '--username', 'fixture_handle'])
+            'python', '-c', REFRESH_SUPERVISOR, 'fixture_handle'])
         with patch('x_host.subprocess.Popen') as execute, self.assertRaises(Denied):
             XHost(None, None).refresh({'id': 'c' * 64}, 'fixture;id')
         execute.assert_not_called()
@@ -161,7 +248,10 @@ class XPolicy(unittest.TestCase):
             key = SHA + '-' + RUN
             admission = {'sha': SHA, 'ci_run_id': RUN, 'ci_run_attempt': ATTEMPT,
                 'image_id': 'sha256:' + 'a' * 64, 'previous_image_id': 'sha256:' + 'b' * 64,
-                'archive_sha256': 'sha256:' + 'c' * 64}
+                'archive_sha256': 'sha256:' + 'c' * 64,
+                'database': {'relative': 'fixture.db', 'device': 1, 'inode': 2},
+                'runtime_sha256': 'sha256:' + 'e' * 64,
+                'snapshot_sha256': 'sha256:' + 'f' * 64}
             tx = {'phase': 'finished', 'outcome': 'activated', 'direction': 'activate',
                   'admission': admission, 'created_id': 'd' * 64, 'started_at_ns': 123456789}
             receipt = {'schema': 'social-monitor-x-release-receipt-v1', **admission,
@@ -178,6 +268,16 @@ class XPolicy(unittest.TestCase):
             self.assertTrue(transaction_closed(tx_path)); self.assertTrue(refresh_closed(refresh_path))
             core = Controller({'state': str(state), 'inbox': str(state / 'inbox')}, None)
             core.exclusive('cohort-' + 'f' * 40 + '-999')  # Historical closure needs no live host.
+            for field in ('database', 'runtime_sha256', 'snapshot_sha256'):
+                for change in ('missing', 'different'):
+                    incomplete = dict(receipt)
+                    if change == 'missing': del incomplete[field]
+                    else: incomplete[field] = ({'relative': 'fixture.db', 'device': 9, 'inode': 9}
+                                               if field == 'database' else 'sha256:' + '9' * 64)
+                    atomic(root / 'receipts' / (key + '.json'), incomplete)
+                    with self.subTest(field=field, change=change), self.assertRaisesRegex(Denied, 'unfinished-x-release'):
+                        core.exclusive('cohort-' + 'f' * 40 + '-999')
+            atomic(root / 'receipts' / (key + '.json'), receipt)
             for change in ({'created_id': None}, {'started_at_ns': None}, {'started_at_ns': True},
                            {'admission': {**admission, 'sha': 'e' * 40}}):
                 atomic(tx_path, {**tx, **change})

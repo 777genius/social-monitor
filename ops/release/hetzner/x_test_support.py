@@ -33,7 +33,7 @@ def checksum(data):
 
 
 def image_bundle(root, *, labels=None, config_change=None, missing=False, bad_guard=False, bad_tar=False,
-                 extra=None, layer_path=None, architecture='amd64'):
+                 extra=None, layer_path=None, architecture='amd64', attempt=ATTEMPT):
     def add(tar, name, data):
         item = tarfile.TarInfo(name); item.size = len(data)
         tar.addfile(item, io.BytesIO(data))
@@ -49,7 +49,7 @@ def image_bundle(root, *, labels=None, config_change=None, missing=False, bad_gu
     settings = {'User': '1000:1000', 'WorkingDir': '/app/apps/x-collector',
                 'Entrypoint': ['python', GUARD, 'container-exec'], 'Cmd': ['python', '-m', 'x_collector'],
                 'Labels': {'org.opencontainers.image.revision': SHA, 'social-monitor.ci-run-id': RUN,
-                           'social-monitor.ci-run-attempt': ATTEMPT, 'social-monitor.component': 'x-collector',
+                           'social-monitor.ci-run-attempt': attempt, 'social-monitor.component': 'x-collector',
                            'social-monitor.x-sdk': SDK, **(labels or {})}}
     settings.update(config_change or {})
     config = {'os': 'linux', 'architecture': architecture, 'config': settings,
@@ -72,7 +72,7 @@ def image_bundle(root, *, labels=None, config_change=None, missing=False, bad_gu
             'RepoTags': None, 'Layers': ['blobs/sha256/' + layer_desc['digest'][7:]]}]).encode())
     raw_tar = archive.getvalue()
     manifest = {'sha256': ('0' * 64 if bad_tar else checksum(raw_tar)[7:]), 'imageId': desc['digest'],
-                'revision': SHA, 'runId': RUN, 'runAttempt': ATTEMPT}
+                'revision': SHA, 'runId': RUN, 'runAttempt': attempt}
     bundle = root / 'artifact.zip'
     with zipfile.ZipFile(bundle, 'w') as output:
         output.writestr('image.tar', raw_tar)
@@ -124,6 +124,7 @@ class DockerModel:
         self.network = copy.deepcopy(NETWORK)
         self.non_targets = {'api': {'id': 'api-original'}, 'worker': {'id': 'worker-original'}}
         self.effects, self.commands = [], []
+        self.image_tags = {}
         self.hold_stop, self.fail_create_after_effect, self.fail_start_after_effect = False, False, False
         self.generation = 0
 
@@ -175,6 +176,19 @@ class DockerModel:
     def docker(self, *args):
         self.commands.append(list(args))
         if args[:2] == ('image', 'inspect'): return b'[]'
+        if args[:2] == ('image', 'ls'):
+            tag = next(arg.removeprefix('reference=') for arg in args if arg.startswith('reference='))
+            return self.image_tags.get(tag, '').encode()
+        if args[:2] == ('image', 'tag'):
+            self.image_tags[args[3]] = args[2]
+            self.effects.append('retain')
+            return b''
+        if args[:2] == ('image', 'rm'):
+            self.image_tags.pop(args[2], None)
+            self.effects.append('retire')
+            return b''
+        if args[:2] == ('ps', '-aq'):
+            return self.value['Id'].encode() if args[-1] == 'ancestor=' + self.value['Image'] else b''
         if args[:2] == ('network', 'inspect'):
             check(args[2:] == (NETWORK['Name'],), 'fixture-network-scope')
             return json.dumps([self.network]).encode()

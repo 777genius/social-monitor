@@ -104,9 +104,11 @@ export function releaseReceipt(input: unknown, req: XRequest, artifact?: XArtifa
   // main persists the original host bytes, never a reserialized rounded value.
   A.requireValue(typeof value.started_at_ns === 'number' && Number.isInteger(value.started_at_ns)
     && value.started_at_ns > 0, 'x-receipt-start');
-  A.requireValue(value.schema === 'social-monitor-x-release-receipt-v1' && value.sha === req.sha
-    && value.ci_run_id === req.run && value.outcome === (req.action === 'rollback' ? 'rolled-back' : 'activated')
-    && value.active_image_id === value[req.action === 'rollback' ? 'previous_image_id' : 'image_id']
+  const outcome = req.action === 'recover' ? value.outcome : req.action === 'rollback' ? 'rolled-back' : 'activated';
+  A.requireValue((outcome === 'activated' || outcome === 'rolled-back')
+    && value.schema === 'social-monitor-x-release-receipt-v1' && value.sha === req.sha
+    && value.ci_run_id === req.run && value.outcome === outcome
+    && value.active_image_id === value[outcome === 'rolled-back' ? 'previous_image_id' : 'image_id']
     && Array.isArray(value.scope) && value.scope.length === 1 && value.scope[0] === 'social-x-collector', 'x-receipt');
   if (artifact) A.requireValue(value.image_id === artifact.image_id && value.archive_sha256 === artifact.archive_sha256
     && value.ci_run_attempt === artifact.ci_run_attempt, 'x-receipt-artifact');
@@ -125,6 +127,7 @@ async function auth(transport: Transport, req: XRequest, lease: string, token?: 
 }
 
 export async function converge(req: XRequest, transport: Transport, artifact?: XArtifactBinding): Promise<Record<string, unknown>> {
+  A.requireValue(req.action === 'activate' || req.action === 'rollback' || req.action === 'recover', 'x-release-action');
   const end = Date.now() + 180_000;
   while (true) {
     const value = await hostCall(transport, 'x-' + req.action, [req.sha, req.run]);
@@ -166,7 +169,7 @@ export async function main(env: NodeJS.ProcessEnv): Promise<void> {
     const rawTransport = sshTransport(await provision(scratch, env));
     transport = async (wire, source) => {
       const result = await rawTransport(wire, source);
-      if (/^x-(?:activate|rollback|verify|session-refresh) /u.test(wire)) receiptBytes = Buffer.from(result.stdout);
+      if (/^x-(?:activate|recover|rollback|verify|session-refresh) /u.test(wire)) receiptBytes = Buffer.from(result.stdout);
       return result;
     };
     if (req.action === 'activate') {
@@ -197,7 +200,7 @@ export async function main(env: NodeJS.ProcessEnv): Promise<void> {
     let result = req.action === 'session-refresh'
       ? await hostCall(transport, 'x-session-refresh', [req.sha, req.run, req.username, A.text(env.GITHUB_RUN_ID, A.RUN, 'x-intent')])
       : req.action === 'verify' ? await hostCall(transport, 'x-verify', [req.sha, req.run])
-      : await converge(req.action === 'recover' ? { ...req, action: 'activate' } : req, transport, artifactBinding);
+      : await converge(req, transport, artifactBinding);
     if (req.action === 'session-refresh') result = refreshReceipt(result, req, A.text(env.GITHUB_RUN_ID, A.RUN, 'x-intent'));
     if (req.action === 'verify') result = verifyReceipt(result, req);
     await writeFile(receipt, receiptBytes, { mode: 0o600, flag: 'wx' });
