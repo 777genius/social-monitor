@@ -5,6 +5,15 @@ ordinary bearer user authentication, current durable `feed.read` membership,
 and the existing per-user `read:feed` limiter. It returns a `no-store` aggregate.
 It makes no provider/model calls, queues no work and authorizes no recovery.
 
+Backend activation alone does not open this POST through the existing read-only
+edge. After the preliminary gateway has already been admitted, the separate
+[route-only HN policy upgrade](../../ops/deploy/preliminary-web-admission/HN-AUDIT.md)
+updates both nginx and Caddy without new credentials, JWTs, grants or frontend
+recreation. Both component reloads and a separately authorized normal-origin
+POST must be verified before claiming admission. Send exact admin Origin; the
+existing Basic gateway supplies its retained server-owned bearer upstream.
+Actual JWT validity and durable scoped membership remain backend requirements.
+
 Supply tenant/workspace headers and an uncompressed UTF8 `application/json`
 body with a fixed `Content-Length` of 1..65536 bytes. Chunked requests and
 content encodings are refused. The parsed JSON also has a 65536-byte UTF8
