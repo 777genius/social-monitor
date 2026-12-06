@@ -57,7 +57,7 @@ def retain_images(core, root, admission):
 
 
 def finish_retention(core, root, key, admission, *, historical_admission, transaction_closed):
-    """Caller has persisted a live-verified terminal receipt and matching journal."""
+    """Caller has persisted a verified terminal receipt or preparation disposition."""
     # The controller supplies its canonical closure proofs without a dependency
     # from this storage helper back to the lifecycle orchestrator.
     keep = images(admission)
@@ -67,11 +67,17 @@ def finish_retention(core, root, key, admission, *, historical_admission, transa
     require(transaction_closed(current) and historical_admission(root, key) == admission,
             'x-retention-journal')
     tx, owned = read_json(current), ledger(root)
+    abandoned = tx['phase'] == 'prepared'
     preserved_original = (tx['direction'] == 'rollback' and tx['outcome'] == 'rolled-back'
                           and tx['created_id'] == admission.get('previous_container_id')
                           and tx.get('origin_id') == admission.get('previous_container_id'))
     required = set(keep)
-    if preserved_original:
+    if abandoned:
+        # The canonical closure callback proves a separately bound abandonment.
+        # Only the unchanged original remains live; an unused candidate may retire.
+        required = {admission['previous_image_id']}
+        keep = set(required)
+    elif preserved_original:
         # Rollback may preserve the original live owner before candidate import.
         # Its terminal proof authorizes retaining that image; it does not prove
         # the candidate was loaded or authorize introducing candidate ownership.
@@ -84,6 +90,9 @@ def finish_retention(core, root, key, admission, *, historical_admission, transa
         require(bound is not None and isinstance(tx, dict) and tx.get('admission') == bound,
                 'x-retention-journal')
         referenced = images(bound)
+        if tx.get('phase') == 'prepared' and transaction_closed(path):
+            completed.append((path.stem, bound['ci_run_attempt']))
+            continue  # An abandoned preparation is never the newest rollback pair.
         if tx.get('phase') != 'finished':
             keep.update(referenced)
             continue
@@ -94,7 +103,7 @@ def finish_retention(core, root, key, admission, *, historical_admission, transa
     if newest is not None:
         keep.update(images(newest['admission']))
 
-    if preserved_original:
+    if preserved_original or abandoned:
         owned.add(admission['previous_image_id'])
         save(root, owned)
     require(required <= owned, 'x-retention-ledger')

@@ -177,6 +177,17 @@ class XRuntime(unittest.TestCase):
         self.assertEqual(self.docker.value['Id'], OLD_ID)
         self.assertNotIn('kill', self.docker.effects)
 
+    def test_failed_candidate_startup_rolls_back_without_a_second_stop(self):
+        self.docker.fail_start_after_effect = True
+        with self.assertRaises(RuntimeError):
+            self.engine.activate(self.key)
+        self.docker.value['State'].update(Running=False, Status='exited', ExitCode=1)
+        result = self.engine.activate(self.key, rollback=True)
+        self.assertEqual((result['outcome'], result['active_image_id']), ('rolled-back', OLD))
+        self.assertEqual(self.docker.effects.count('kill'), 1)
+        self.assertEqual(self.docker.effects.count('create'), 2)
+        self.assertEqual(self.db.read_bytes(), self.original_db)
+
     def test_app_release_keeps_verification_but_explicitly_closes_old_rollback_window(self):
         receipt = self.engine.activate(self.key)
         self.docker.non_targets['api']['id'] = 'api-next-release'

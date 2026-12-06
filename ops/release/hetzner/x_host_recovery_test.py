@@ -74,7 +74,7 @@ class XHostRecovery(unittest.TestCase):
 
         with patch.object(self.docker, 'docker', side_effect=failed_signal):
             with self.assertRaisesRegex(Denied, 'host-docker-failed'):
-                self.engine.host.term(target, value, before_signal)
+                self.engine.host.term(target, value, policy, before_signal)
         before_signal.assert_called_once_with()
         self.assertEqual(self.docker.value['HostConfig']['RestartPolicy'], policy)
         self.assertNotIn('create', self.docker.effects)
@@ -96,6 +96,7 @@ class XStopDispatch(unittest.TestCase):
         self.host = XHost(self.docker, root)
         self.target = self.docker.target()
         self.value = copy.deepcopy(self.docker.value)
+        self.restart_policy = copy.deepcopy(self.value['HostConfig']['RestartPolicy'])
         self.before_signal = Mock()
         patcher = patch('x_host.WorkerHost.signal_ready', return_value=True)
         self.signal_ready = patcher.start()
@@ -104,7 +105,7 @@ class XStopDispatch(unittest.TestCase):
     def test_missing_signal_handler_does_not_publish_stop_intent(self):
         self.signal_ready.return_value = False
         with self.assertRaisesRegex(Denied, 'x-graceful-signal-unavailable'):
-            self.host.term(self.target, self.value, self.before_signal)
+            self.host.term(self.target, self.value, self.restart_policy, self.before_signal)
         self.before_signal.assert_not_called()
         self.assertEqual(self.docker.effects, [])
 
@@ -119,7 +120,7 @@ class XStopDispatch(unittest.TestCase):
 
         with patch.object(self.docker, 'docker', side_effect=restarted):
             with self.assertRaisesRegex(Denied, 'x-stop-process-changed'):
-                self.host.term(self.target, self.value, self.before_signal)
+                self.host.term(self.target, self.value, self.restart_policy, self.before_signal)
         self.before_signal.assert_not_called()
         self.assertNotIn('kill', self.docker.effects)
         self.assertEqual(self.docker.value['HostConfig']['RestartPolicy'], self.value['HostConfig']['RestartPolicy'])
@@ -134,7 +135,7 @@ class XStopDispatch(unittest.TestCase):
 
         with patch.object(self.docker, 'docker', side_effect=failed_update):
             with self.assertRaisesRegex(Denied, 'host-docker-failed'):
-                self.host.term(self.target, self.value, self.before_signal)
+                self.host.term(self.target, self.value, self.restart_policy, self.before_signal)
         self.before_signal.assert_not_called()
         self.assertNotIn('kill', self.docker.effects)
         self.assertEqual(self.docker.value['HostConfig']['RestartPolicy'], self.value['HostConfig']['RestartPolicy'])
@@ -142,7 +143,7 @@ class XStopDispatch(unittest.TestCase):
     def test_journal_failure_prevents_signal_and_restores_restart_policy(self):
         self.before_signal.side_effect = Denied('synthetic-journal-failure')
         with self.assertRaisesRegex(Denied, 'synthetic-journal-failure'):
-            self.host.term(self.target, self.value, self.before_signal)
+            self.host.term(self.target, self.value, self.restart_policy, self.before_signal)
         self.before_signal.assert_called_once_with()
         self.assertNotIn('kill', self.docker.effects)
         self.assertEqual(self.docker.value['HostConfig']['RestartPolicy'], self.value['HostConfig']['RestartPolicy'])
@@ -159,10 +160,37 @@ class XStopDispatch(unittest.TestCase):
 
         with patch.object(self.docker, 'docker', side_effect=failed_signal):
             with self.assertRaisesRegex(Denied, 'host-docker-failed'):
-                self.host.term(self.target, self.value, self.before_signal)
+                self.host.term(self.target, self.value, self.restart_policy, self.before_signal)
         self.before_signal.assert_called_once_with()
         self.assertEqual(self.docker.effects.count('kill'), 1)
         self.assertEqual(self.docker.value['HostConfig']['RestartPolicy'], self.value['HostConfig']['RestartPolicy'])
+
+    def test_interrupted_preparation_restores_admitted_policy_when_retry_fails(self):
+        for preflight_failure in (True, False):
+            with self.subTest(preflight_failure=preflight_failure):
+                # A prior controller died after restart=no, before publishing stop intent.
+                self.docker.value['HostConfig']['RestartPolicy'] = {'Name': 'no', 'MaximumRetryCount': 0}
+                self.value = copy.deepcopy(self.docker.value)
+                self.docker.effects.clear()
+                self.signal_ready.return_value = not preflight_failure
+                self.before_signal = Mock(side_effect=Denied('synthetic-journal-failure'))
+                reason = 'x-graceful-signal-unavailable' if preflight_failure else 'synthetic-journal-failure'
+                with self.assertRaisesRegex(Denied, reason):
+                    self.host.term(self.target, self.value, self.restart_policy, self.before_signal)
+                self.assertEqual(self.before_signal.call_count, 0 if preflight_failure else 1)
+                self.assertNotIn('kill', self.docker.effects)
+                self.assertEqual(self.docker.value['HostConfig']['RestartPolicy'], self.restart_policy)
+
+    def test_invalid_admitted_restart_policy_denies_before_runtime_effects(self):
+        for policy in ({'Name': 'unexpected', 'MaximumRetryCount': 0},
+                       {'Name': 'unless-stopped', 'MaximumRetryCount': True},
+                       {'Name': 'on-failure', 'MaximumRetryCount': -1},
+                       {'Name': 'unless-stopped'}):
+            with self.subTest(policy=policy):
+                with self.assertRaisesRegex(Denied, 'worker-restart-policy'):
+                    self.host.term(self.target, self.value, policy, self.before_signal)
+                self.before_signal.assert_not_called()
+                self.assertEqual(self.docker.effects, [])
 
 
 @unittest.skipUnless(sys.platform == 'linux', 'Linux process supervision required')
@@ -188,7 +216,7 @@ class XRefreshSupervision(unittest.TestCase):
                 XHost(None, Path('/unused')).refresh({'id': 'c' * 64}, 'fixture_handle')
         self.assertEqual(observed, ['guard-exited', 'guard-closed'])
 
-    def execute(self, source, *, deadline=2, prefix=''):
+    def execute(self, source, *, deadline=2, prefix='', wait_for_start=False):
         temporary = tempfile.TemporaryDirectory(prefix='TEST-x-refresh-')
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -196,6 +224,27 @@ class XRefreshSupervision(unittest.TestCase):
         package.mkdir()
         (package / '__init__.py').write_text('')
         (package / 'session_refresh.py').write_text(source)
+        if wait_for_start:
+            # Synchronize fixture startup before the supervisor begins its short
+            # test deadline. Actual timeout, SIGKILL and wait remain native.
+            prefix += '''import pathlib,subprocess,time
+native_popen = subprocess.Popen
+def started_child(*args,**kwargs):
+ child = native_popen(*args,**kwargs)
+ startup_deadline = time.monotonic() + 5
+ while time.monotonic() < startup_deadline:
+  marker = pathlib.Path('child.pid')
+  if marker.exists() and marker.read_text() == str(child.pid):
+   return child
+  if child.poll() is not None:
+   break
+  time.sleep(0.01)
+ if child.poll() is None:
+  child.kill()
+ child.wait()
+ raise RuntimeError('synthetic refresh did not announce startup')
+subprocess.Popen = started_child
+'''
         command = prefix + REFRESH_SUPERVISOR.replace('TIMEOUT_SECONDS = 45', f'TIMEOUT_SECONDS = {deadline}')
         result = subprocess.run([sys.executable, '-c', command, 'fixture_handle'],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -274,8 +323,9 @@ class XRefreshSupervision(unittest.TestCase):
 
     def test_supervisor_reaps_stalled_refresh_before_timeout_result(self):
         root, result = self.execute('import os,time\n'
-            'from pathlib import Path\nPath("child.pid").write_text(str(os.getpid()))\n'
-            'time.sleep(3)\n', deadline=0.2)
+            'from pathlib import Path\nPath("child.pid.pending").write_text(str(os.getpid()))\n'
+            'Path("child.pid.pending").replace("child.pid")\n'
+            'while True: time.sleep(1)\n', deadline=0.2, wait_for_start=True)
         self.assertEqual(result.returncode, 3, result.stderr)
         self.assertEqual(json.loads(result.stdout), {'result': 'timeout'})
         with self.assertRaises(ProcessLookupError):
@@ -283,8 +333,9 @@ class XRefreshSupervision(unittest.TestCase):
 
     def test_closed_stdout_does_not_bypass_the_deadline_or_quiescence(self):
         root, result = self.execute('import os,time\n'
-            'from pathlib import Path\nPath("child.pid").write_text(str(os.getpid()))\n'
-            'os.close(1)\ntime.sleep(3)\n', deadline=0.2)
+            'from pathlib import Path\nPath("child.pid.pending").write_text(str(os.getpid()))\n'
+            'Path("child.pid.pending").replace("child.pid")\n'
+            'os.close(1)\nwhile True: time.sleep(1)\n', deadline=0.2, wait_for_start=True)
         self.assertEqual(result.returncode, 3, result.stderr)
         self.assertEqual(json.loads(result.stdout), {'result': 'timeout'})
         with self.assertRaises(ProcessLookupError):

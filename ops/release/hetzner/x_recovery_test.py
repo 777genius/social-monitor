@@ -21,9 +21,10 @@ class SyntheticHost:
     def __init__(self, admission, snapshot):
         self.admission, self.non_targets = admission, snapshot
         self.target = {'id': NEW_ID, 'image': admission['image_id'], 'running': True,
-                       'service': SERVICE, 'project': 'fixture-project'}
+                       'started': '2026-01-01T00:00:01Z', 'service': SERVICE, 'project': 'fixture-project'}
         self.value = {'Id': NEW_ID, 'HostConfig': {'RestartPolicy': admission['restart_policy']},
-                      'ExecIDs': []}
+                      'State': {'Running': True, 'StartedAt': self.target['started']},
+                      'RestartCount': 0, 'ExecIDs': []}
         self.ready_state = True
         self.fail_ready_after_refresh = False
         self.refresh_error = None
@@ -65,7 +66,8 @@ class XRecovery(unittest.TestCase):
         state = Path(self.temp.name)
         self.core = Controller({'state': str(state), 'inbox': str(state / 'inbox')}, None)
         self.engine = XRelease(self.core)
-        for family in ('admissions', 'transactions', 'receipts', 'refresh', 'refresh-reconciliations'):
+        for family in ('admissions', 'transactions', 'receipts', 'refresh', 'refresh-reconciliations',
+                       'release-reconciliations'):
             (state / 'x' / family).mkdir(parents=True)
         self.key, self.intent = SHA + '-' + RUN, '456'
         self.snapshot = {'api': {'id': 'fixture-api'}, 'worker': {'id': 'fixture-worker'}}
@@ -116,7 +118,7 @@ class XRecovery(unittest.TestCase):
             yield
 
     def test_definite_pre_signal_refusal_keeps_prepared_and_can_preserve_original(self):
-        def refuse_before_signal(target, value, before_signal):
+        def refuse_before_signal(target, value, restart_policy, before_signal):
             raise Denied('x-graceful-signal-unavailable')
         self.host.term = Mock(side_effect=refuse_before_signal)
         with self.original_activation():
@@ -131,7 +133,7 @@ class XRecovery(unittest.TestCase):
             self.core.exclusive('cohort-' + 'f' * 40 + '-999')
 
     def test_uncertain_signal_dispatch_keeps_stop_intent_and_never_reports_preservation(self):
-        def uncertain_signal(target, value, before_signal):
+        def uncertain_signal(target, value, restart_policy, before_signal):
             before_signal()
             raise Denied('host-docker-failed')
         self.host.term = Mock(side_effect=uncertain_signal)
@@ -171,6 +173,168 @@ class XRecovery(unittest.TestCase):
             self.engine.refresh(self.key, 'another_fixture', self.intent)
         self.assertEqual(self.refresh_path.read_bytes(), before)
         self.assertEqual(self.host.refresh_calls, [(NEW_ID, 'fixture_handle')])
+
+    def test_failed_candidate_can_rollback_without_claiming_a_graceful_stop(self):
+        path = self.engine.path('transactions', self.key)
+        atomic(path, {**self.tx, 'phase': 'start-intent', 'outcome': None})
+        self.engine.path('receipts', self.key).unlink()
+        self.host.target['running'] = False
+        self.host.value['State'].update(Running=False, Status='exited', ExitCode=1)
+        self.host.model_matches = Mock()
+        self.host.created_after = Mock()
+        self.host.term = Mock(side_effect=AssertionError('an exited candidate needs no signal'))
+        self.core.host = Docker(self.engine.root)
+        restored = '6' * 64
+        lifecycle = []
+        def restart(target, policy):
+            self.host.value['HostConfig']['RestartPolicy'] = copy.deepcopy(policy)
+        def create(image, override, compose_hash):
+            lifecycle.append(('create', image))
+            self.assertEqual(read_json(path)['phase'], 'create-intent')
+            self.host.target.update(id=restored, image=image, running=False, started='0001-01-01T00:00:00Z')
+            self.host.value.update(Id=restored, RestartCount=0)
+            self.host.value['State'].update(Running=False, Status='created', ExitCode=0,
+                                           StartedAt=self.host.target['started'])
+        ordinary_docker = self.core.host.docker
+        def docker(*args):
+            if args == ('start', restored):
+                lifecycle.append(('start', restored))
+                self.host.target.update(running=True, started='2026-01-01T00:00:02Z')
+                self.host.value['State'].update(Running=True, Status='running', StartedAt=self.host.target['started'])
+                return b''
+            return ordinary_docker(*args)
+        self.core.host.docker = docker
+        self.host.restart_policy = restart
+        self.host.create = create
+        self.host.ready = lambda target, image: target['running'] and target['image'] == image
+        receipt = self.engine.activate(self.key, rollback=True)
+        self.assertEqual((receipt['outcome'], receipt['active_image_id'], receipt['container_id']),
+                         ('rolled-back', OLD, restored))
+        self.assertEqual(lifecycle, [('create', OLD), ('start', restored)])
+        self.host.term.assert_not_called()
+        self.assertNotIn('stop_process', read_json(path))
+        self.core.exclusive('cohort-' + 'f' * 40 + '-999')
+
+    def test_pending_candidate_stop_with_nonzero_exit_remains_fenced(self):
+        path = self.engine.path('transactions', self.key)
+        process = {'started_at': self.host.value['State']['StartedAt'], 'restart_count': 0}
+        atomic(path, {**self.tx, 'direction': 'rollback', 'phase': 'stop-intent',
+                      'origin_id': NEW_ID, 'outcome': None, 'stop_process': process})
+        self.host.target['running'] = False
+        self.host.value['State'].update(Running=False, Status='exited', ExitCode=1)
+        self.host.restore_restart = Mock()
+        self.host.create = Mock()
+        with self.assertRaisesRegex(Denied, 'x-graceful-stop-unproved'):
+            self.engine.recover(self.key)
+        self.assertEqual(read_json(path)['phase'], 'stop-intent')
+        self.host.create.assert_not_called()
+        with self.assertRaisesRegex(Denied, 'unfinished-x-release'):
+            self.core.exclusive('cohort-' + 'f' * 40 + '-999')
+
+    def test_non_target_change_during_preparation_denies_before_signal_intent(self):
+        signals = []
+        def term(target, value, restart_policy, before_signal):
+            before_signal()
+            signals.append(target['id'])
+        self.host.term = term
+        with self.original_activation():
+            self.core.host.import_image.side_effect = lambda *args: self.host.non_targets.update(api={'id': 'restarted-api'})
+            with self.assertRaisesRegex(Denied, 'x-non-target-changed'):
+                self.engine.activate(self.key)
+            tx = read_json(self.engine.path('transactions', self.key))
+            self.assertEqual(tx['phase'], 'prepared')
+            self.assertNotIn('stop_process', tx)
+            self.assertEqual(signals, [])
+
+    def test_pending_stop_cannot_be_completed_by_a_later_process_generation(self):
+        def uncertain_signal(target, value, restart_policy, before_signal):
+            before_signal()
+            raise Denied('host-docker-failed')
+        self.host.term = uncertain_signal
+        with self.original_activation():
+            with self.assertRaisesRegex(Denied, 'host-docker-failed'):
+                self.engine.activate(self.key)
+            self.host.target.update(running=False, started='2026-01-01T00:00:09Z')
+            self.host.value['State'].update(Running=False, Status='exited', ExitCode=0,
+                                           StartedAt=self.host.target['started'])
+            self.host.value['RestartCount'] = 1
+            with self.assertRaisesRegex(Denied, 'x-stop-process-changed'):
+                self.engine.recover(self.key)
+            self.host.create.assert_not_called()
+
+    def test_final_receipt_cannot_use_readiness_from_a_restarted_process(self):
+        path = self.engine.path('transactions', self.key)
+        tx = {**self.tx, 'phase': 'start-intent', 'outcome': None}
+        atomic(path, tx)
+        self.engine.path('receipts', self.key).unlink()
+        target = copy.deepcopy(self.host.target)
+        def ready_then_restart(target, image):
+            self.host.target['started'] = '2026-01-01T00:00:09Z'
+            self.host.value['State']['StartedAt'] = self.host.target['started']
+            self.host.value['RestartCount'] = 1
+            return True
+        self.host.ready = ready_then_restart
+        with self.assertRaisesRegex(Denied, 'x-finish-target-changed'):
+            self.engine.finish(self.key, self.admission, tx, target, False)
+        self.assertEqual(read_json(path)['phase'], 'start-intent')
+        self.assertFalse(self.engine.path('receipts', self.key).exists())
+
+    def test_real_forward_preparation_can_be_abandoned_after_non_target_drift(self):
+        def refuse(target, value, policy, before_signal):
+            raise Denied('x-graceful-signal-unavailable')
+        self.host.term = Mock(side_effect=refuse)
+        with self.original_activation():
+            with self.assertRaisesRegex(Denied, 'x-graceful-signal-unavailable'):
+                self.engine.activate(self.key)
+            journal = self.engine.path('transactions', self.key).read_bytes()
+            self.host.non_targets['api'] = {'id': 'restarted-api'}
+            with self.assertRaisesRegex(Denied, 'x-rollback-window-closed'):
+                self.engine.activate(self.key, rollback=True)
+            with patch('x_abandonment.os.geteuid', return_value=0):
+                disposition = self.engine.reconcile_preparation(self.key)
+            self.assertEqual(disposition['disposition'], 'abandoned-preparation')
+            self.assertEqual(self.engine.path('transactions', self.key).read_bytes(), journal)
+            self.core.exclusive('cohort-' + 'f' * 40 + '-999')
+            with self.assertRaisesRegex(Denied, 'x-release-abandoned'):
+                self.engine.recover(self.key)
+            self.assertEqual(self.host.term.call_count, 1)
+            self.host.create.assert_not_called()
+
+    def test_signal_callback_rejects_generation_change_between_snapshot_and_inspect(self):
+        signals = []
+        ordinary_inspect = self.host.inspect
+        def mismatched_inspect(target):
+            inspected = ordinary_inspect(target)
+            inspected['State']['StartedAt'] = '2026-01-01T00:00:09Z'
+            inspected['RestartCount'] = 1
+            return inspected
+        def term(target, value, policy, before_signal):
+            self.host.inspect = mismatched_inspect
+            before_signal()
+            signals.append(target['id'])
+        self.host.term = term
+        with self.original_activation():
+            with self.assertRaisesRegex(Denied, 'x-stop-process-changed'):
+                self.engine.activate(self.key)
+            journal = read_json(self.engine.path('transactions', self.key))
+            self.assertEqual(journal['phase'], 'prepared')
+            self.assertNotIn('stop_process', journal)
+            self.assertEqual(signals, [])
+
+    def test_stopped_journal_rechecks_the_recorded_generation_before_recreate(self):
+        path = self.engine.path('transactions', self.key)
+        tx = {**self.tx, 'direction': 'rollback', 'phase': 'stopped', 'origin_id': NEW_ID,
+              'outcome': None, 'stop_process': {'started_at': self.host.target['started'], 'restart_count': 0}}
+        atomic(path, tx)
+        self.host.target.update(running=False, started='2026-01-01T00:00:09Z')
+        self.host.value['State'].update(Running=False, Status='exited', ExitCode=0,
+                                       StartedAt=self.host.target['started'])
+        self.host.value['RestartCount'] = 1
+        self.host.create = Mock()
+        with self.assertRaisesRegex(Denied, 'x-stop-process-changed'):
+            self.engine.recover(self.key)
+        self.host.create.assert_not_called()
+        self.assertEqual(read_json(path)['phase'], 'stopped')
 
     def test_unknown_result_fences_same_and_new_intents_and_unrelated_releases(self):
         before = self.unknown_refresh()

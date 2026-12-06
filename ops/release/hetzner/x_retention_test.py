@@ -52,7 +52,7 @@ class XRetention(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        for name in ('admissions', 'transactions', 'receipts', 'inbox'):
+        for name in ('admissions', 'transactions', 'receipts', 'inbox', 'release-reconciliations'):
             (self.root / name).mkdir()
         self.host = Docker(self.root)
         self.core = SimpleNamespace(host=self.host)
@@ -95,6 +95,26 @@ class XRetention(unittest.TestCase):
                    'outcome': 'rolled-back', 'started_at_ns': tx['started_at_ns']}
         atomic(self.root / 'receipts' / (key + '-rollback.json'), receipt, immutable=True)
 
+    def abandoned_preparation(self, release):
+        """Synthetic root disposition; controller/host qualification is tested separately."""
+        key, admission = release
+        tx_path = self.root / 'transactions' / (key + '.json')
+        tx = read_json(tx_path)
+        tx.pop('created_id')
+        tx.update(origin_id=admission['previous_container_id'],
+                  origin_started_at='2026-01-01T00:00:01Z', origin_restart_count=0)
+        atomic(tx_path, tx)
+        disposition = {'schema': 'social-monitor-x-preparation-reconciliation-v1',
+                       'disposition': 'abandoned-preparation', 'key': key,
+                       'admission_sha256': digest(admission), 'journal_sha256': digest(tx),
+                       'container_id': tx['origin_id'], 'image_id': admission['previous_image_id'],
+                       'origin_started_at': tx['origin_started_at'], 'origin_restart_count': 0,
+                       'snapshot_sha256': admission['snapshot_sha256'], 'observed_at_ns': 123456789}
+        path = self.root / 'release-reconciliations' / (key + '.json')
+        atomic(path, disposition, immutable=True)
+        self.assertTrue(transaction_closed(tx_path))
+        return path
+
     def finish(self, release):
         finish_retention(self.core, self.root, *release,
                          historical_admission=historical_admission, transaction_closed=transaction_closed)
@@ -134,6 +154,42 @@ class XRetention(unittest.TestCase):
         self.finish(current)
         self.assertEqual(ledger(self.root), {image('a'), image('b')})
         self.assertTrue(all(p.exists() for p in self.payloads(unfinished)))
+
+    def test_abandoned_preparation_never_replaces_newest_successful_rollback_pair(self):
+        previous = self.release(1, 'a', 'b')
+        abandoned = self.release(2, 'c', 'a', finished=False)
+        self.abandoned_preparation(abandoned)
+        self.finish(abandoned)
+        self.assertEqual(ledger(self.root), {image('a'), image('b')})
+        self.assertNotIn(tag(image('c')), self.host.tags)
+        self.assertTrue(all(not p.exists() for r in (previous, abandoned) for p in self.payloads(r)))
+        self.finish(previous)
+        self.assertEqual(ledger(self.root), {image('a'), image('b')})
+
+    def test_abandoned_candidate_stays_retained_while_any_container_references_it(self):
+        abandoned = self.release(1, 'a', 'b', finished=False)
+        self.abandoned_preparation(abandoned)
+        self.host.used.add(image('a'))
+        self.finish(abandoned)
+        self.assertEqual(ledger(self.root), {image('a'), image('b')})
+        self.assertIn(tag(image('a')), self.host.tags)
+        self.host.used.clear()
+        self.finish(abandoned)
+        self.assertEqual(ledger(self.root), {image('b')})
+        self.assertNotIn(tag(image('a')), self.host.tags)
+
+    def test_invalid_preparation_disposition_cannot_authorize_retirement(self):
+        current = self.release(1, 'a', 'b')
+        abandoned = self.release(2, 'c', 'a', finished=False)
+        disposition = self.abandoned_preparation(abandoned)
+        record = read_json(disposition)
+        atomic(disposition, {**record, 'journal_sha256': image('f')})
+        with self.assertRaisesRegex(Denied, 'x-retention-journal'):
+            self.finish(abandoned)
+        self.assertTrue(all(p.exists() for p in self.payloads(abandoned)))
+        self.finish(current)
+        self.assertEqual(ledger(self.root), {image('a'), image('b'), image('c')})
+        self.assertTrue(all(p.exists() for p in self.payloads(abandoned)))
 
     def test_pre_cutover_rollback_retains_only_original_without_importing_candidate(self):
         current = self.release(1, 'a', 'b', finished=False, retain=False)

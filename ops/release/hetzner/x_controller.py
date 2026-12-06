@@ -9,6 +9,7 @@ from cohort_backend_receive import receive_budget
 from bounds import receive_bytes
 from contract import DIGEST, KEY, RUN, SHA, atomic, digest, read_json, require, sync_dir, trusted
 from x_archive import inspect_bundle, publish_artifact
+from x_abandonment import preparation_abandoned, reconcile_preparation
 from x_host import SERVICE, XHost
 from x_retention import finish_retention, retain_images
 
@@ -55,11 +56,15 @@ def receipt_matches(receipt, admission, outcome, container):
 
 def transaction_closed(path):
     tx = read_json(path)
-    if not isinstance(tx, dict) or tx.get('phase') != 'finished' or tx.get('outcome') not in TERMINAL:
+    if not isinstance(tx, dict):
         return False
     root = path.parent.parent
     admission = historical_admission(root, path.stem)
     if admission is None or tx.get('admission') != admission:
+        return False
+    if preparation_abandoned(root, path.stem, admission, tx):
+        return True
+    if tx.get('phase') != 'finished' or tx.get('outcome') not in TERMINAL:
         return False
     outcome = tx['outcome']
     if tx.get('direction') != ('activate' if outcome == 'activated' else 'rollback'):
@@ -130,7 +135,7 @@ class XRelease:
     def initialize(self):
         for path in (self.root, *(self.root / n for n in
                 ('inbox', 'imports', 'admissions', 'transactions', 'receipts', 'overrides', 'refresh',
-                 'refresh-reconciliations'))):
+                 'refresh-reconciliations', 'release-reconciliations'))):
             path.mkdir(mode=0o700, exist_ok=True); trusted(path, directory=True)
 
     def exclusive(self, key, refresh_reconciliation=None):
@@ -210,12 +215,21 @@ class XRelease:
     def admit(self, key):
         self.exclusive(key)
         item = read_json(self.path('imports', key))
+        admitted = None
+        if self.path('admissions', key).exists():
+            admitted = self.admission(key)
+            fields = ('sha', 'ci_run_id', 'ci_run_attempt', 'archive_sha256', 'image_id', 'archive_bytes',
+                      'image_graph', 'tar_sha256', 'tar_bytes', 'sdk', 'source_files', 'image_env_sha256', 'artifact')
+            require(item == {field: admitted.get(field) for field in fields}, 'x-admitted-artifact-conflict')
+            path = self.path('transactions', key)
+            if path.exists() and transaction_closed(path):
+                # A completed immutable admission is historical evidence; retention
+                # has already removed its payloads. This does not authorize cutover.
+                return admitted
         require(self.authority(item) == item['artifact'], 'x-artifact-authority-changed')
         require(self.archive(item, key) == {k: item[k] for k in
                 ('image_graph', 'tar_sha256', 'tar_bytes', 'sdk', 'source_files', 'image_env_sha256')}, 'x-artifact-changed')
-        if self.path('admissions', key).exists():
-            admitted = self.admission(key)
-            require(all(admitted.get(k) == v for k, v in item.items()), 'x-admitted-artifact-conflict')
+        if admitted is not None:
             return admitted
         snapshot, target, value = self.observe()
         require(self.host.image_environment(target['image']) == item['image_env_sha256'],
@@ -238,7 +252,8 @@ class XRelease:
         require(value['sha'] + '-' + value['ci_run_id'] == key, 'x-admission-binding')
         return value
 
-    def current(self, key):
+    def current(self, key, *, readiness=True):
+        require(readiness or os.geteuid() == 0, 'x-reconciliation-root')
         admission = self.admission(key)
         tx = read_json(self.path('transactions', key))
         require(transaction_closed(self.path('transactions', key))
@@ -248,17 +263,30 @@ class XRelease:
         require(receipt.get('admission_sha256') == digest(admission) and receipt.get('outcome') == 'activated'
                 and receipt.get('container_id') == tx['created_id'], 'x-receipt-binding')
         snapshot, target, value = self.observe(admission, historical_snapshot=False)
-        require(target['id'] == tx['created_id'] and self.host.ready(target, admission['image_id']),
+        require(target['id'] == tx['created_id'] and target['image'] == admission['image_id'],
                 'x-not-qualified-active')
-        after, observed, _ = self.observe(admission, historical_snapshot=False)
-        require(after == snapshot and observed == target, 'x-verification-changed')
-        return admission, tx, target, value
+        require(value['State']['Running'] == target['running']
+                and value['State']['StartedAt'] == target['started'], 'x-verification-changed')
+        if readiness:
+            require(target['running'] and self.host.ready(target, admission['image_id']), 'x-not-qualified-active')
+        after, observed, inspected = self.observe(admission, historical_snapshot=False)
+        require(after == snapshot and observed == target
+                and inspected['State']['Running'] == target['running']
+                and inspected['State']['StartedAt'] == target['started']
+                and inspected['RestartCount'] == value['RestartCount'], 'x-verification-changed')
+        return admission, tx, target, inspected
 
     def finish(self, key, admission, tx, target, rollback):
         image = admission['previous_image_id'] if rollback else admission['image_id']
-        _, observed, _ = self.observe(admission)
-        require(observed['id'] == target['id'], 'x-finish-target-changed')
+        before, observed, value = self.observe(admission)
+        require(observed == target and value['State']['Running'] == target['running']
+                and value['State']['StartedAt'] == target['started'], 'x-finish-target-changed')
         require(self.host.ready(target, image), 'x-unready')
+        after, observed, inspected = self.observe(admission)
+        require(after == before and observed == target
+                and inspected['State']['Running'] == target['running']
+                and inspected['State']['StartedAt'] == target['started']
+                and inspected['RestartCount'] == value['RestartCount'], 'x-finish-target-changed')
         receipt = {'schema': 'social-monitor-x-release-receipt-v1', **self.core.binding(admission),
             'ci_run_attempt': admission['ci_run_attempt'], 'admission_sha256': digest(admission),
             'scope': [SERVICE], 'container_id': target['id'], 'active_image_id': image,
@@ -274,6 +302,8 @@ class XRelease:
 
     def activate(self, key, rollback=False):
         self.exclusive(key)
+        disposition = self.path('release-reconciliations', key)
+        require(not disposition.exists() and not disposition.is_symlink(), 'x-release-abandoned')
         admission, path = self.admission(key), self.path('transactions', key)
         tx = read_json(path) if path.exists() else None
         require(tx is None or tx.get('admission') == admission, 'x-transaction-binding')
@@ -305,7 +335,7 @@ class XRelease:
                                  transaction_closed=transaction_closed, historical_admission=historical_admission)
                 return read_json(self.path('receipts', key + ('-rollback' if rollback else '')))
         if tx:
-            require(tx.get('phase') in ('prepared', 'stop-intent', 'stopped', 'create-intent', 'created', 'start-intent'),
+            require(tx.get('phase') in ('prepared', 'stop-intent', 'stopped', 'candidate-exited', 'create-intent', 'created', 'start-intent'),
                     'x-journal-unknown')
             if rollback and tx['direction'] != 'rollback':
                 # Reconcile only an observed exact origin or the one journaled create.
@@ -319,8 +349,11 @@ class XRelease:
                         require(tx['phase'] == 'create-intent', 'x-rollback-target-drift')
                         self.host.created_after(observed_value, tx['create_at_ns'])
                 phase = 'stop-intent' if observed['id'] == tx['origin_id'] and tx['phase'] == 'stop-intent' else 'prepared'
+                stop_process = tx.get('stop_process')
                 tx = {'admission': admission, 'phase': phase, 'direction': 'rollback',
                       'origin_id': observed['id'], 'outcome': None, 'started_at_ns': time.time_ns()}
+                if phase == 'stop-intent':
+                    tx['stop_process'] = stop_process
                 atomic(path, tx)
             require(tx['direction'] == ('rollback' if rollback else 'activate'), 'x-direction-conflict')
         _, target, value = self.observe(admission, transitional=True)
@@ -330,7 +363,9 @@ class XRelease:
             require(self.authority(admission) == admission['artifact'], 'x-authority-changed')
             self.archive(admission, key)
             tx = {'admission': admission, 'direction': 'activate', 'phase': 'prepared',
-                  'origin_id': target['id'], 'started_at_ns': time.time_ns(), 'outcome': None}
+                  'origin_id': target['id'], 'origin_started_at': value['State']['StartedAt'],
+                  'origin_restart_count': value['RestartCount'],
+                  'started_at_ns': time.time_ns(), 'outcome': None}
         image = admission['previous_image_id'] if rollback else admission['image_id']
         with self.host.ownership(admission['database'], exclusive=True) as share:
             if (rollback and tx['phase'] == 'prepared' and target['running']
@@ -350,24 +385,56 @@ class XRelease:
                     self.core.host.import_image(self.path('inbox', key + '-' + admission['ci_run_attempt'], '.tar'), admission)
                 retain_images(self.core, self.root, admission)
                 def before_signal():
+                    _, dispatch_target, dispatch_value = self.observe(admission, transitional=True,
+                        snapshot_denial='x-rollback-window-closed' if rollback else 'x-non-target-changed')
+                    require(dispatch_target == target
+                            and dispatch_value['State']['Running'] == target['running'] == value['State']['Running']
+                            and dispatch_value['State']['StartedAt'] == target['started'] == value['State']['StartedAt']
+                            and dispatch_value['RestartCount'] == value['RestartCount'], 'x-stop-process-changed')
+                    tx['stop_process'] = {'started_at': dispatch_value['State']['StartedAt'],
+                                          'restart_count': dispatch_value['RestartCount']}
                     tx['phase'] = 'stop-intent'; atomic(path, tx)
                 if target['running']:
-                    self.host.term(target, value, before_signal)
+                    self.host.term(target, value, admission['restart_policy'], before_signal)
+                elif (rollback and target['id'] != admission['previous_container_id']
+                      and target['image'] == admission['image_id']):
+                    # This exact journaled candidate had already exited (or never
+                    # started). No stop was dispatched and no drain is pending.
+                    self.host.restart_policy(target, {'Name': 'no', 'MaximumRetryCount': 0})
+                    _, observed, inspected = self.observe(admission, transitional=True,
+                        snapshot_denial='x-rollback-window-closed')
+                    require(observed == target and not inspected['State']['Running']
+                            and inspected['State'].get('Status') in ('created', 'exited'), 'x-stop-target-drift')
+                    tx['phase'] = 'candidate-exited'; atomic(path, tx)
                 else:
                     before_signal()
             if tx['phase'] == 'stop-intent':
                 # Never replay SIGTERM or invent drain completion after an unknown effect.
                 _, target, value = self.observe(admission, transitional=True)
                 require(target['id'] == tx['origin_id'], 'x-stop-target-drift')
+                require(tx.get('stop_process') == {'started_at': value['State']['StartedAt'],
+                        'restart_count': value['RestartCount']}, 'x-stop-process-changed')
                 if target['running']:
                     return {'phase': 'draining', **self.core.binding(admission)}
                 if value['State'].get('ExitCode') != 0:
                     self.host.restore_restart(target['id'], admission['restart_policy'])
                     require(False, 'x-graceful-stop-unproved')
                 tx['phase'] = 'stopped'; atomic(path, tx)
-            if tx['phase'] == 'stopped':
+            if tx['phase'] in ('stopped', 'candidate-exited'):
+                _, target, value = self.observe(admission, transitional=True)
                 require(target['id'] == tx['origin_id'] and not target['running']
-                        and value['State'].get('ExitCode') == 0, 'x-stop-target-drift')
+                        and not value['State']['Running'], 'x-stop-target-drift')
+                if tx['phase'] == 'candidate-exited':
+                    require(rollback and target['id'] != admission['previous_container_id']
+                            and target['image'] == admission['image_id']
+                            and value['State'].get('Status') in ('created', 'exited')
+                            and value['HostConfig']['RestartPolicy'] == {'Name': 'no', 'MaximumRetryCount': 0},
+                            'x-stop-target-drift')
+                else:
+                    require(value['State'].get('ExitCode') == 0, 'x-stop-target-drift')
+                    require(tx.get('stop_process') == {'started_at': value['State']['StartedAt'],
+                            'restart_count': value['RestartCount']}
+                            and target['started'] == value['State']['StartedAt'], 'x-stop-process-changed')
                 tx.update(phase='create-intent', create_at_ns=time.time_ns()); atomic(path, tx)
                 self.host.create(image, self.path('overrides', key + ('-rollback' if rollback else '')), admission['compose_hash'])
             if tx['phase'] == 'create-intent':
@@ -441,13 +508,15 @@ class XRelease:
             and value.get('schema') == 'social-monitor-x-session-refresh-receipt-v1'
             and value.get('phase') == 'intent' and value.get('intent') == intent, 'x-refresh-unknown')
         self.exclusive(key, refresh_reconciliation=path)
-        admission, _, target, _ = self.current(key)
-        require(value['admission_sha256'] == digest(admission) and value['container_id'] == target['id'],
-                'x-reconciliation-binding')
+        admission = self.admission(key)
         with self.host.ownership(admission['database'], exclusive=True):
-            _, observed, inspected = self.observe(admission, historical_snapshot=False)
-            require(observed == target and 'ExecIDs' in inspected and inspected['ExecIDs'] in (None, []),
-                    'x-refresh-still-running')
+            # Quiescence can be proved for an unready or stopped historical owner.
+            # Both process observations occur under native ownership; this never
+            # upgrades the unknown refresh result to success or permits its replay.
+            current, _, target, inspected = self.current(key, readiness=False)
+            require(current == admission and value['admission_sha256'] == digest(admission)
+                    and value['container_id'] == target['id'], 'x-reconciliation-binding')
+            require('ExecIDs' in inspected and inspected['ExecIDs'] in (None, []), 'x-refresh-still-running')
             resolution_path = self.path('refresh-reconciliations', key + '-' + intent)
             if resolution_path.exists():
                 require(refresh_closed(path), 'x-reconciliation-binding')
@@ -459,6 +528,10 @@ class XRelease:
             atomic(resolution_path, resolution, immutable=True)
             require(refresh_closed(path), 'x-reconciliation-binding')
             return resolution
+
+    def reconcile_preparation(self, key):
+        return reconcile_preparation(self, key, transaction_closed=transaction_closed,
+                                     historical_admission=historical_admission)
 
     def dispatch(self, verb, args, stream):
         require(verb in ('receive', 'admit', 'activate', 'recover', 'verify', 'rollback', 'receipt', 'session-refresh'), 'x-verb')

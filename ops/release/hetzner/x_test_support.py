@@ -131,7 +131,7 @@ class DockerModel:
     def target(self):
         v = self.value
         return {'id': v['Id'], 'name': v['Name'], 'image': v['Image'], 'service': SERVICE,
-                'project': self.c['project'], 'running': v['State']['Running']}
+                'project': self.c['project'], 'running': v['State']['Running'], 'started': v['State']['StartedAt']}
 
     def snapshot(self, **kwargs):
         check(kwargs.get('target_services') == (SERVICE,), 'fixture-target-scope')
@@ -202,7 +202,7 @@ class DockerModel:
             check(args[1:3] == ('--signal', 'SIGTERM'), 'fixture-graceful-only')
             if not self.hold_stop: self.value['State'].update(Running=False, Status='exited')
         elif args[0] == 'start':
-            self.value['State'].update(Running=True, Status='running')
+            self.value['State'].update(Running=True, Status='running', StartedAt=datetime.now(timezone.utc).isoformat())
             if self.fail_start_after_effect:
                 self.fail_start_after_effect = False
                 raise RuntimeError('synthetic interruption')

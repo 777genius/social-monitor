@@ -331,10 +331,16 @@ class XHost:
         host.command(host.compose(override) +
                           ['up', '--no-start', '--force-recreate', '--no-deps', '--no-build', '--pull', 'never', SERVICE])
 
-    def term(self, target, value, before_signal):
-        require(WorkerHost(self.host).signal_ready(value), 'x-graceful-signal-unavailable')
-        policy = dict(value['HostConfig']['RestartPolicy'])
+    def term(self, target, value, restart_policy, before_signal):
+        require(isinstance(restart_policy, dict) and set(restart_policy) == {'Name', 'MaximumRetryCount'}
+                and restart_policy['Name'] in ('no', 'always', 'unless-stopped', 'on-failure')
+                and type(restart_policy['MaximumRetryCount']) is int
+                and restart_policy['MaximumRetryCount'] >= 0, 'worker-restart-policy')
+        policy = dict(restart_policy)
+        preparing_restart = False
         try:
+            require(WorkerHost(self.host).signal_ready(value), 'x-graceful-signal-unavailable')
+            preparing_restart = True
             self.host.docker('update', '--restart=no', target['id'])
             current = self.inspect(target)
             require(current['State']['Running'] and current['State']['StartedAt'] == value['State']['StartedAt']
@@ -343,7 +349,8 @@ class XHost:
             before_signal()
             self.host.docker('kill', '--signal', 'SIGTERM', target['id'])
         except Exception:
-            self.restore_restart(target['id'], policy)
+            if preparing_restart or value['HostConfig']['RestartPolicy'] != policy:
+                self.restore_restart(target['id'], policy)
             raise
 
     def restore_restart(self, target_id, policy):
