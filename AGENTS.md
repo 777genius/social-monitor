@@ -1,6 +1,6 @@
 # Social Monitor Agent Rules
 
-For new or materially changed maintained JS/TS external-command execution, follow the [shared node-or-bun rule](https://github.com/agent-teams-ai/.github/blob/main/docs/development-tools.md#node-or-bun-process-execution): reuse the qualified shared mechanism for supported finite commands, develop reusable gaps upstream, and document specialized exceptions. Preserve existing agent-session/Host lifecycle ownership and Flutter/native boundaries; do not migrate unrelated code.
+For new or materially changed maintained JS/TS finite external commands, follow the [shared node-or-bun rule](https://github.com/agent-teams-ai/.github/blob/main/docs/development-tools.md#node-or-bun-process-execution): use node-or-bun directly or an existing qualified runner that delegates to it. Select the Node/Bun adapter explicitly at the existing entrypoint; no runtime autodetection or duplicate generic runner. Develop reusable gaps upstream and document concrete specialized exceptions. Preserve agent-session/Host lifecycle ownership and Flutter/native boundaries. Do not migrate unrelated code.
 
 This file is the root entrypoint for every agent working in this repository.
 Read it before changing code, then load the linked rule files for the area you touch.
