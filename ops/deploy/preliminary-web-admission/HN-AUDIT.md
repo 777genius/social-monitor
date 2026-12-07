@@ -4,7 +4,7 @@
 `POST /reader-posts/hn-cohort-audit` to an **already admitted** preliminary gateway.
 It does not run first-admission credential provisioning. Existing publication
 `PATHS`, first-admission APIs, public read guards, Basic users/source/guards and
-the literal server-owned upstream Bearer remain unchanged.
+the literal server-owned upstream `Bearer` remain unchanged.
 
 The exact previous nginx map/method guard and Caddy marker/closed regex are
 required. Unrecognized policy, shared admin host, replay or source drift refuses.
@@ -70,6 +70,6 @@ Do not create a JWT/user/grant, extract existing bearer or bypass the gateway.
 Portable suite: `python3 -I -B -m unittest discover -s ops/deploy/preliminary-web-admission -p 'test_*.py' -v`.
 Opt-in `PRELIMINARY_TEST_NGINX` and `PRELIMINARY_TEST_CADDY` cases require an isolated
 Linux TEST network namespace; they exercise the actual HN policies, retained
-publication reads/writes, Basic/server-Bearer behavior and closed foreign/public/
+publication reads/writes, Basic/server-`Bearer` behavior and closed foreign/public/
 alias/method/Origin/JSON cases. Skips do not prove real parser/runtime behavior.
 No tests here establish deployed JWT validity, current grants or recovery authority.

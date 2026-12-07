@@ -376,7 +376,8 @@ def frontend_source_path(path):
 
 
 def package_ci_path(path):
-    return (path == 'package.json' or path in PACKAGE_CI_TS or path.startswith(('docs/', 'ops/release/')) or
+    return (path in ('package.json', 'ops/deploy/preliminary-web-admission/HN-AUDIT.md') or
+            path in PACKAGE_CI_TS or path.startswith(('docs/', 'ops/release/')) or
             frontend_source_path(path) or
             re.fullmatch(r'scripts/lib/durable-backend-e2e-[a-z0-9-]+\.ts', path) is not None or
             path.startswith('scripts/') and path.endswith('.mjs') and path not in PACKAGE_COPIED_MJS or
