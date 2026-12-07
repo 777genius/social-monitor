@@ -8,7 +8,16 @@ the literal server-owned upstream `Bearer` remain unchanged.
 
 Two exact historical/current nginx map preimages and two exact Caddy closed
 matcher preimages are recognized. Unknown maps, symbol collisions, wrong context
-or method guards refuse. Unrecognized policy, shared admin host, replay or source drift refuses.
+or method guards refuse. Unrecognized policy, replay or source drift refuses. Nginx accepts a shared
+admin server only when it has exactly one server-level literal `server_name`
+directive: admin plus distinct ordinary hostnames. Public-host aliases, wildcard,
+regex, variable, malformed, duplicate and nested/multiple name declarations refuse.
+Both shared nginx profiles retain every publication map byte and add isolated raw
+HN route, case-sensitive exact normalized `$host`, Origin and JSON gates plus one
+method allowance. A shared alias or unknown Host reaching the admin default server
+cannot admit HN even with the correct Origin and Basic credentials. Existing
+publication behavior on those names is preserved. `$host` uses nginx's normal
+case/port normalization. Caddy still requires an exclusive admin site.
 Only exact admin Origin and JSON are allowed. `/api/` aliases, suffixes and other
 write methods remain closed; nginx additionally rejects noncanonical raw paths
 and all HN query strings. Private candidate data belongs in the body only.

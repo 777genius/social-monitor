@@ -36,7 +36,7 @@ class HnLegacyAdmissionTests(unittest.TestCase):
         for old in (b'server {\n' + NGINX_MAPS + b'}\n' + NGINX[len(NGINX_MAPS):],
           NGINX.replace(guard, b'# ' + guard),
           NGINX.replace(guard, b'location /nested {\n' + guard + b'\n}'),
-          NGINX.replace(b'server_name admin.social-monitor.app;', b'server_name admin.social-monitor.app alias.invalid;')):
+          NGINX.replace(b'server_name admin.social-monitor.app;', b'server_name admin.social-monitor.app social-monitor.app;')):
             with self.assertRaises(Refusal):hn.nginx(old)
 
     def test_guard_insertion_cannot_target_an_earlier_comment(self):
