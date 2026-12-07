@@ -6,12 +6,21 @@ It does not run first-admission credential provisioning. Existing publication
 `PATHS`, first-admission APIs, public read guards, Basic users/source/guards and
 the literal server-owned upstream `Bearer` remain unchanged.
 
-The exact previous nginx map/method guard and Caddy marker/closed regex are
-required. Unrecognized policy, shared admin host, replay or source drift refuses.
+Two exact historical/current nginx map preimages and two exact Caddy closed
+matcher preimages are recognized. Unknown maps, symbol collisions, wrong context
+or method guards refuse. Unrecognized policy, shared admin host, replay or source drift refuses.
 Only exact admin Origin and JSON are allowed. `/api/` aliases, suffixes and other
 write methods remain closed; nginx additionally rejects noncanonical raw paths
 and all HN query strings. Private candidate data belongs in the body only.
-Existing publication paths retain their existing query behavior.
+Existing publication paths retain their existing query behavior. For the historical
+normalized `$uri` profile, all four publication maps remain byte-for-byte intact,
+including broad withdrawal IDs and normalization behavior. Separate raw
+`$request_uri` HN route/post maps share only the retained Origin/JSON gates and
+add one exclusive-admin method allowance. The current raw publication profile
+keeps its existing strict UUID/query policy. Caddy appends only the HN path to the
+selected exact closed regex, retaining its withdrawal expression; both native
+compiled-policy validations use that selected candidate regex. This route-only
+upgrade does not migrate or tighten historical publication policy.
 
 ## Separate route-only phases
 

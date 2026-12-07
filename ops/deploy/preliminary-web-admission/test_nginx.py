@@ -237,5 +237,25 @@ class HnNginxTests(NginxTests):
         self.assertEqual(self.request('POST', PATH, content_type='application/json; charset=utf-8')[0], 200)
 
 
+class LegacyHnNginxTests(HnNginxTests):
+    # Historical normalized publication routes intentionally accept these paths.
+    # Current-profile strict checks stay active in the original two test classes.
+    test_noncanonical_raw_paths_and_malformed_withdrawal_ids_are_refused = None
+
+    @staticmethod
+    def policy(original):
+        from hn_audit_admission import nginx
+        from test_hn_legacy_fixtures import NGINX
+        return nginx(NGINX)
+
+    def test_legacy_publication_normalization_queries_and_broad_withdrawal_are_unchanged(self):
+        for path in ('/preliminary-summary-%70reviews', '/x/../preliminary-summary-previews', '//preliminary-summary-previews'):
+            self.assertEqual(self.request('POST', path)[0], 200)
+        for publication in ('-' * 36, '0' * 36, '00000000-0000-0000-8000-000000000001'):
+            path = '/preliminary-publications/' + publication + '/withdraw?retained=yes'
+            self.assertEqual(self.request('POST', path), (200, ('POST:' + path + ':Bearer synthetic-fixture-only').encode()))
+        self.assertEqual(self.request('POST', '/preliminary-publications/invalid/withdraw')[0], 405)
+
+
 if __name__ == '__main__':
     unittest.main()
