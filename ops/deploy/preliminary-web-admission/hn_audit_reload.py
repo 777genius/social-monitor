@@ -63,10 +63,14 @@ class Nginx:
 
 class Caddy:
     NAME = 'hn-caddy'
+    candidate_write_path = None
     @staticmethod
     def prepare(sha, device, inode):
+        Caddy.candidate_write_path = None
         spec, raw = expected(edge.PROJECT, sha, device, inode)
-        return {'caddy': spec}, {'caddy': raw}, {'caddy': policy.caddy(raw)}
+        candidate, selected_path = policy.caddy_with_path(raw)
+        Caddy.candidate_write_path = selected_path
+        return {'caddy': spec}, {'caddy': raw}, {'caddy': candidate}
     @staticmethod
     def identity():
         raw = run(['systemctl', 'show', 'caddy.service', '--property=MainPID,ActiveState,ExecMainStartTimestampMonotonic'], stage='hn-caddy-identity')
@@ -77,12 +81,14 @@ class Caddy:
         return raw
     @staticmethod
     def validate_before(output):
+        require(Caddy.candidate_write_path in (policy.WRITE_PATH, policy.LEGACY_WRITE_PATH), 'hn-caddy-unbound-policy')
         candidate = output / 'candidate.caddy'
-        edge.verify_compiled_policy(edge.adapted(edge.BINARY, candidate), policy.WRITE_PATH)
+        edge.verify_compiled_policy(edge.adapted(edge.BINARY, candidate), Caddy.candidate_write_path)
         run([edge.BINARY, 'validate', '--config', str(candidate), '--adapter', 'caddyfile'], stage='hn-caddy-candidate-validate')
     @staticmethod
     def validate_after():
-        edge.verify_compiled_policy(edge.adapted(edge.BINARY, edge.MAIN), policy.WRITE_PATH)
+        require(Caddy.candidate_write_path in (policy.WRITE_PATH, policy.LEGACY_WRITE_PATH), 'hn-caddy-unbound-policy')
+        edge.verify_compiled_policy(edge.adapted(edge.BINARY, edge.MAIN), Caddy.candidate_write_path)
         run([edge.BINARY, 'validate', '--config', edge.MAIN, '--adapter', 'caddyfile'], stage='hn-caddy-main-validate')
     @staticmethod
     def reload():

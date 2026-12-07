@@ -19,6 +19,8 @@ from test_caddy_admission import FIXTURE
 class CaddyRuntimeTests(unittest.TestCase):
     policy = staticmethod(transform)
     expected_path = None
+    initial_source = FIXTURE
+    original_closed_path = PATHS[0]
     @classmethod
     def setUpClass(cls):
         if os.readlink('/proc/self/ns/net') == os.readlink('/proc/1/ns/net'):
@@ -42,11 +44,11 @@ class CaddyRuntimeTests(unittest.TestCase):
         cls.server = ThreadingHTTPServer(('127.0.0.1', 8083), Upstream)
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
         cls.binary = os.environ['PRELIMINARY_TEST_CADDY']
-        cls.start(FIXTURE)
-        if cls.request('POST', PATHS[0])[0] != 405:
+        cls.start(cls.initial_source)
+        if cls.request('POST', cls.original_closed_path)[0] != 405:
             raise RuntimeError('synthetic-original-edge-not-readonly')
         cls.stop()
-        candidate = cls.policy(FIXTURE)
+        candidate = cls.policy(cls.initial_source)
         cls.config = cls.root / 'Caddyfile'
         cls.config.write_bytes(candidate)
         if cls.expected_path is None:verify_compiled_policy(adapted(cls.binary, cls.config))
@@ -149,3 +151,25 @@ class HnCaddyRuntimeTests(CaddyRuntimeTests):
         for content_type in (None, 'text/plain', 'application/jsonp'):
             self.assertEqual(self.request('POST', PATH, content_type=content_type)[0], 405)
         self.assertEqual(self.request('POST', PATH, content_type='application/json; charset=utf-8')[0], 200)
+
+
+class LegacyHnCaddyRuntimeTests(HnCaddyRuntimeTests):
+    from test_hn_legacy_fixtures import CADDY as initial_source
+    from hn_audit_admission import LEGACY_WRITE_PATH as expected_path, PATH as original_closed_path
+    # This new fixture preserves historical broad withdrawal behavior; the current
+    # profile's strict-UUID test remains unchanged in both original test classes.
+    test_withdrawal_grouped_hex_cases_and_queries = None
+
+    @staticmethod
+    def policy(original):
+        from hn_audit_admission import caddy
+        return caddy(original)
+
+    def test_legacy_publication_queries_and_broad_withdrawal_are_unchanged(self):
+        for publication in ('-' * 36, '0' * 36, 'ABCDEF12-3456-4ABC-8DEF-123456ABCDEF'):
+            for query in ('', '?interestId=synthetic%2Fquery'):
+                path = '/preliminary-publications/' + publication + '/withdraw' + query
+                self.assertEqual(self.request('POST', path), (200, ('synthetic-upstream:POST:' + path).encode()))
+        for path in PATHS:
+            self.assertEqual(self.request('POST', path + '?retained=yes')[0], 200)
+        self.assertEqual(self.request('POST', '/preliminary-publications/invalid/withdraw')[0], 405)
