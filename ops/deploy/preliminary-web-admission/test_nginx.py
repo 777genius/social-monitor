@@ -257,5 +257,36 @@ class LegacyHnNginxTests(HnNginxTests):
         self.assertEqual(self.request('POST', '/preliminary-publications/invalid/withdraw')[0], 405)
 
 
+class SharedHnNginxTests(HnNginxTests):
+    @staticmethod
+    def policy(original):
+        from hn_audit_admission import nginx
+        from test_hn_shared_host import shared_preimage
+        return nginx(shared_preimage(transform(original)))
+
+    def test_shared_alias_and_unknown_default_host_cannot_use_hn_with_valid_origin_and_basic(self):
+        from hn_audit_admission import PATH
+        from test_hn_shared_host import ALIAS
+        self.assertEqual(self.request('POST', PATH)[0], 200)
+        self.assertEqual(self.request('POST', PATH, host=ADMIN + ':8080')[0], 200)
+        for host in (ALIAS, 'unknown.invalid', ADMIN + '.evil.invalid', '127.0.0.1'):
+            self.assertEqual(self.request('GET', '/auth/session', host=host)[0], 200)
+            self.assertEqual(self.request('POST', PATHS[0], host=host)[0], 200)
+            self.assertEqual(self.request('POST', PATH, host=host)[0], 405)
+        self.assertEqual(self.request('POST', PATH, host=PUBLIC)[0], 405)
+
+
+class SharedLegacyHnNginxTests(LegacyHnNginxTests):
+    @staticmethod
+    def policy(original):
+        from hn_audit_admission import nginx
+        from test_hn_legacy_fixtures import NGINX
+        from test_hn_shared_host import shared_preimage
+        return nginx(shared_preimage(NGINX))
+
+    test_shared_alias_and_unknown_default_host_cannot_use_hn_with_valid_origin_and_basic = (
+      SharedHnNginxTests.test_shared_alias_and_unknown_default_host_cannot_use_hn_with_valid_origin_and_basic)
+
+
 if __name__ == '__main__':
     unittest.main()

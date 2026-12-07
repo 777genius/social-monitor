@@ -41,10 +41,10 @@ class HnAuditPolicyTests(unittest.TestCase):
     def test_nginx_requires_exclusive_admin_server_name(self):
         old = transform(NGINX)
         name = f'server_name {ADMIN};'.encode()
-        for shared in (f'server_name {ADMIN} alias.invalid;',
-                       f'server_name {ADMIN} "alias.invalid";',
+        for shared in (f'server_name {ADMIN} {PUBLIC};',
+                       f'server_name {ADMIN} "*.invalid";',
                        f'server_name {ADMIN};\n  server_name alias.invalid;'):
-            with self.subTest(shared=shared), self.assertRaisesRegex(Refusal, 'hn-nginx-exclusive-admin'):
+            with self.subTest(shared=shared), self.assertRaisesRegex(Refusal, 'hn-nginx-admin-literal-hosts'):
                 hn.nginx(old.replace(name, shared.encode()))
         self.assertIn(hn.MARKER.encode(), hn.nginx(old.replace(name, name + b' # alias.invalid')))
 

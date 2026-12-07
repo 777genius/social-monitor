@@ -1,6 +1,6 @@
 """Upgrade either exact admitted policy preimage without changing publication behavior."""
 import re
-from admission import (ADMIN, MARKER as NGINX_MARKER, _masked, auth_directives,
+from admission import (ADMIN, PUBLIC, MARKER as NGINX_MARKER, _masked, auth_directives,
                        policy_maps, require, server_span, validate_admin_basic)
 import caddy_admission as edge
 
@@ -51,6 +51,28 @@ map "$hn_cohort_route_allowed:$preliminary_origin_allowed:$preliminary_json_allo
 
 '''
 
+# Nginx string-map keys ignore case; this regex is deliberately case-sensitive.
+# $host is Nginx's normalized hostname, without the request's optional port.
+SHARED_HN_MAPS = HN_MAPS.replace(MARKER, MARKER + r'''
+map $host $hn_cohort_host_allowed {
+  default 0;
+  "~^admin[.]social-monitor[.]app$" 1;
+}''', 1).replace('$hn_cohort_route_allowed:$preliminary_origin_allowed:',
+  '$hn_cohort_route_allowed:$hn_cohort_host_allowed:$preliminary_origin_allowed:', 1).replace(
+  '"1:1:1" 1;', '"1:1:1:1" 1;', 1)
+
+
+def shared_admin_host(block):
+    declarations = auth_directives(block, 'server_name')
+    require(len(declarations) == 1 and declarations[0][0] == 1, 'hn-nginx-admin-literal-hosts')
+    names = declarations[0][1]
+    normalized = [name.lower() for name in names]
+    literal = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*'
+    require(ADMIN in names and PUBLIC not in normalized and len(normalized) == len(set(normalized)) and
+      all(len(name) <= 253 and re.fullmatch(literal, name) for name in normalized),
+      'hn-nginx-admin-literal-hosts')
+    return len(names) > 1
+
 
 def at_depth(text, offset, depth, token):
     structure = _masked(text)
@@ -76,19 +98,20 @@ def nginx(original):
       'hn-nginx-map-symbol-collision')
     start, end = server_span(text, ADMIN)
     block = text[start:end]
-    require(auth_directives(block, 'server_name', 1) == [(1, [ADMIN])], 'hn-nginx-exclusive-admin')
+    shared = shared_admin_host(block)
     require(block.count(METHOD_GUARD) == 1, 'hn-nginx-legacy-method-guard')
     require(at_depth(block, block.index(METHOD_GUARD), 1, 'set ') and
       _masked(block).count('$preliminary_post_allowed') == 1, 'hn-nginx-guard-context')
     validate_admin_basic(text)
-    if old == LEGACY_NGINX_MAPS:
-        # Preserve all four normalized-$uri publication maps byte for byte. Only
-        # this isolated raw HN route joins the already retained Origin/JSON gates.
+    if old == LEGACY_NGINX_MAPS or shared:
+        # Both shared profiles keep every publication map byte for byte. The
+        # isolated HN route additionally requires exact admin $host on shared sites.
         added_guard = '  if ($hn_cohort_post_allowed = 1) { set $preliminary_method_allowed 1; }\n'
         updated_guard = METHOD_GUARD.replace('  if ($preliminary_method_allowed = 0)',
                          added_guard + '  if ($preliminary_method_allowed = 0)', 1)
         updated = block.replace(METHOD_GUARD, updated_guard, 1)
-        return (text[:start] + updated + text[end:]).replace(old, old + HN_MAPS, 1).encode()
+        return (text[:start] + updated + text[end:]).replace(
+          old, old + (SHARED_HN_MAPS if shared else HN_MAPS), 1).encode()
     new = old.replace(NGINX_MARKER, NGINX_MARKER + '\n' + MARKER, 1).replace(
       '  default 0;', '  "~^POST:' + PATH + '$" 1;\n  default 0;', 1)
     return text.replace(old, new, 1).encode()
