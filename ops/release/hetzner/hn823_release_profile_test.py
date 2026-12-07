@@ -166,6 +166,34 @@ class ProfileTests(unittest.TestCase):
         with self.assertRaisesRegex(Denied, '^hn823-runtime-boundary$'):
             profile.qualify_binding(self.gh, SOURCE_BASE, SYNTHETIC_CONTINUATION, self.source_rows, **DEPS)
 
+    def test_exact_hn_admission_doc_continuation_producer_consumer_and_sibling_denials(self):
+        document = 'ops/deploy/preliminary-web-admission/HN-AUDIT.md'
+        self.trees[SYNTHETIC_CONTINUATION][document] = {
+            'mode': '100644', 'type': 'blob', 'sha': 'e' * 40}
+        value = self.collect(SYNTHETIC_CONTINUATION)
+        for delta in value['deltas'].values():
+            self.assertIn(document, delta['reviewed_hn823']['continuation'])
+        with self.reference_binding():
+            backend_compatibility(value, {s: SOURCE_BASE for s in value['deltas']},
+                                  SYNTHETIC_CONTINUATION, SNAPSHOT)
+        for path in ('ops/deploy/preliminary-web-admission/README.md',
+                     'ops/deploy/preliminary-web-admission/runtime.py',
+                     'ops/deploy/preliminary-web-admission/Dockerfile',
+                     '.github/workflows/hetzner-x-release.yml'):
+            self.setUp()
+            self.assertFalse(package_ci_path(path))
+            self.trees[SYNTHETIC_CONTINUATION][path] = {
+                'mode': '100644', 'type': 'blob', 'sha': 'e' * 40}
+            with self.subTest(path=path), self.assertRaisesRegex(Denied, '^hn823-reviewed-delta$'):
+                self.collect(SYNTHETIC_CONTINUATION)
+            tampered = copy.deepcopy(value)
+            for delta in tampered['deltas'].values():
+                delta['reviewed_hn823']['continuation'].append(path)
+                delta['changed_paths'].append(path)
+            with self.subTest(consumer=path), self.reference_binding(), self.assertRaises(Denied):
+                backend_compatibility(tampered, {s: SOURCE_BASE for s in tampered['deltas']},
+                                      SYNTHETIC_CONTINUATION, SNAPSHOT)
+
     def test_foreign_base_with_unchanged_foreign_runtime_cannot_be_qualified(self):
         other_base, other_anchor = 'b' * 40, 'c' * 40
         self.trees[other_base] = copy.deepcopy(self.trees[SOURCE_BASE])
