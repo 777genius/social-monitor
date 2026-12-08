@@ -1,14 +1,21 @@
 import { type INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { SummaryReadyEventDispatcher } from '@social-monitor/delivery/interfaces/events/summary-ready-event.dispatcher';
-import { tenantId, workspaceId } from '@social-monitor/shared-kernel';
+import { InMemoryMetricsRecorder } from '@social-monitor/platform-metrics';
+import { SystemClock, tenantId, workspaceId } from '@social-monitor/shared-kernel';
 import { InMemorySummaryEventPublisher } from '@social-monitor/summary/adapters/messaging/in-memory-summary-event-publisher';
 import { ExecuteSummaryJobCommandHandler } from '@social-monitor/summary/interfaces/queue/execute-summary-job-command.handler';
 import request from 'supertest';
 
 import { AppModule } from '../../apps/api-gateway/src/app.module';
 import { DeliveryServiceModule } from '../../apps/delivery-service/src/delivery-service.module';
+import { SummaryReadyEventDrainLoop } from '../../apps/delivery-service/src/summary-ready-event-drain-loop';
+import type {
+  SummaryReadyEventDelivery,
+  SummaryReadyEventQueueReaderPort,
+} from '../../apps/delivery-service/src/summary-ready-event-queue-reader';
 import { IntelligenceWorkerModule } from '../../apps/intelligence-worker/src/intelligence-worker.module';
+import { SummaryJobQueueDrainLoop } from '../../apps/intelligence-worker/src/summary-job-queue-drain-loop';
 import {
   INTELLIGENCE_SUMMARY_JOB_QUEUE_READER,
   type SummaryJobQueueReaderPort,
@@ -126,18 +133,27 @@ describe('Summary lifecycle to realtime replay (e2e)', () => {
     // Simulate an uncertain acknowledgement after the worker committed. The
     // queue must redeliver the command and the terminal job must remain safe.
     await delivery.nack({ requeue: true });
-    const redeliveries = await queue.drain({
-      commandType: 'summary.job.execute',
-      limit: 10,
-    });
-    expect(redeliveries).toHaveLength(1);
-    const redelivery = redeliveries[0];
-    if (redelivery === undefined) {
-      throw new Error('Expected the committed command to be redelivered');
+    const redeliveryDiagnostics: boolean[] = [];
+    const observedQueue: SummaryJobQueueReaderPort = {
+      drain: async params => {
+        const batch = await queue.drain(params);
+        redeliveryDiagnostics.push(...batch.map(item => item.diagnostics.redelivered));
+        return batch;
+      },
+    };
+    const workerLoop = new SummaryJobQueueDrainLoop(
+      observedQueue,
+      worker,
+      { enabled: true, intervalMs: 60_000, limit: 10, runOnStart: true },
+      new InMemoryMetricsRecorder(),
+      new SystemClock(),
+    );
+    try {
+      await workerLoop.onModuleInit();
+    } finally {
+      await workerLoop.onModuleDestroy();
     }
-    expect(redelivery.diagnostics.redelivered).toBe(true);
-    expect(await worker.handle(redelivery.command)).toEqual(executed);
-    await redelivery.ack();
+    expect(redeliveryDiagnostics).toEqual([true]);
     expect(await queue.drain({ commandType: 'summary.job.execute', limit: 10 })).toHaveLength(0);
     const summaryReadyEvents = app.get(InMemorySummaryEventPublisher)
       .all()
@@ -223,8 +239,32 @@ describe('Summary lifecycle to realtime replay (e2e)', () => {
       SummaryReadyEventDispatcher,
       { strict: false },
     );
-    await deliveryHandler.handle(summaryReadyEvent);
-    await deliveryHandler.handle(summaryReadyEvent);
+    const acknowledgedEventIds: string[] = [];
+    const eventDeliveries: SummaryReadyEventDelivery[] = [false, true].map(redelivered => ({
+      event: summaryReadyEvent,
+      diagnostics: { redelivered, deadLetterCount: 0 },
+      ack: async () => { acknowledgedEventIds.push(summaryReadyEvent.eventId); },
+      nack: async () => { throw new Error('Unexpected summary-ready event nack'); },
+    }));
+    const eventQueue: SummaryReadyEventQueueReaderPort = {
+      drain: async ({ limit }) => eventDeliveries.splice(0, limit),
+    };
+    const deliveryLoop = new SummaryReadyEventDrainLoop(
+      eventQueue,
+      deliveryHandler,
+      { enabled: true, intervalMs: 60_000, limit: 10, runOnStart: true },
+      new InMemoryMetricsRecorder(),
+      new SystemClock(),
+    );
+    try {
+      await deliveryLoop.onModuleInit();
+    } finally {
+      await deliveryLoop.onModuleDestroy();
+    }
+    expect(acknowledgedEventIds).toEqual([
+      summaryReadyEvent.eventId,
+      summaryReadyEvent.eventId,
+    ]);
 
     const channel = `interest:${interestId}:summary-status`;
     const replay = await request(app.getHttpServer())
