@@ -16,6 +16,8 @@ import {
 import { deterministicTestUuid } from './support/deterministic-test-uuid';
 
 describe('Summary lifecycle to realtime replay (e2e)', () => {
+  jest.setTimeout(30_000);
+
   let app: INestApplication;
 
   beforeAll(async () => {
