@@ -111,7 +111,6 @@ describe('Summary lifecycle to realtime replay (e2e)', () => {
       { strict: false },
     );
     const executed = await worker.handle(delivery.command);
-    await delivery.ack();
     expect(executed).toMatchObject({
       summaryJobId,
       status: 'no_signal',
@@ -121,11 +120,23 @@ describe('Summary lifecycle to realtime replay (e2e)', () => {
     if (summaryId === undefined) {
       throw new Error('Expected the worker to persist a summary artifact');
     }
-    expect(await queue.drain({ commandType: 'summary.job.execute', limit: 10 })).toHaveLength(0);
 
-    // A redelivery of the same terminal command must return the committed
-    // result without another model execution or a second summary.ready event.
-    expect(await worker.handle(delivery.command)).toEqual(executed);
+    // Simulate an uncertain acknowledgement after the worker committed. The
+    // queue must redeliver the command and the terminal job must remain safe.
+    await delivery.nack({ requeue: true });
+    const redeliveries = await queue.drain({
+      commandType: 'summary.job.execute',
+      limit: 10,
+    });
+    expect(redeliveries).toHaveLength(1);
+    const redelivery = redeliveries[0];
+    if (redelivery === undefined) {
+      throw new Error('Expected the committed command to be redelivered');
+    }
+    expect(redelivery.diagnostics.redelivered).toBe(true);
+    expect(await worker.handle(redelivery.command)).toEqual(executed);
+    await redelivery.ack();
+    expect(await queue.drain({ commandType: 'summary.job.execute', limit: 10 })).toHaveLength(0);
     const summaryReadyEvents = app.get(InMemorySummaryEventPublisher)
       .all()
       .filter(event => event.eventType === 'summary.ready');
@@ -204,8 +215,8 @@ describe('Summary lifecycle to realtime replay (e2e)', () => {
       interestId,
     });
 
-    // Deliver the exact producer envelope through the same handler registered
-    // by DeliveryServiceModule. Replaying it must not create another event.
+    // Deliver the exact producer envelope through the same dispatcher
+    // registered by DeliveryServiceModule. Replaying it must remain idempotent.
     const deliveryHandler = app.get<SummaryReadyEventDispatcher>(
       SummaryReadyEventDispatcher,
       { strict: false },
