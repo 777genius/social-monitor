@@ -2,10 +2,17 @@ import { type INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { tenantId, workspaceId } from '@social-monitor/shared-kernel';
 import { InMemorySummaryEventPublisher } from '@social-monitor/summary/adapters/messaging/in-memory-summary-event-publisher';
-import { ExecuteSummaryJobUseCase } from '@social-monitor/summary/features/execute-summary-job/execute-summary-job.use-case';
-import { ProjectSummaryReadyEventUseCase } from '@social-monitor/delivery/features/project-summary-ready-event/project-summary-ready-event.use-case';
+import { ExecuteSummaryJobCommandHandler } from '@social-monitor/summary/interfaces/queue/execute-summary-job-command.handler';
+import { ProjectSummaryReadyEventHandler } from '@social-monitor/delivery/interfaces/events/project-summary-ready-event.handler';
+import { InMemoryQueuePublisher } from '@social-monitor/platform-queue/adapters/in-memory';
 import request from 'supertest';
 
+import { DeliveryServiceModule } from '../../apps/delivery-service/src/delivery-service.module';
+import { IntelligenceWorkerModule } from '../../apps/intelligence-worker/src/intelligence-worker.module';
+import {
+  INTELLIGENCE_SUMMARY_JOB_QUEUE_READER,
+  type SummaryJobQueueReaderPort,
+} from '../../apps/intelligence-worker/src/summary-job-queue-reader';
 import { AppModule } from '../../apps/api-gateway/src/app.module';
 import { deterministicTestUuid } from './support/deterministic-test-uuid';
 
@@ -14,7 +21,7 @@ describe('Summary lifecycle to realtime replay (e2e)', () => {
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
-      imports: [AppModule],
+      imports: [AppModule, IntelligenceWorkerModule, DeliveryServiceModule],
     }).compile();
 
     app = moduleRef.createNestApplication();
@@ -32,7 +39,7 @@ describe('Summary lifecycle to realtime replay (e2e)', () => {
     await app.close();
   });
 
-  it('preserves the real summary event through execution, projection, REST reads and duplicate delivery', async () => {
+  it('runs the queued summary through worker and delivery handlers, then replays the committed event', async () => {
     const tenant = tenantId(deterministicTestUuid('tenant-summary-lifecycle-e2e'));
     const workspace = workspaceId(deterministicTestUuid('workspace-summary-lifecycle-e2e'));
     const foreignTenant = tenantId(deterministicTestUuid('tenant-summary-lifecycle-foreign-e2e'));
@@ -77,28 +84,50 @@ describe('Summary lifecycle to realtime replay (e2e)', () => {
       timeline: [{ status: 'requested', message: 'Summary requested' }],
     });
 
-    const execute = () => app.get(ExecuteSummaryJobUseCase).execute({
-      tenantId: tenant,
-      workspaceId: workspace,
-      summaryJobId,
+    // Consume the command produced by the real REST composition through the
+    // worker's queue reader and command handler instead of calling the use case
+    // directly. This keeps the queue contract and worker tenant boundary in the
+    // end-to-end path.
+    const queue = app.get<SummaryJobQueueReaderPort>(
+      INTELLIGENCE_SUMMARY_JOB_QUEUE_READER,
+      { strict: false },
+    );
+    const deliveries = await queue.drain({
+      commandType: 'summary.job.execute',
+      limit: 10,
     });
-    const executed = await execute();
-    expect(executed).toEqual({
-      ok: true,
-      value: {
-        summaryJobId,
-        status: 'no_signal',
-        summaryId: expect.any(String),
-      },
-    });
-    if (!executed.ok || executed.value.summaryId === undefined) {
-      throw new Error('Expected summary execution to produce a summary id');
+    expect(deliveries).toHaveLength(1);
+    const delivery = deliveries[0];
+    if (delivery === undefined) {
+      throw new Error('Expected the summary request to enqueue a worker command');
     }
-    const summaryId = executed.value.summaryId;
+    expect(delivery.command).toMatchObject({
+      commandType: 'summary.job.execute',
+      schemaVersion: 1,
+      commandId: summaryJobId,
+      payload: { tenantId: tenant, workspaceId: workspace, summaryJobId },
+    });
 
-    // A terminal retry must return the committed result without another model
-    // execution or a second summary.ready event.
-    expect(await execute()).toEqual(executed);
+    const worker = app.get<ExecuteSummaryJobCommandHandler>(
+      ExecuteSummaryJobCommandHandler,
+      { strict: false },
+    );
+    const executed = await worker.handle(delivery.command);
+    await delivery.ack();
+    expect(executed).toMatchObject({
+      summaryJobId,
+      status: 'no_signal',
+      summaryId: expect.any(String),
+    });
+    const summaryId = executed.summaryId;
+    if (summaryId === undefined) {
+      throw new Error('Expected the worker to persist a summary artifact');
+    }
+    expect(await queue.drain({ commandType: 'summary.job.execute', limit: 10 })).toHaveLength(0);
+
+    // A redelivery of the same terminal command must return the committed
+    // result without another model execution or a second summary.ready event.
+    expect(await worker.handle(delivery.command)).toEqual(executed);
     const summaryReadyEvents = app.get(InMemorySummaryEventPublisher)
       .all()
       .filter(event => event.eventType === 'summary.ready');
@@ -177,20 +206,20 @@ describe('Summary lifecycle to realtime replay (e2e)', () => {
       interestId,
     });
 
-    // Project the exact envelope produced by execution. Do not rebuild or
-    // overwrite its scope/status in the test: that would hide producer bugs.
-    const projectSummaryReady = () =>
-      app.get(ProjectSummaryReadyEventUseCase).execute({ event: summaryReadyEvent });
-    const projected = await projectSummaryReady();
+    // Feed the exact producer envelope through the delivery worker handler.
+    // Do not rebuild or overwrite its scope/status in the test: that would hide
+    // producer or consumer parsing bugs.
+    const deliveryHandler = app.get<ProjectSummaryReadyEventHandler>(
+      ProjectSummaryReadyEventHandler,
+      { strict: false },
+    );
+    const projected = await deliveryHandler.handle(summaryReadyEvent);
     expect(projected).toMatchObject({
-      ok: true,
-      value: {
-        realtimeEventId: expect.any(String),
-        channel: `interest:${interestId}:summary-status`,
-        sequence: 1,
-      },
+      realtimeEventId: expect.any(String),
+      channel: `interest:${interestId}:summary-status`,
+      sequence: 1,
     });
-    expect(await projectSummaryReady()).toEqual(projected);
+    expect(await deliveryHandler.handle(summaryReadyEvent)).toEqual(projected);
 
     const channel = `interest:${interestId}:summary-status`;
     const replay = await request(app.getHttpServer())
@@ -232,5 +261,8 @@ describe('Summary lifecycle to realtime replay (e2e)', () => {
       events: [],
       resyncRequired: false,
     });
+
+    // The in-memory queue must not retain the acknowledged command.
+    expect(app.get(InMemoryQueuePublisher).all()).toHaveLength(0);
   });
 });
