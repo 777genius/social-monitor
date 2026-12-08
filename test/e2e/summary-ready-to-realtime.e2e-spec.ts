@@ -1,6 +1,6 @@
 import { type INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { ProjectSummaryReadyEventHandler } from '@social-monitor/delivery/interfaces/events/project-summary-ready-event.handler';
+import { SummaryReadyEventDispatcher } from '@social-monitor/delivery/interfaces/events/summary-ready-event.dispatcher';
 import { tenantId, workspaceId } from '@social-monitor/shared-kernel';
 import { InMemorySummaryEventPublisher } from '@social-monitor/summary/adapters/messaging/in-memory-summary-event-publisher';
 import { ExecuteSummaryJobCommandHandler } from '@social-monitor/summary/interfaces/queue/execute-summary-job-command.handler';
@@ -206,8 +206,8 @@ describe('Summary lifecycle to realtime replay (e2e)', () => {
 
     // Deliver the exact producer envelope through the same handler registered
     // by DeliveryServiceModule. Replaying it must not create another event.
-    const deliveryHandler = app.get<ProjectSummaryReadyEventHandler>(
-      ProjectSummaryReadyEventHandler,
+    const deliveryHandler = app.get<SummaryReadyEventDispatcher>(
+      SummaryReadyEventDispatcher,
       { strict: false },
     );
     await deliveryHandler.handle(summaryReadyEvent);
