@@ -9,12 +9,14 @@ import request from 'supertest';
 
 import { AppModule } from '../../apps/api-gateway/src/app.module';
 import { DeliveryServiceModule } from '../../apps/delivery-service/src/delivery-service.module';
+import { DELIVERY_SUMMARY_READY_EVENT_DRAIN_LOOP_OPTIONS } from '../../apps/delivery-service/src/delivery-service-provider-tokens';
 import { SummaryReadyEventDrainLoop } from '../../apps/delivery-service/src/summary-ready-event-drain-loop';
 import type {
   SummaryReadyEventDelivery,
   SummaryReadyEventQueueReaderPort,
 } from '../../apps/delivery-service/src/summary-ready-event-queue-reader';
 import { IntelligenceWorkerModule } from '../../apps/intelligence-worker/src/intelligence-worker.module';
+import { INTELLIGENCE_SUMMARY_QUEUE_DRAIN_LOOP_OPTIONS } from '../../apps/intelligence-worker/src/intelligence-worker-provider-tokens';
 import { SummaryJobQueueDrainLoop } from '../../apps/intelligence-worker/src/summary-job-queue-drain-loop';
 import {
   INTELLIGENCE_SUMMARY_JOB_QUEUE_READER,
@@ -30,7 +32,14 @@ describe('Summary lifecycle to realtime replay (e2e)', () => {
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule, IntelligenceWorkerModule, DeliveryServiceModule],
-    }).compile();
+    })
+      // The test drives both real drain-loop classes explicitly below. Keep
+      // module lifecycle startup deterministic and prevent parallel consumers.
+      .overrideProvider(INTELLIGENCE_SUMMARY_QUEUE_DRAIN_LOOP_OPTIONS)
+      .useValue({ enabled: false, intervalMs: 60_000, limit: 10, runOnStart: false })
+      .overrideProvider(DELIVERY_SUMMARY_READY_EVENT_DRAIN_LOOP_OPTIONS)
+      .useValue({ enabled: false, intervalMs: 60_000, limit: 10, runOnStart: false })
+      .compile();
 
     app = moduleRef.createNestApplication();
     app.useGlobalPipes(
