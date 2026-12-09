@@ -66,7 +66,7 @@ describe('Summary lifecycle to realtime replay (e2e)', () => {
     await app.close();
   });
 
-  it('runs the queued summary through worker and delivery handlers, then replays the committed event', async () => {
+  it('projects summary.ready into realtime summary status replay', async () => {
     const tenant = tenantId(deterministicTestUuid('tenant-summary-lifecycle-e2e'));
     const workspace = workspaceId(deterministicTestUuid('workspace-summary-lifecycle-e2e'));
     const foreignTenant = tenantId(deterministicTestUuid('tenant-summary-lifecycle-foreign-e2e'));
