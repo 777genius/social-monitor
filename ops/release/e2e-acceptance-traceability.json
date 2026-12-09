@@ -173,7 +173,7 @@
           "kind": "e2e",
           "path": "test/e2e/summary-ready-to-realtime.e2e-spec.ts",
           "markers": [
-            "projects summary.ready into realtime summary status replay",
+            "runs the queued summary through worker and delivery handlers, then replays the committed event",
             "summary-status",
             "resyncRequired: false"
           ]

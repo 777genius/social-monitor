@@ -36,9 +36,19 @@ describe('Summary lifecycle to realtime replay (e2e)', () => {
       // The test drives both real drain-loop classes explicitly below. Keep
       // module lifecycle startup deterministic and prevent parallel consumers.
       .overrideProvider(INTELLIGENCE_SUMMARY_QUEUE_DRAIN_LOOP_OPTIONS)
-      .useValue({ enabled: false, intervalMs: 60_000, limit: 10, runOnStart: false })
+      .useValue({
+        enabled: false,
+        intervalMs: 60_000,
+        limit: 10,
+        runOnStart: false,
+      })
       .overrideProvider(DELIVERY_SUMMARY_READY_EVENT_DRAIN_LOOP_OPTIONS)
-      .useValue({ enabled: false, intervalMs: 60_000, limit: 10, runOnStart: false })
+      .useValue({
+        enabled: false,
+        intervalMs: 60_000,
+        limit: 10,
+        runOnStart: false,
+      })
       .compile();
 
     app = moduleRef.createNestApplication();
@@ -139,40 +149,16 @@ describe('Summary lifecycle to realtime replay (e2e)', () => {
       throw new Error('Expected the worker to persist a summary artifact');
     }
 
-    // Simulate an uncertain acknowledgement after the worker committed. The
-    // queue must redeliver the command and the terminal job must remain safe.
-    await delivery.nack({ requeue: true });
-    const redeliveryDiagnostics: boolean[] = [];
-    const observedQueue: SummaryJobQueueReaderPort = {
-      drain: async params => {
-        const batch = await queue.drain(params);
-        redeliveryDiagnostics.push(...batch.map(item => item.diagnostics.redelivered));
-        return batch;
-      },
-    };
-    const workerLoop = new SummaryJobQueueDrainLoop(
-      observedQueue,
-      worker,
-      { enabled: true, intervalMs: 60_000, limit: 10, runOnStart: true },
-      new InMemoryMetricsRecorder(),
-      new SystemClock(),
-    );
-    try {
-      await workerLoop.onModuleInit();
-    } finally {
-      await workerLoop.onModuleDestroy();
-    }
-    expect(redeliveryDiagnostics).toEqual([true]);
-    expect(await queue.drain({ commandType: 'summary.job.execute', limit: 10 })).toHaveLength(0);
-    const summaryReadyEvents = app.get(InMemorySummaryEventPublisher)
+    // The producer must have committed summary.ready before any redelivery.
+    const summaryPublisher = app.get(InMemorySummaryEventPublisher);
+    const initialSummaryReadyEvents = summaryPublisher
       .all()
       .filter(event => event.eventType === 'summary.ready');
-    expect(summaryReadyEvents).toHaveLength(1);
-    const summaryReadyEvent = summaryReadyEvents[0];
+    expect(initialSummaryReadyEvents).toHaveLength(1);
+    const summaryReadyEvent = initialSummaryReadyEvents[0];
     if (summaryReadyEvent === undefined) {
-      throw new Error('Expected the summary execution to publish summary.ready');
+      throw new Error('Expected the initial execution to publish summary.ready');
     }
-
     expect(summaryReadyEvent).toMatchObject({
       eventType: 'summary.ready',
       schemaVersion: 1,
@@ -191,6 +177,52 @@ describe('Summary lifecycle to realtime replay (e2e)', () => {
     });
     expect(summaryReadyEvent.eventId).toEqual(expect.any(String));
     expect(summaryReadyEvent.occurredAt).toBeInstanceOf(Date);
+
+    // Simulate an uncertain acknowledgement after the worker committed. The
+    // queue must redeliver the command and the terminal job must remain safe.
+    await delivery.nack({ requeue: true });
+    const redeliveryDiagnostics: boolean[] = [];
+    let redeliveryAcks = 0;
+    let redeliveryNacks = 0;
+    const observedQueue: SummaryJobQueueReaderPort = {
+      drain: async params => {
+        const batch = await queue.drain(params);
+        redeliveryDiagnostics.push(...batch.map(item => item.diagnostics.redelivered));
+        return batch.map(item => ({
+          ...item,
+          ack: async () => {
+            await item.ack();
+            redeliveryAcks += 1;
+          },
+          nack: async (...args: Parameters<typeof item.nack>) => {
+            redeliveryNacks += 1;
+            await item.nack(...args);
+          },
+        }));
+      },
+    };
+    const workerLoop = new SummaryJobQueueDrainLoop(
+      observedQueue,
+      worker,
+      { enabled: true, intervalMs: 60_000, limit: 10, runOnStart: true },
+      new InMemoryMetricsRecorder(),
+      new SystemClock(),
+    );
+    try {
+      await workerLoop.onModuleInit();
+    } finally {
+      await workerLoop.onModuleDestroy();
+    }
+    expect(redeliveryDiagnostics).toEqual([true]);
+    expect(redeliveryAcks).toBe(1);
+    expect(redeliveryNacks).toBe(0);
+    expect(await queue.drain({ commandType: 'summary.job.execute', limit: 10 })).toHaveLength(0);
+
+    const finalSummaryReadyEvents = summaryPublisher
+      .all()
+      .filter(event => event.eventType === 'summary.ready');
+    expect(finalSummaryReadyEvents).toHaveLength(1);
+    expect(finalSummaryReadyEvents[0]).toEqual(summaryReadyEvent);
 
     const afterExecution = await request(app.getHttpServer())
       .get(`/summary-jobs/${summaryJobId}/status`)
@@ -242,47 +274,62 @@ describe('Summary lifecycle to realtime replay (e2e)', () => {
       interestId,
     });
 
-    // Deliver the exact producer envelope through the same dispatcher
-    // registered by DeliveryServiceModule. Replaying it must remain idempotent.
+    // Deliver the producer envelope one at a time so the initial projection
+    // is proven before a duplicate is replayed through the delivery loop.
     const deliveryHandler = app.get<SummaryReadyEventDispatcher>(
       SummaryReadyEventDispatcher,
       { strict: false },
     );
     const acknowledgedEventIds: string[] = [];
-    const eventDeliveries: SummaryReadyEventDelivery[] = [false, true].map(redelivered => ({
+    const eventDeliveryDiagnostics: boolean[] = [];
+    const eventDeliveries: SummaryReadyEventDelivery[] = [];
+    const createEventDelivery = (redelivered: boolean): SummaryReadyEventDelivery => ({
       event: summaryReadyEvent,
       diagnostics: { redelivered, deadLetterCount: 0 },
-      ack: async () => { acknowledgedEventIds.push(summaryReadyEvent.eventId); },
-      nack: async () => { throw new Error('Unexpected summary-ready event nack'); },
-    }));
+      ack: async () => {
+        acknowledgedEventIds.push(summaryReadyEvent.eventId);
+      },
+      nack: async () => {
+        throw new Error('Unexpected summary-ready event nack');
+      },
+    });
     const eventQueue: SummaryReadyEventQueueReaderPort = {
-      drain: async ({ limit }) => eventDeliveries.splice(0, limit),
+      drain: async ({ limit }) => {
+        const batch = eventDeliveries.splice(0, limit);
+        eventDeliveryDiagnostics.push(...batch.map(item => item.diagnostics.redelivered));
+        return batch;
+      },
     };
-    const deliveryLoop = new SummaryReadyEventDrainLoop(
-      eventQueue,
-      deliveryHandler,
-      { enabled: true, intervalMs: 60_000, limit: 10, runOnStart: true },
-      new InMemoryMetricsRecorder(),
-      new SystemClock(),
-    );
-    try {
-      await deliveryLoop.onModuleInit();
-    } finally {
-      await deliveryLoop.onModuleDestroy();
-    }
-    expect(acknowledgedEventIds).toEqual([
-      summaryReadyEvent.eventId,
-      summaryReadyEvent.eventId,
-    ]);
+    const runDeliveryLoop = async (): Promise<void> => {
+      const deliveryLoop = new SummaryReadyEventDrainLoop(
+        eventQueue,
+        deliveryHandler,
+        { enabled: true, intervalMs: 60_000, limit: 10, runOnStart: true },
+        new InMemoryMetricsRecorder(),
+        new SystemClock(),
+      );
+      try {
+        await deliveryLoop.onModuleInit();
+      } finally {
+        await deliveryLoop.onModuleDestroy();
+      }
+    };
+
+    eventDeliveries.push(createEventDelivery(false));
+    await runDeliveryLoop();
+    expect(eventDeliveryDiagnostics).toEqual([false]);
+    expect(acknowledgedEventIds).toEqual([summaryReadyEvent.eventId]);
 
     const channel = `interest:${interestId}:summary-status`;
-    const replay = await request(app.getHttpServer())
-      .get(`/realtime/events?channel=${encodeURIComponent(channel)}`)
-      .set('x-tenant-id', tenant)
-      .set('x-workspace-id', workspace)
-      .set('x-workspace-role', 'viewer')
-      .expect(200);
-    expect(replay.body).toEqual({
+    const readRealtimeReplay = () =>
+      request(app.getHttpServer())
+        .get(`/realtime/events?channel=${encodeURIComponent(channel)}`)
+        .set('x-tenant-id', tenant)
+        .set('x-workspace-id', workspace)
+        .set('x-workspace-role', 'viewer')
+        .expect(200);
+    const firstReplay = await readRealtimeReplay();
+    expect(firstReplay.body).toEqual({
       events: [
         expect.objectContaining({
           eventType: 'summary.status.changed.v1',
@@ -305,13 +352,34 @@ describe('Summary lifecycle to realtime replay (e2e)', () => {
       resyncRequired: false,
     });
 
-    const foreignReplay = await request(app.getHttpServer())
+    eventDeliveries.push(createEventDelivery(true));
+    await runDeliveryLoop();
+    expect(eventDeliveryDiagnostics).toEqual([false, true]);
+    expect(acknowledgedEventIds).toEqual([
+      summaryReadyEvent.eventId,
+      summaryReadyEvent.eventId,
+    ]);
+    const replayAfterRedelivery = await readRealtimeReplay();
+    expect(replayAfterRedelivery.body).toEqual(firstReplay.body);
+
+    const foreignTenantReplay = await request(app.getHttpServer())
       .get(`/realtime/events?channel=${encodeURIComponent(channel)}`)
       .set('x-tenant-id', foreignTenant)
+      .set('x-workspace-id', workspace)
+      .set('x-workspace-role', 'viewer')
+      .expect(200);
+    expect(foreignTenantReplay.body).toEqual({
+      events: [],
+      resyncRequired: false,
+    });
+
+    const foreignWorkspaceReplay = await request(app.getHttpServer())
+      .get(`/realtime/events?channel=${encodeURIComponent(channel)}`)
+      .set('x-tenant-id', tenant)
       .set('x-workspace-id', foreignWorkspace)
       .set('x-workspace-role', 'viewer')
       .expect(200);
-    expect(foreignReplay.body).toEqual({
+    expect(foreignWorkspaceReplay.body).toEqual({
       events: [],
       resyncRequired: false,
     });
