@@ -280,6 +280,7 @@ describe('Summary lifecycle to realtime replay (e2e)', () => {
       SummaryReadyEventDispatcher,
       { strict: false },
     );
+    const deliveryHandlerSpy = jest.spyOn(deliveryHandler, 'handle');
     const acknowledgedEventIds: string[] = [];
     const eventDeliveryDiagnostics: boolean[] = [];
     const eventDeliveries: SummaryReadyEventDelivery[] = [];
@@ -319,6 +320,8 @@ describe('Summary lifecycle to realtime replay (e2e)', () => {
     await runDeliveryLoop();
     expect(eventDeliveryDiagnostics).toEqual([false]);
     expect(acknowledgedEventIds).toEqual([summaryReadyEvent.eventId]);
+    expect(deliveryHandlerSpy).toHaveBeenCalledTimes(1);
+    expect(deliveryHandlerSpy).toHaveBeenNthCalledWith(1, summaryReadyEvent);
 
     const channel = `interest:${interestId}:summary-status`;
     const readRealtimeReplay = () =>
@@ -359,6 +362,8 @@ describe('Summary lifecycle to realtime replay (e2e)', () => {
       summaryReadyEvent.eventId,
       summaryReadyEvent.eventId,
     ]);
+    expect(deliveryHandlerSpy).toHaveBeenCalledTimes(2);
+    expect(deliveryHandlerSpy).toHaveBeenNthCalledWith(2, summaryReadyEvent);
     const replayAfterRedelivery = await readRealtimeReplay();
     expect(replayAfterRedelivery.body).toEqual(firstReplay.body);
 
