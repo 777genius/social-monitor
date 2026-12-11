@@ -3,10 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:social_monitor_design_system/social_monitor_design_system.dart';
 
-import '../stores/preliminary_summary_day_store.dart';
 import '../stores/published_summary_store.dart';
 import '../stores/reader_posts_browse_store.dart';
-import 'preliminary_summary_day_section.dart';
 import 'reader_summary_unpublished_posts_sliver.dart';
 import 'workspace_summary_period_shell.dart';
 
@@ -16,14 +14,12 @@ class PublishedUnpublishedDayView extends StatelessWidget {
     super.key,
     required this.store,
     required this.browseStore,
-    required this.preliminarySummaryDayStore,
     required this.summaryLoadError,
     required this.onOpenUrl,
   });
 
   final PublishedSummaryStore store;
   final ReaderPostsBrowseStore browseStore;
-  final PreliminarySummaryDayStore? preliminarySummaryDayStore;
   final String? summaryLoadError;
   final ValueChanged<String> onOpenUrl;
 
@@ -75,13 +71,6 @@ class PublishedUnpublishedDayView extends StatelessWidget {
                   ),
           ),
         ),
-        if (preliminarySummaryDayStore case final preliminaryStore?)
-          SliverToBoxAdapter(
-            child: PreliminarySummaryDaySection(
-              store: preliminaryStore,
-              period: store.selectedPeriod,
-            ),
-          ),
         ReaderSummaryUnpublishedPostsSliver(
           store: browseStore,
           period: store.selectedPeriod,

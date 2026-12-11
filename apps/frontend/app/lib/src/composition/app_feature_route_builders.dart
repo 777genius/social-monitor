@@ -17,7 +17,6 @@ import 'runtime_unavailable_feature_page.dart';
 
 typedef AppRouteWidgetBuilder = Widget Function(BuildContext context, Uri uri);
 
-const _preliminarySummaryTimezones = ['UTC', 'Europe/Kyiv'];
 
 AppRouteWidgetBuilder authFeatureBuilder({
   required bool useDemoRoutes,
@@ -262,7 +261,6 @@ AppRouteWidgetBuilder summariesFeatureBuilder({
           )),
           generatedApiRuntime: generatedApiRuntime,
           scope: scope,
-          preliminaryTimezones: _preliminarySummaryTimezones,
           summaryId: normalizedSummaryId,
           initialBootstrap: normalizedSummaryId == null
               ? runtimeController.takeInitialSummaryBootstrap(scope)
@@ -280,7 +278,6 @@ AppRouteWidgetBuilder summariesFeatureBuilder({
         generatedApiRuntime: generatedApiRuntime,
         scope: scope,
         userId: runtime.session.userId,
-        preliminaryTimezones: _preliminarySummaryTimezones,
       );
     }
 

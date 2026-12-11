@@ -5,12 +5,10 @@ import 'package:social_monitor_design_system/social_monitor_design_system.dart';
 import 'package:social_monitor_shared_kernel/social_monitor_shared_kernel.dart';
 
 import '../../domain/aggregates/reader_summary.dart';
-import '../components/preliminary_summary_day_section.dart';
 import '../components/published_unpublished_day_view.dart';
 import '../components/reader_summary_top_posts_section_sliver.dart';
 import '../components/reader_summary_view.dart';
 import '../components/workspace_summary_period_shell.dart';
-import '../stores/preliminary_summary_day_store.dart';
 import '../stores/published_summary_store.dart';
 import '../stores/reader_posts_browse_store.dart';
 import '../stores/top_posts_sort_store.dart';
@@ -21,13 +19,11 @@ class PublishedSummaryPage extends StatefulWidget {
     required this.store,
     this.topPostsSortStore,
     this.readerPostsBrowseStore,
-    this.preliminarySummaryDayStore,
   });
 
   final PublishedSummaryStore store;
   final TopPostsSortStore? topPostsSortStore;
   final ReaderPostsBrowseStore? readerPostsBrowseStore;
-  final PreliminarySummaryDayStore? preliminarySummaryDayStore;
 
   @override
   State<PublishedSummaryPage> createState() => _PublishedSummaryPageState();
@@ -57,7 +53,6 @@ class _PublishedSummaryPageState extends State<PublishedSummaryPage> {
             store: widget.store,
             topPostsSortStore: widget.topPostsSortStore,
             readerPostsBrowseStore: widget.readerPostsBrowseStore,
-            preliminarySummaryDayStore: widget.preliminarySummaryDayStore,
             summary: summary,
             isRefreshing: state is LoadingViewState<ReaderSummary>,
             onOpenUrl: (url) => unawaited(widget.store.openUrl(url)),
@@ -72,7 +67,6 @@ class _PublishedSummaryPageState extends State<PublishedSummaryPage> {
           return PublishedUnpublishedDayView(
             store: widget.store,
             browseStore: widget.readerPostsBrowseStore!,
-            preliminarySummaryDayStore: widget.preliminarySummaryDayStore,
             summaryLoadError: switch (state) {
               FailureViewState<ReaderSummary>(:final failure) =>
                 failure.message,
@@ -127,7 +121,6 @@ class _PublishedSummaryArticle extends StatelessWidget {
     required this.store,
     required this.topPostsSortStore,
     required this.readerPostsBrowseStore,
-    required this.preliminarySummaryDayStore,
     required this.summary,
     required this.isRefreshing,
     required this.onOpenUrl,
@@ -136,7 +129,6 @@ class _PublishedSummaryArticle extends StatelessWidget {
   final PublishedSummaryStore store;
   final TopPostsSortStore? topPostsSortStore;
   final ReaderPostsBrowseStore? readerPostsBrowseStore;
-  final PreliminarySummaryDayStore? preliminarySummaryDayStore;
   final ReaderSummary summary;
   final bool isRefreshing;
   final ValueChanged<String> onOpenUrl;
@@ -191,13 +183,6 @@ class _PublishedSummaryArticle extends StatelessWidget {
             ),
           ),
         ),
-        if (preliminarySummaryDayStore case final preliminaryStore?)
-          SliverToBoxAdapter(
-            child: PreliminarySummaryDaySection(
-              store: preliminaryStore,
-              period: store.selectedPeriod,
-            ),
-          ),
         ReaderSummaryTopPostsSectionSliver(
           summary: summary,
           contentPadding: topPostsPadding,

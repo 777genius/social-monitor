@@ -13,12 +13,10 @@ class SummariesFeatureRoute extends StatelessWidget {
     required Object generatedApiRuntime,
     required WorkspaceScope scope,
     required String userId,
-    required List<String> preliminaryTimezones,
   }) : _module = SummariesFeatureModule.generatedApi(
          generatedApiRuntime: generatedApiRuntime,
          scope: scope,
          userId: userId,
-         preliminaryTimezones: preliminaryTimezones,
        );
 
   final SummariesFeatureModule _module;
