@@ -45,6 +45,11 @@ X_COLLECTOR_SERVICE_TOKEN=local-dev-token
 
 `X_COLLECTOR_EXPERIMENTAL_ENABLED=1` is still accepted as a legacy alias.
 
+## Proxies
+
+One fixed IP per X account lowers the chance that X links the accounts. Provider research, prices
+and the post-purchase checklist: [x-collector-proxies.md](x-collector-proxies.md).
+
 ## Supported Binding Config
 
 - `mode`: must be `search` when provided.
