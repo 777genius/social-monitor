@@ -55,8 +55,23 @@ def classify_scweet_error(
     return XCollectorUnavailableError("Scweet collection failed")
 
 
+# X answers code 64 on a search page when the account may log in and browse but is barred
+# from search. Credentials stay valid, so Scweet's own 120s cooldown retries it every run.
+SEARCH_RESTRICTED_ERROR_CODE = 64
+_SEARCH_RESTRICTED_DETAIL = re.compile(rf'"code"\s*:\s*{SEARCH_RESTRICTED_ERROR_CODE}\b')
+
+
 def scweet_auth_failed_account_ids(exc: Exception) -> frozenset[int]:
     """Use only account IDs attributed to 401/403 by Scweet's typed error."""
+    return _attributed_account_ids(exc, restricted_only=False)
+
+
+def scweet_search_restricted_account_ids(exc: Exception) -> frozenset[int]:
+    """Subset of the 401/403 accounts whose answer carries X error code 64."""
+    return _attributed_account_ids(exc, restricted_only=True)
+
+
+def _attributed_account_ids(exc: Exception, *, restricted_only: bool) -> frozenset[int]:
     module = sys.modules.get("Scweet.exceptions")
     auth_error = getattr(module, "AuthError", None)
     if not isinstance(auth_error, type) or not isinstance(exc, auth_error):
@@ -66,12 +81,14 @@ def scweet_auth_failed_account_ids(exc: Exception) -> frozenset[int]:
     if not isinstance(events, list) or any(not isinstance(event, dict) for event in events):
         return frozenset()
     leases: dict[int, str] = {}
+    restricted_ids: set[int] = set()
     for event in events:
         status_code = event.get("status_code")
         if type(status_code) is not int:
             return frozenset()
         if status_code not in (401, 403):
             continue
+        restricted = bool(_SEARCH_RESTRICTED_DETAIL.search(str(event.get("detail") or "")))
         account_id, lease_id = event.get("account_id"), event.get("lease_id")
         if (event.get("kind") != "api_request" or type(account_id) is not int
                 or account_id <= 0 or not isinstance(lease_id, str) or len(lease_id) != 36):
@@ -85,7 +102,9 @@ def scweet_auth_failed_account_ids(exc: Exception) -> frozenset[int]:
                 or (lease_id in leases.values() and leases.get(account_id) != lease_id)):
             return frozenset()
         leases[account_id] = lease_id
-    return frozenset(leases)
+        if restricted:
+            restricted_ids.add(account_id)
+    return frozenset(restricted_ids if restricted_only else leases)
 
 
 def rate_limit_reset_from_message(message: str) -> datetime | None:

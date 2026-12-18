@@ -57,7 +57,11 @@ from .scweet_account_pool_ledger import (
     SCWEET_REUSABLE_ACCOUNT_STATUSES,
     ScweetAccountPoolLedger,
 )
-from .scweet_errors import classify_scweet_error, scweet_auth_failed_account_ids
+from .scweet_errors import (
+    classify_scweet_error,
+    scweet_auth_failed_account_ids,
+    scweet_search_restricted_account_ids,
+)
 from .scweet_diagnostic_category import observe_exception
 from .scweet_run_maintenance import reconcile_stale_scweet_runs
 from .scweet_run_identity import ScweetRunIdentityTracker
@@ -380,6 +384,16 @@ class ScweetDailySearchCollector(DailySearchCollectorPort):
                         if (newly_failed and self._account_pool_ledger is not None
                                 and run_identity.single_failed_run_observed()):
                             self._account_pool_ledger.cooldown_auth_failures(newly_failed, self._clock.now())
+                            restricted = scweet_search_restricted_account_ids(exc)
+                            if restricted:
+                                LOGGER.warning(
+                                    "X account ids=%s are restricted for search (error code 64); "
+                                    "resting them for 24h. Replace the session or appeal in X.",
+                                    sorted(restricted),
+                                )
+                                self._account_pool_ledger.cooldown_search_restricted(
+                                    restricted, self._clock.now()
+                                )
                         raise
                 usage = replace(
                     usage,

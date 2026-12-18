@@ -15,6 +15,7 @@ from .account_pool import (
 SCWEET_REUSABLE_ACCOUNT_STATUSES = (1, 401, 403, 404)
 PRIORITY_ORDERING_BASE_OFFSET_SECONDS = 86_400
 AUTH_FAILURE_COOLDOWN_SECONDS = 300
+SEARCH_RESTRICTED_COOLDOWN_SECONDS = 24 * 60 * 60
 
 
 class ScweetAccountPoolLedger:
@@ -77,6 +78,25 @@ class ScweetAccountPoolLedger:
                     """,
                     [(timestamp + AUTH_FAILURE_COOLDOWN_SECONDS, account_id, timestamp)
                      for account_id in account_ids],
+                )
+        except sqlite3.Error:
+            return
+
+    def cooldown_search_restricted(self, account_ids: frozenset[int], now: datetime) -> None:
+        if not account_ids or self._db_path == ":memory:" or not Path(self._db_path).exists():
+            return
+        until = now.astimezone(UTC).timestamp() + SEARCH_RESTRICTED_COOLDOWN_SECONDS
+        try:
+            with sqlite3.connect(self._db_path) as connection:
+                # Replaces Scweet's short auth cooldown, never a lease or a real rate limit.
+                connection.executemany(
+                    """
+                    UPDATE accounts SET available_til = ?, cooldown_reason = 'search_restricted'
+                    WHERE id = ? AND lease_id IS NULL
+                      AND (cooldown_reason IS NULL OR cooldown_reason != 'rate_limit')
+                      AND (available_til IS NULL OR available_til < ?)
+                    """,
+                    [(until, account_id, until) for account_id in account_ids],
                 )
         except sqlite3.Error:
             return
