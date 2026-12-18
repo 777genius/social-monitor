@@ -8,6 +8,7 @@ argv or stdout.
   add_x_account.py                   # interactive: asks login, auth_token, ct0 in a loop
   add_x_account.py LOGIN             # dry run from ~/.config/social-monitor/x-session-LOGIN.json
   add_x_account.py LOGIN --apply     # same file, writes to the pool
+  add_x_account.py --from-camoufox   # pick a logged-in Camoufox Profiles profile, no copy-paste
 
 Where the pool lives comes from ~/.config/social-monitor/x-pool.json (keys: host, container,
 secrets_dir, db_path) or the matching flags / X_POOL_<KEY> env vars; nothing is hardcoded.
@@ -31,13 +32,19 @@ import json
 import os
 import re
 import shlex
+import shutil
+import sqlite3
 import stat
+import tempfile
 import subprocess
 import sys
 from pathlib import Path
 
 SESSION_DIR = Path.home() / ".config/social-monitor"
 CONFIG_FILE = SESSION_DIR / "x-pool.json"
+OPTIONAL_CONFIG_KEYS = {
+    "camoufox_data_dir": "Camoufox Profiles data dir (contains profiles.db and profiles/), for --from-camoufox",
+}
 CONFIG_KEYS = {
     "host": "ssh alias or host that runs the collector",
     "container": "collector container name",
@@ -174,6 +181,8 @@ def resolve_pool_config(args: argparse.Namespace) -> None:
         if not value:
             missing.append(key)
         setattr(args, key, value)
+    for key in OPTIONAL_CONFIG_KEYS:
+        setattr(args, key, getattr(args, key) or os.environ.get(f"X_POOL_{key.upper()}") or file_values.get(key))
     if missing:
         raise SystemExit(
             f"Pool location is not configured: {', '.join(missing)}.\n"
@@ -223,6 +232,53 @@ def apply_to_pool(args: argparse.Namespace, session: dict[str, str], apply: bool
         print("local session file deleted")
 
 
+def camoufox_x_profiles(data_dir: Path) -> list[dict[str, str]]:
+    """Profiles of the Camoufox Profiles app that hold an x.com login (cookies are plain SQLite)."""
+    found = []
+    with tempfile.TemporaryDirectory() as tmp:
+        meta = Path(tmp) / "profiles.db"
+        shutil.copy(data_dir / "profiles.db", meta)
+        with sqlite3.connect(meta) as con:
+            names = dict(con.execute("SELECT id, name FROM profiles"))
+        for folder in sorted((data_dir / "profiles").glob("profile_*")):
+            cookies = folder / "cookies.sqlite"
+            if not cookies.is_file():
+                continue
+            copy = Path(tmp) / f"{folder.name}.sqlite"
+            shutil.copy(cookies, copy)
+            with sqlite3.connect(copy) as con:
+                rows = dict(con.execute(
+                    "SELECT name, value FROM moz_cookies WHERE (host = '.x.com' OR host = 'x.com') "
+                    "AND name IN ('auth_token', 'ct0')"))
+            if rows.get("auth_token") and rows.get("ct0"):
+                found.append({"id": folder.name, "name": names.get(folder.name.removeprefix("profile_"), folder.name),
+                              "auth_token": rows["auth_token"], "ct0": rows["ct0"]})
+    return found
+
+
+def from_camoufox(args: argparse.Namespace) -> None:
+    if not args.camoufox_data_dir:
+        raise SystemExit("Set camoufox_data_dir in x-pool.json (or --camoufox-data-dir).")
+    profiles = camoufox_x_profiles(Path(args.camoufox_data_dir).expanduser())
+    if not profiles:
+        raise SystemExit("No Camoufox profile has an x.com login. Log in to X in a profile first.")
+    for number, profile in enumerate(profiles, 1):
+        print(f"{number}. {profile['name']}  ({profile['id']})")
+    choice = input("Profile number (empty to cancel): ").strip()
+    if not choice:
+        return
+    profile = profiles[int(choice) - 1]
+    guess = profile["name"].rsplit(" - ", 1)[-1] if " - " in profile["name"] else ""
+    hint = f" [{guess}]" if HANDLE.match(guess) else ""
+    login = (input(f"X username of '{profile['name']}' (without @){hint}: ").strip().lstrip("@")
+             or (guess if HANDLE.match(guess) else ""))
+    if not HANDLE.match(login):
+        raise SystemExit("Invalid handle.")
+    session = {"username": login, "auth_token": profile["auth_token"], "ct0": profile["ct0"]}
+    print(f"saved locally: {save_session(session)}")
+    apply_to_pool(args, session, apply=True)
+
+
 def interactive(args: argparse.Namespace) -> None:
     while True:
         login = input("X username (without @, empty to finish): ").strip().lstrip("@")
@@ -250,13 +306,17 @@ def main() -> None:
     p.add_argument("--apply", action="store_true", help="write changes (default for LOGIN: dry run)")
     for key, help_text in CONFIG_KEYS.items():
         p.add_argument(f"--{key.replace('_', '-')}", help=help_text)
+    p.add_argument("--camoufox-data-dir", help=OPTIONAL_CONFIG_KEYS["camoufox_data_dir"])
+    p.add_argument("--from-camoufox", action="store_true", help="take the session from a Camoufox profile")
     p.add_argument("--keep-local", action="store_true", help="keep the local session file after applying")
     p.add_argument("--daily-requests", type=int, default=10000)
     p.add_argument("--daily-tweets", type=int, default=100000)
     p.add_argument("--priority", type=int, default=50)
     a = p.parse_args()
     resolve_pool_config(a)
-    if a.login is None:
+    if a.from_camoufox:
+        from_camoufox(a)
+    elif a.login is None:
         interactive(a)
     else:
         apply_to_pool(a, load_session(a.login), a.apply)
