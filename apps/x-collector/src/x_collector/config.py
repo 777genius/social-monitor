@@ -14,6 +14,8 @@ class XCollectorSettings:
     scweet_cookies_file: str | None
     scweet_auth_token: str | None
     scweet_db_path: str
+    # One shared proxy for every account. Prefer a fixed IP per account (the account record's
+    # `proxy` field); provider research and the checklist: docs/providers/x-collector-proxies.md
     scweet_proxy: str | None
     scweet_manifest_scrape_on_init: bool
     scweet_daily_requests_limit: int

@@ -3,7 +3,8 @@
 Scweet builds every HTTP session with one `api_http_impersonate` profile. curl_cffi
 makes a profile set TLS, HTTP/2 and the default headers (User-Agent included)
 together, so choosing the profile per login keeps them coherent. One login always
-maps to the same profile. This hides nothing about the shared IP address.
+maps to the same profile. This hides nothing about the shared IP address; for a fixed IP per
+account see docs/providers/x-collector-proxies.md.
 """
 from __future__ import annotations
 

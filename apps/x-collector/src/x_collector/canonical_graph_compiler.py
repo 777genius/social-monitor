@@ -28,7 +28,7 @@ REPOSITORY_PINS = {
     "verified_session_provisioning.py": "3de5cf51ac85f8faf12568232b61e5326a8deb3b5025dca999785bb4fca0bd21",
     "sqlite_verified_session_repository.py": "7fd6e2c35bdb7de6ec19dd85bc16b8714b969b8fc8cff4ce0511505d9ff933da",
     "session_identity_verifier.py": "f12fb56cbd84b21537fed96b39f90de1dfb089d87ddb85f294ae1d4017fc56d8",
-    "config.py": "428e2726b555d13a68ec0c3e40715d696a8a163aaaea17eaf7d8c58258f6b82e",
+    "config.py": "f43778c3215f7b843cff58bbc4d5877bd07866a4d7e4c46bc375dc2abccfea4e",
     "domain.py": "3dae7e0c638295e14e5b3c3e096788bf34720f6540cd36297fad3e9ec86fe9ab",
     "search_plan.py": "3a82bea0aebd1146c1a9e63ac63f8a1ffdcfb221af7ebecc03782c678a837875",
     "scweet_adapter.py": "ad43ed211b3156c450525aec35d767b6b5add22ddceaea8d2c800ff5559cbee8",
