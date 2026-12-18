@@ -68,6 +68,9 @@ class AccountPoolLedgerPort(Protocol):
     def cooldown_auth_failures(self, account_ids: frozenset[int], now: datetime) -> None:
         raise NotImplementedError
 
+    def cooldown_search_restricted(self, account_ids: frozenset[int], now: datetime) -> None:
+        raise NotImplementedError
+
 
 class AccountUsageEventRepositoryPort(Protocol):
     def append_events(self, events: tuple[AccountUsageEvent, ...]) -> None:
