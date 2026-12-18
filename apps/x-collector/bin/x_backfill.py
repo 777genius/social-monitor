@@ -42,6 +42,8 @@ RUN_MINUTES = 12            # admission (~8 min) + collection (~2 min) + margin
 ADMISSION_LEAD_S = 6 * 60   # the router spends this long before it touches the collector
 MIN_FREE_ACCOUNTS = 2
 LOCK_BUSY_EXIT = 75
+MAX_EMPTY_WINDOWS = 2
+ZERO_STREAK: list[str] = []
 FIRST_PASS = [(0, 6), (6, 12), (12, 18), (18, 24)]
 SECOND_PASS = [(3, 9), (9, 15), (15, 21)]
 
@@ -159,7 +161,16 @@ def collect_window(args: argparse.Namespace, day: str, start: int, end: int) -> 
             pool.fail(f"{day} {start:02d}-{end:02d}", f"router exit {code}: {summary[:160]}")
             return False
         status = re.search(r"status=(\S+)", summary)
-        pool.ok(f"{day} {start:02d}-{end:02d}", status.group(1) if status else "")
+        got = count_in(window_counts(args, [day]), day, start, end)
+        if got < args.window_min:
+            ZERO_STREAK.append(day)
+            pool.warn(f"{day} {start:02d}-{end:02d}", f"only {got} posts, the pool is probably cooling down or failing")
+            if len(ZERO_STREAK) >= MAX_EMPTY_WINDOWS:
+                raise pool.ToolError(f"{MAX_EMPTY_WINDOWS} empty windows in a row: stopped before burning more windows "
+                                     "(check the account pool, run again later)")
+        else:
+            ZERO_STREAK.clear()
+            pool.ok(f"{day} {start:02d}-{end:02d}", f"{got} posts, {status.group(1) if status else ''}")
         return True
     return False
 
