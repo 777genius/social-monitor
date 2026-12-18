@@ -109,10 +109,10 @@ try:
 except ValueError as exc:
     sys.exit(f"REFUSED: {exc}")
 login = P["session"]["username"].lower()
-print(f"MODE={mode}")
-print(f"accounts now: cookies {len(cookies)} -> {len(new_cookies)}, limits {len(limits.get('accounts', []))} -> {len(new_limits['accounts'])}")
+print("MODE", mode)
+print("COUNTS", len(cookies), len(new_cookies), len(limits.get("accounts", [])), len(new_limits["accounts"]))
 if not P["apply"]:
-    print("dry run: nothing written"); sys.exit(0)
+    print("DRYRUN"); sys.exit(0)
 stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
 for path, data in ((cookies_path, new_cookies), (limits_path, new_limits)):
     if data is limits:  # update mode keeps the limits file untouched
@@ -128,7 +128,7 @@ for path, data in ((cookies_path, new_cookies), (limits_path, new_limits)):
         json.dump(data, f, indent=2); f.write("\n")
     os.chown(tmp, st.st_uid, st.st_gid)
     os.replace(tmp, path)
-    print("updated", os.path.basename(path), "backup", os.path.basename(backup))
+    print("BACKUP", os.path.basename(backup))
 '''
     )
 
@@ -151,8 +151,12 @@ if MODE == "update":
         sys.exit("REFUSED: account is in cookies.json but not in the Scweet DB")
     r = subprocess.run([sys.executable, "-m", "x_collector.session_refresh", "--username", s["username"]],
                        capture_output=True, text=True, timeout=90)
-    print(r.stdout[-600:] or r.stderr[-300:])
-    sys.exit(r.returncode)
+    print("RECEIPT", (r.stdout or r.stderr).strip()[-300:].replace("\n", " "))
+    if r.returncode:
+        sys.exit("session refresh refused: " + (r.stdout or r.stderr).strip()[-200:].replace("\n", " "))
+    con = sqlite3.connect(DB)
+    print("POOL", json.dumps(con.execute("SELECT username, status, cooldown_reason FROM accounts ORDER BY id").fetchall()))
+    sys.exit(0)
 if exists:
     sys.exit("REFUSED: account already in the Scweet DB")
 from Scweet.auth import import_accounts_to_db
@@ -165,9 +169,10 @@ con = sqlite3.connect(DB)
 row = con.execute(
     "SELECT id, username, status, cooldown_reason, length(auth_token), length(csrf) "
     "FROM accounts WHERE lower(username)=?", (s["username"].lower(),)).fetchone()
-print("processed", n, "row", row)
 if row is None or not row[4] or not row[5]:
     sys.exit("FAILED: account row missing or without auth material")
+print("ROW", json.dumps(list(row)))
+print("POOL", json.dumps(con.execute("SELECT username, status, cooldown_reason FROM accounts ORDER BY id").fetchall()))
 '''
     )
 
@@ -191,15 +196,86 @@ def resolve_pool_config(args: argparse.Namespace) -> None:
         )
 
 
+USE_COLOR = sys.stdout.isatty() and "NO_COLOR" not in os.environ
+
+
+def paint(code: str, text: str) -> str:
+    return f"\033[{code}m{text}\033[0m" if USE_COLOR else text
+
+
+def bold(text: str) -> str: return paint("1", text)
+def dim(text: str) -> str: return paint("2", text)
+def cyan(text: str) -> str: return paint("36", text)
+def green(text: str) -> str: return paint("32", text)
+def red(text: str) -> str: return paint("31", text)
+def yellow(text: str) -> str: return paint("33", text)
+
+
+def heading(text: str) -> None:
+    print(f"\n{bold(cyan('>> ' + text))}")
+
+
+def ok(text: str, detail: str = "") -> None:
+    print(f"  {green('OK')}  {text}" + (f"  {dim(detail)}" if detail else ""))
+
+
+def warn(text: str, detail: str = "") -> None:
+    print(f"  {yellow('!!')}  {text}" + (f"  {dim(detail)}" if detail else ""))
+
+
+def fail(text: str, detail: str = "") -> None:
+    print(f"  {red('XX')}  {bold(text)}" + (f"  {detail}" if detail else ""))
+
+
+def ask(label: str, hint: str = "") -> str:
+    return input(f"  {bold(cyan('>'))} {bold(label)}{(' ' + dim(hint)) if hint else ''} ").strip()
+
+
+def working(text: str) -> None:
+    if USE_COLOR:
+        print(f"  {dim('..')}  {dim(text)}", end="\r", flush=True)
+
+
+def clear_line() -> None:
+    if USE_COLOR:
+        print("\033[2K", end="\r", flush=True)
+
+
+def status_label(status: int, reason: str | None) -> str:
+    if status == 1 and not reason:
+        return green("ready")
+    if status == 423:
+        return red("locked (unlock at x.com/account/access)")
+    return yellow(f"{reason or 'status ' + str(status)}")
+
+
+def show_pool(rows: list, highlight: str) -> None:
+    print(f"\n  {bold('Pool now')}")
+    for number, (name, status, reason) in enumerate(rows, 1):
+        mark = bold(cyan(f"@{name}")) if name.lower() == highlight.lower() else f"@{name}"
+        print(f"   {dim(str(number))}  {mark:<28} {status_label(status, reason)}")
+
+
+def line_value(output: str, key: str) -> str | None:
+    match = re.search(rf"^{key}(?: (.*))?$", output, re.MULTILINE)
+    return (match.group(1) or "") if match else None
+
+
+class ToolError(Exception):
+    """A step failed; the message is shown to the operator as is."""
+
+
 def ssh(host: str, remote_cmd: str, script: str) -> str:
-    result = subprocess.run(
-        ["ssh", "-o", "ConnectTimeout=15", host, remote_cmd],
-        input=script, text=True, capture_output=True, timeout=SSH_TIMEOUT_S, check=False,
-    )
-    sys.stdout.write(result.stdout)
+    try:
+        result = subprocess.run(
+            ["ssh", "-o", "ConnectTimeout=15", host, remote_cmd],
+            input=script, text=True, capture_output=True, timeout=SSH_TIMEOUT_S, check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ToolError(f"no answer from {host} within {SSH_TIMEOUT_S}s") from exc
     if result.returncode != 0:
-        sys.stderr.write(result.stderr[-800:])
-        raise SystemExit(result.returncode)
+        lines = [line for line in result.stderr.strip().splitlines() if line.strip()]
+        raise ToolError(lines[-1] if lines else f"ssh exited with {result.returncode}")
     return result.stdout
 
 
@@ -216,20 +292,48 @@ def save_session(session: dict[str, str]) -> Path:
 
 
 def apply_to_pool(args: argparse.Namespace, session: dict[str, str], apply: bool) -> None:
+    login = session["username"]
     limit = {"dailyRequests": args.daily_requests, "dailyTweets": args.daily_tweets, "priority": args.priority}
-    print(f"[1/2] host files on {args.host}")
-    out = ssh(args.host, "sudo -n python3 -", build_host_script(session, limit, args.secrets_dir, apply))
+    heading(f"{'Adding' if apply else 'Dry run for'} @{login}")
+    try:
+        working(f"Updating pool files on {args.host}")
+        out = ssh(args.host, "sudo -n python3 -", build_host_script(session, limit, args.secrets_dir, apply))
+        clear_line()
+    except ToolError as exc:
+        clear_line()
+        fail("Host files", str(exc))
+        raise
+    mode = (line_value(out, "MODE") or "").strip() or "add"
+    counts = (line_value(out, "COUNTS") or "").split()
+    if mode == "update":
+        detail = "known account, cookies replaced, limits kept"
+    else:
+        detail = f"cookies {counts[0]} -> {counts[1]} | limits {counts[2]} -> {counts[3]}" if len(counts) == 4 else ""
     if not apply:
-        print("[2/2] skipped (dry run). Re-run with --apply.")
+        warn("Dry run, nothing written", f"would {'refresh' if mode == 'update' else 'add'} @{login}: {detail}")
+        print(f"\n  {dim('Run with --apply to write.')}")
         return
-    mode = "update" if "MODE=update" in out else "add"
-    print(f"[2/2] {'session refresh' if mode == 'update' else 'Scweet DB import'} in the container")
-    ssh(args.host, f"sudo -n docker exec -i {shlex.quote(args.container)} python -",
-        build_container_script(session, mode, args.db_path))
-    print("done. The next scheduled run uses the account.")
+    backup = line_value(out, "BACKUP")
+    ok("Host files updated", detail + (f" | backup {backup}" if backup else ""))
+    try:
+        working("Importing into the Scweet database" if mode == "add" else "Verifying the new session")
+        out = ssh(args.host, f"sudo -n docker exec -i {shlex.quote(args.container)} python -",
+                  build_container_script(session, mode, args.db_path))
+        clear_line()
+    except ToolError as exc:
+        clear_line()
+        fail("Pool database", str(exc))
+        raise
+    row = json.loads(line_value(out, "ROW") or "null")
+    if row:
+        ok("Pool database", f"id {row[0]} | status {row[2]} | auth token and csrf stored")
+    else:
+        ok("Session refreshed", (line_value(out, "RECEIPT") or "")[:120])
     if not args.keep_local:
-        (SESSION_DIR / f"x-session-{session['username']}.json").unlink(missing_ok=True)
-        print("local session file deleted")
+        (SESSION_DIR / f"x-session-{login}.json").unlink(missing_ok=True)
+        ok("Local session file deleted")
+    show_pool(json.loads(line_value(out, "POOL") or "[]"), login)
+    print(f"\n  {green(bold('Done.'))} The next scheduled run will use @{login}.\n")
 
 
 def copy_sqlite(source: Path, target: Path) -> None:
@@ -285,59 +389,75 @@ def detect_handle(args: argparse.Namespace, session: dict) -> str:
     try:
         out = ssh(args.host, f"sudo -n docker exec -i {shlex.quote(args.container)} python -",
                   build_handle_probe_script(session))
-    except SystemExit:
+    except ToolError:
         return ""
     match = re.search(r"^HANDLE=([A-Za-z0-9_]{1,15})$", out, re.MULTILINE)
     return match.group(1) if match else ""
 
 
+def banner(args: argparse.Namespace) -> None:
+    print(f"\n{bold('X account pool')}  {dim('->')}  {args.host}")
+
+
 def from_camoufox(args: argparse.Namespace) -> None:
+    banner(args)
     if not args.camoufox_data_dir:
         raise SystemExit("Set camoufox_data_dir in x-pool.json (or --camoufox-data-dir).")
     profiles = camoufox_x_profiles(Path(args.camoufox_data_dir).expanduser())
     if not profiles:
-        raise SystemExit("No Camoufox profile has an x.com login. Log in to X in a profile first.")
+        fail("No Camoufox profile has an X login", "log in to X in a profile, close it, run again")
+        return
+    heading("Camoufox profiles with an X login")
     for number, profile in enumerate(profiles, 1):
-        print(f"{number}. {profile['name']}  ({profile['id']})")
-    choice = input("Profile number (empty to cancel): ").strip()
+        print(f"   {bold(cyan(str(number)))}  {bold(profile['name']):<44} {dim(profile['id'])}")
+    print()
+    choice = ask("Profile number", "(Enter to cancel)")
     if not choice:
         return
+    if not choice.isdigit() or not 1 <= int(choice) <= len(profiles):
+        fail("Not a valid profile number", choice)
+        return
     profile = profiles[int(choice) - 1]
-    candidate = {"auth_token": profile["auth_token"], "ct0": profile["ct0"]}
-    login = detect_handle(args, candidate)
+    working("Asking X whose session this is")
+    login = detect_handle(args, {"auth_token": profile["auth_token"], "ct0": profile["ct0"]})
+    clear_line()
     if login:
-        print(f"detected X username: @{login}")
-        override = input("Enter to confirm, or type another username: ").strip().lstrip("@")
+        ok("Detected account", f"@{login}")
+        login = ask("Username", f"[{login}] Enter to confirm").lstrip("@") or login
     else:
-        print("Could not detect the username automatically.")
-        override = input(f"X username of '{profile['name']}' (without @): ").strip().lstrip("@")
-    login = override or login
+        warn("Could not detect the username")
+        login = ask("Username of this account", "(without @)").lstrip("@")
     if not HANDLE.match(login):
-        raise SystemExit("Invalid handle.")
+        fail("Invalid X username", login)
+        return
     session = {"username": login, "auth_token": profile["auth_token"], "ct0": profile["ct0"]}
-    print(f"saved locally: {save_session(session)}")
+    save_session(session)
+    ok("Session read from the profile", profile["name"])
     apply_to_pool(args, session, apply=True)
 
 
 def interactive(args: argparse.Namespace) -> None:
+    banner(args)
+    print(dim("  Paste values copied from the browser (DevTools > Application > Cookies > x.com)."))
     while True:
-        login = input("X username (without @, empty to finish): ").strip().lstrip("@")
+        print()
+        login = ask("X username", "(without @, Enter to finish)").lstrip("@")
         if not login:
             return
         if not HANDLE.match(login):
-            print("Invalid handle, try again.")
+            fail("Invalid X username", login)
             continue
-        auth_token = getpass.getpass("auth_token (hidden): ").strip()
-        ct0 = getpass.getpass("ct0 (hidden): ").strip()
+        auth_token = getpass.getpass(f"  {bold(cyan('>'))} {bold('auth_token')} {dim('(hidden)')} ").strip()
+        ct0 = getpass.getpass(f"  {bold(cyan('>'))} {bold('ct0')} {dim('(hidden)')} ").strip()
         if not auth_token or not ct0:
-            print("Both auth_token and ct0 are required.")
+            fail("Both auth_token and ct0 are required")
             continue
         session = {"username": login, "auth_token": auth_token, "ct0": ct0}
-        print(f"saved locally: {save_session(session)}")
+        save_session(session)
         try:
             apply_to_pool(args, session, apply=True)
-        except SystemExit as exc:
-            print(f"not applied to the pool ({exc}); the local file is kept")
+        except ToolError:
+            warn("Not applied to the pool", "the local session file is kept, run again later")
 
 
 def main() -> None:
@@ -354,12 +474,17 @@ def main() -> None:
     p.add_argument("--priority", type=int, default=50)
     a = p.parse_args()
     resolve_pool_config(a)
-    if a.from_camoufox:
-        from_camoufox(a)
-    elif a.login is None:
-        interactive(a)
-    else:
-        apply_to_pool(a, load_session(a.login), a.apply)
+    try:
+        if a.from_camoufox:
+            from_camoufox(a)
+        elif a.login is None:
+            interactive(a)
+        else:
+            apply_to_pool(a, load_session(a.login), a.apply)
+    except ToolError:
+        raise SystemExit(1)
+    except (KeyboardInterrupt, EOFError):
+        print(f"\n  {dim('Cancelled.')}")
 
 
 if __name__ == "__main__":
