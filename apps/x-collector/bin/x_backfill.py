@@ -44,8 +44,8 @@ MIN_FREE_ACCOUNTS = 2
 LOCK_BUSY_EXIT = 75
 MAX_EMPTY_WINDOWS = 2
 ZERO_STREAK: list[str] = []
-FIRST_PASS = [(0, 6), (6, 12), (12, 18), (18, 24)]
-SECOND_PASS = [(3, 9), (9, 15), (15, 21)]
+FIRST_PASS = [(0, 6), (12, 18), (6, 12), (18, 24)]  # two windows already spread over the day
+SECOND_PASS = [(3, 9), (9, 15), (15, 21), (1, 5), (7, 11), (13, 17), (19, 23)]
 
 
 def remote(args: argparse.Namespace, command: str, script: str = "", timeout: int = 120) -> subprocess.CompletedProcess:
@@ -102,6 +102,26 @@ def accounts_free_in(args: argparse.Namespace) -> list[float]:
     return sorted(wait + (60.0 if leased else 0.0) for _, wait, leased in rows)
 
 
+ADMISSION = "/usr/local/lib/social-monitor/x-late-window/segment-admission.py"
+
+
+def admissible(args: argparse.Namespace, day: str, start: int, end: int) -> bool:
+    """Ask the router's own read-only evidence check, so a refused window costs seconds, not a run."""
+    result = remote(args, f"sudo -n python3 -I -B {ADMISSION} {day} {start:02d} {end:02d}")
+    return "X_SEGMENT_EVIDENCE_VERIFIED" in result.stdout
+
+
+LAST_START = [0.0]
+
+
+def respect_gap(args: argparse.Namespace) -> None:
+    wait = LAST_START[0] + args.gap_minutes * 60 - time.time()
+    if wait > 0:
+        pool.warn("Spacing runs to spare the accounts", f"next run in {int(wait // 60) + 1} min")
+        time.sleep(wait)
+    LAST_START[0] = time.time()
+
+
 def seconds_to_next_slot(now: dt.datetime) -> float:
     base = now.replace(minute=0, second=0, microsecond=0)
     hours_ahead = SLOT_HOURS - (base.hour % SLOT_HOURS)
@@ -149,6 +169,7 @@ def run_window(args: argparse.Namespace, day: str, start: int, end: int) -> tupl
 
 def collect_window(args: argparse.Namespace, day: str, start: int, end: int) -> bool:
     for attempt in range(1, 6):
+        respect_gap(args)
         wait_for_turn(args)
         pool.working(f"{day} {start:02d}-{end:02d} UTC: router run (about {RUN_MINUTES} min)")
         code, summary = run_window(args, day, start, end)
@@ -182,18 +203,22 @@ def day_total(args: argparse.Namespace, day: str) -> int:
 def plan_day(args: argparse.Namespace, day: str) -> bool:
     """Collect one day; returns True when the target is met.
 
-    The aligned pass always covers the whole day, so the posts are spread over
-    all hours. The shifted pass only runs when the day is still under target.
+    The windows are tried in an order that spreads the posts over the day and stop as
+    soon as the target is met; windows the router would refuse are skipped.
     """
     for label, windows, needs_gap in (("aligned 6h windows", FIRST_PASS, False), ("shifted windows", SECOND_PASS, True)):
-        if needs_gap and day_total(args, day) >= args.target:
+        if day_total(args, day) >= args.target:
             break
         for start, end in windows:
             if count_in(window_counts(args, [day]), day, start, end) >= args.window_min:
                 continue
+            if not admissible(args, day, start, end):
+                continue
             if not args.apply:
                 pool.warn(f"Would collect {day} {start:02d}-{end:02d} UTC", label)
                 continue
+            if day_total(args, day) >= args.target:
+                break
             collect_window(args, day, start, end)
         if not args.apply:
             break
@@ -206,6 +231,7 @@ def main() -> None:
     parser.add_argument("last_day", nargs="?", help="YYYY-MM-DD (UTC), default: first_day")
     parser.add_argument("--target", type=int, default=250, help="stop a day at this many X posts (default 250)")
     parser.add_argument("--window-min", type=int, default=40, help="a 6h window with at least this many posts counts as done")
+    parser.add_argument("--gap-minutes", type=int, default=30, help="minimum time between two router runs (default 30)")
     parser.add_argument("--apply", action="store_true", help="actually collect (default is a dry run)")
     for key in pool.CONFIG_KEYS:
         parser.add_argument(f"--{key.replace('_', '-')}")
