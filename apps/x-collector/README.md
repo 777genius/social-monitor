@@ -95,6 +95,8 @@ X_COLLECTOR_SERVICE_TOKEN=local-dev-token
 - `X_COLLECTOR_SCWEET_ADAPTIVE_BUDGET_ENABLED`, default `1`; derives effective
   per-account request/tweet caps from recent clean usage and observed provider
   rate limits without storing secrets
+- `X_COLLECTOR_ACCOUNT_FINGERPRINT_ENABLED`, default `1`; each account gets its own
+  stable curl_cffi browser TLS profile chosen by its login (does not change the IP)
 - `X_COLLECTOR_ACCOUNT_OBSERVABILITY_ENABLED`, default `1`; writes audit-only
   account usage events to the Scweet SQLite state database
 

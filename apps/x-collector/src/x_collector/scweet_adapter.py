@@ -228,6 +228,10 @@ class ScweetDailySearchCollector(DailySearchCollectorPort):
             from x_collector.scweet_bootstrap import with_legacy_bootstrap
 
             reconcile_runs()
+            if settings.account_fingerprint_enabled:
+                from .account_fingerprint import install_per_account_fingerprint
+
+                install_per_account_fingerprint()
 
             # Profile lookups have no search-worker heartbeat. Keep their real
             # account lease alive through bounded transaction setup and query.

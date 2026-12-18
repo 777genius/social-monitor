@@ -28,6 +28,7 @@ class XCollectorSettings:
     scweet_budget_guard_enabled: bool
     scweet_adaptive_budget_enabled: bool
     account_observability_enabled: bool
+    account_fingerprint_enabled: bool = True
 
     @classmethod
     def from_env(
@@ -129,6 +130,11 @@ class XCollectorSettings:
             account_observability_enabled=read_bool(
                 source,
                 "X_COLLECTOR_ACCOUNT_OBSERVABILITY_ENABLED",
+                True,
+            ),
+            account_fingerprint_enabled=read_bool(
+                source,
+                "X_COLLECTOR_ACCOUNT_FINGERPRINT_ENABLED",
                 True,
             ),
         )
