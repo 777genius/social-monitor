@@ -5,21 +5,26 @@ The session file is produced locally by add_x_session.py / export_x_session.py a
 holds {"username", "auth_token", "ct0"}. Secrets travel over ssh stdin only, never
 argv or stdout.
 
-  add_x_account.py LOGIN             # dry run: validates, shows the plan
-  add_x_account.py LOGIN --apply     # backs up, updates host files and the Scweet DB
+  add_x_account.py                   # interactive: asks login, auth_token, ct0 in a loop
+  add_x_account.py LOGIN             # dry run from ~/.config/social-monitor/x-session-LOGIN.json
+  add_x_account.py LOGIN --apply     # same file, writes to the pool
 
 Steps with --apply:
   1. host: timestamped backups of cookies.json and account-limits.json, then an
-     atomic update of both (owner and mode preserved). An existing login is refused.
-  2. container: Scweet's own import_accounts_to_db with bootstrap_strategy="none"
-     (no HTTP to X) creates the DB row. Refused while any account holds a lease.
-Existing accounts are replaced with `python -m x_collector.session_refresh`.
+     atomic update (owner and mode preserved). A new login is appended to both files;
+     an existing login gets only its cookies replaced (limits are kept).
+  2. container: a new login goes through Scweet's own import_accounts_to_db with
+     bootstrap_strategy="none" (no HTTP to X); an existing one goes through
+     `python -m x_collector.session_refresh`, which verifies the identity and
+     respects cooldowns. Refused while any account holds a lease.
 """
 from __future__ import annotations
 
 import argparse
+import getpass
 import inspect
 import json
+import os
 import re
 import stat
 import subprocess
@@ -52,18 +57,24 @@ def load_session(login: str) -> dict[str, str]:
     return {"username": login, "auth_token": data["auth_token"].strip(), "ct0": data["ct0"].strip()}
 
 
-def merge_account(cookies: list, limits: dict, session: dict, limit: dict) -> tuple[list, dict]:
-    """Pure merge: append the account to both host files, refuse a duplicate login."""
+def merge_account(cookies: list, limits: dict, session: dict, limit: dict) -> tuple[list, dict, str]:
+    """Pure merge. A new login is appended to both files; a known one only gets new cookies."""
     login = session["username"].lower()
-    if any(str(a.get("username", "")).lower() == login for a in cookies):
-        raise ValueError(f"{session['username']} is already in cookies.json")
+    entry = {"username": session["username"],
+             "cookies": {"auth_token": session["auth_token"], "ct0": session["ct0"]}}
+    known = [i for i, a in enumerate(cookies) if str(a.get("username", "")).lower() == login]
+    if len(known) > 1:
+        raise ValueError(f"{session['username']} is duplicated in cookies.json")
     accounts = list(limits.get("accounts", []))
+    if known:
+        updated = list(cookies)
+        old = cookies[known[0]]
+        updated[known[0]] = {**old, "cookies": {**old.get("cookies", {}), **entry["cookies"]}}
+        return updated, limits, "update"
     if any(str(a.get("username", "")).lower() == login for a in accounts):
-        raise ValueError(f"{session['username']} is already in account-limits.json")
-    new_cookies = [*cookies, {"username": session["username"],
-                              "cookies": {"auth_token": session["auth_token"], "ct0": session["ct0"]}}]
+        raise ValueError(f"{session['username']} is in account-limits.json but not in cookies.json")
     new_limits = {**limits, "accounts": [*accounts, {"username": session["username"], **limit}]}
-    return new_cookies, new_limits
+    return [*cookies, entry], new_limits, "add"
 
 
 def build_host_script(session: dict, limit: dict, secrets_dir: str, apply: bool) -> str:
@@ -79,15 +90,18 @@ cookies_path, limits_path = f"{d}/cookies.json", f"{d}/account-limits.json"
 cookies = json.load(open(cookies_path))
 limits = json.load(open(limits_path))
 try:
-    new_cookies, new_limits = merge_account(cookies, limits, P["session"], P["limit"])
+    new_cookies, new_limits, mode = merge_account(cookies, limits, P["session"], P["limit"])
 except ValueError as exc:
     sys.exit(f"REFUSED: {exc}")
 login = P["session"]["username"].lower()
+print(f"MODE={mode}")
 print(f"accounts now: cookies {len(cookies)} -> {len(new_cookies)}, limits {len(limits.get('accounts', []))} -> {len(new_limits['accounts'])}")
 if not P["apply"]:
     print("dry run: nothing written"); sys.exit(0)
 stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
 for path, data in ((cookies_path, new_cookies), (limits_path, new_limits)):
+    if data is limits:  # update mode keeps the limits file untouched
+        continue
     st = os.stat(path)
     backup = f"{path}.before-add-{login}.{stamp}"
     fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400)
@@ -104,21 +118,28 @@ for path, data in ((cookies_path, new_cookies), (limits_path, new_limits)):
     )
 
 
-def build_container_script(session: dict) -> str:
+def build_container_script(session: dict, mode: str) -> str:
     payload = json.dumps(session)
     return (
-        f"S = {payload!r}\n"
-        + f"DB = {CONTAINER_DB!r}\n"
+        f"S = {payload!r}\nMODE = {mode!r}\nDB = {CONTAINER_DB!r}\n"
         + r'''
-import json, sqlite3, sys
+import json, sqlite3, subprocess, sys
 s = json.loads(S)
 con = sqlite3.connect(DB)
 busy = con.execute("SELECT username FROM accounts WHERE lease_id IS NOT NULL").fetchall()
+exists = con.execute("SELECT 1 FROM accounts WHERE lower(username)=?", (s["username"].lower(),)).fetchone()
+con.close()
 if busy:
     sys.exit(f"REFUSED: accounts hold a lease right now: {[b[0] for b in busy]}")
-if con.execute("SELECT 1 FROM accounts WHERE lower(username)=?", (s["username"].lower(),)).fetchone():
+if MODE == "update":
+    if not exists:
+        sys.exit("REFUSED: account is in cookies.json but not in the Scweet DB")
+    r = subprocess.run([sys.executable, "-m", "x_collector.session_refresh", "--username", s["username"]],
+                       capture_output=True, text=True, timeout=90)
+    print(r.stdout[-600:] or r.stderr[-300:])
+    sys.exit(r.returncode)
+if exists:
     sys.exit("REFUSED: account already in the Scweet DB")
-con.close()
 from Scweet.auth import import_accounts_to_db
 n = import_accounts_to_db(
     DB,
@@ -136,7 +157,7 @@ if row is None or not row[4] or not row[5]:
     )
 
 
-def ssh(host: str, remote_cmd: str, script: str) -> None:
+def ssh(host: str, remote_cmd: str, script: str) -> str:
     result = subprocess.run(
         ["ssh", "-o", "ConnectTimeout=15", host, remote_cmd],
         input=script, text=True, capture_output=True, timeout=SSH_TIMEOUT_S, check=False,
@@ -145,12 +166,59 @@ def ssh(host: str, remote_cmd: str, script: str) -> None:
     if result.returncode != 0:
         sys.stderr.write(result.stderr[-800:])
         raise SystemExit(result.returncode)
+    return result.stdout
+
+
+def save_session(session: dict[str, str]) -> Path:
+    """Write the local session file atomically with mode 600 (replaces an older one)."""
+    SESSION_DIR.mkdir(parents=True, exist_ok=True)
+    path = SESSION_DIR / f"x-session-{session['username']}.json"
+    tmp = path.with_suffix(f".tmp{os.getpid()}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(session, f)
+    os.replace(tmp, path)
+    return path
+
+
+def apply_to_pool(args: argparse.Namespace, session: dict[str, str], apply: bool) -> None:
+    limit = {"dailyRequests": args.daily_requests, "dailyTweets": args.daily_tweets, "priority": args.priority}
+    print(f"[1/2] host files on {args.host}")
+    out = ssh(args.host, "sudo -n python3 -", build_host_script(session, limit, args.secrets_dir, apply))
+    if not apply:
+        print("[2/2] skipped (dry run). Re-run with --apply.")
+        return
+    mode = "update" if "MODE=update" in out else "add"
+    print(f"[2/2] {'session refresh' if mode == 'update' else 'Scweet DB import'} in the container")
+    ssh(args.host, f"sudo -n docker exec -i {args.container} python -", build_container_script(session, mode))
+    print("done. The next scheduled run uses the account.")
+
+
+def interactive(args: argparse.Namespace) -> None:
+    while True:
+        login = input("X username (without @, empty to finish): ").strip().lstrip("@")
+        if not login:
+            return
+        if not HANDLE.match(login):
+            print("Invalid handle, try again.")
+            continue
+        auth_token = getpass.getpass("auth_token (hidden): ").strip()
+        ct0 = getpass.getpass("ct0 (hidden): ").strip()
+        if not auth_token or not ct0:
+            print("Both auth_token and ct0 are required.")
+            continue
+        session = {"username": login, "auth_token": auth_token, "ct0": ct0}
+        print(f"saved locally: {save_session(session)}")
+        try:
+            apply_to_pool(args, session, apply=True)
+        except SystemExit as exc:
+            print(f"not applied to the pool ({exc}); the local file is kept")
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("login")
-    p.add_argument("--apply", action="store_true", help="write changes (default: dry run)")
+    p.add_argument("login", nargs="?", help="omit for interactive mode")
+    p.add_argument("--apply", action="store_true", help="write changes (default for LOGIN: dry run)")
     p.add_argument("--host", default=DEFAULT_HOST)
     p.add_argument("--container", default=DEFAULT_CONTAINER)
     p.add_argument("--secrets-dir", default=DEFAULT_SECRETS_DIR)
@@ -158,17 +226,10 @@ def main() -> None:
     p.add_argument("--daily-tweets", type=int, default=100000)
     p.add_argument("--priority", type=int, default=50)
     a = p.parse_args()
-
-    session = load_session(a.login)
-    limit = {"dailyRequests": a.daily_requests, "dailyTweets": a.daily_tweets, "priority": a.priority}
-    print(f"[1/2] host files on {a.host}")
-    ssh(a.host, "sudo -n python3 -", build_host_script(session, limit, a.secrets_dir, a.apply))
-    if not a.apply:
-        print("[2/2] skipped (dry run). Re-run with --apply.")
-        return
-    print("[2/2] Scweet DB in the container")
-    ssh(a.host, f"sudo -n docker exec -i {a.container} python -", build_container_script(session))
-    print("done. Next scheduled run will use the account.")
+    if a.login is None:
+        interactive(a)
+    else:
+        apply_to_pool(a, load_session(a.login), a.apply)
 
 
 if __name__ == "__main__":

@@ -19,18 +19,27 @@ def test_merge_appends_to_both_files_without_mutating_inputs():
     cookies = [{"username": "old", "cookies": {"auth_token": "x", "ct0": "y"}}]
     limits = {"accounts": [{"username": "old", "priority": 0}]}
 
-    new_cookies, new_limits = tool.merge_account(cookies, limits, SESSION, LIMIT)
+    new_cookies, new_limits, mode = tool.merge_account(cookies, limits, SESSION, LIMIT)
 
+    assert mode == "add"
     assert [a["username"] for a in new_cookies] == ["old", "NewOne"]
     assert new_cookies[1]["cookies"] == {"auth_token": SESSION["auth_token"], "ct0": SESSION["ct0"]}
     assert new_limits["accounts"][1] == {"username": "NewOne", **LIMIT}
     assert len(cookies) == 1 and len(limits["accounts"]) == 1
 
 
-@pytest.mark.parametrize("where", ["cookies", "limits"])
-def test_merge_refuses_an_existing_login_case_insensitively(where):
-    cookies = [{"username": "newone"}] if where == "cookies" else []
-    limits = {"accounts": [{"username": "NEWONE"}] if where == "limits" else []}
+def test_known_login_only_gets_new_cookies_and_keeps_limits_and_extras():
+    cookies = [{"username": "newone", "note": "keep", "cookies": {"auth_token": "old", "ct0": "old", "kdt": "k"}}]
+    limits = {"accounts": [{"username": "newone", "priority": 7}]}
 
-    with pytest.raises(ValueError, match="already in"):
-        tool.merge_account(cookies, limits, SESSION, LIMIT)
+    new_cookies, new_limits, mode = tool.merge_account(cookies, limits, SESSION, LIMIT)
+
+    assert mode == "update"
+    assert new_cookies[0]["note"] == "keep"
+    assert new_cookies[0]["cookies"] == {"auth_token": SESSION["auth_token"], "ct0": SESSION["ct0"], "kdt": "k"}
+    assert new_limits is limits and cookies[0]["cookies"]["auth_token"] == "old"
+
+
+def test_limits_entry_without_cookies_is_refused():
+    with pytest.raises(ValueError, match="not in cookies.json"):
+        tool.merge_account([], {"accounts": [{"username": "NEWONE"}]}, SESSION, LIMIT)
