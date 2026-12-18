@@ -8,7 +8,7 @@ argv or stdout.
   add_x_account.py                   # interactive: asks login, auth_token, ct0 in a loop
   add_x_account.py LOGIN             # dry run from ~/.config/social-monitor/x-session-LOGIN.json
   add_x_account.py LOGIN --apply     # same file, writes to the pool
-  add_x_account.py --from-camoufox   # pick a logged-in Camoufox Profiles profile, no copy-paste
+  add_x_account.py --from-camoufox   # pick a logged-in Camoufox profile; the username is detected
 
 Where the pool lives comes from ~/.config/social-monitor/x-pool.json (keys: host, container,
 secrets_dir, db_path) or the matching flags / X_POOL_<KEY> env vars; nothing is hardcoded.
@@ -256,6 +256,32 @@ def camoufox_x_profiles(data_dir: Path) -> list[dict[str, str]]:
     return found
 
 
+def build_handle_probe_script(session: dict) -> str:
+    payload = json.dumps({"auth_token": session["auth_token"], "ct0": session["ct0"]})
+    return f"S = {payload!r}\n" + r'''
+import json, re, sys
+from curl_cffi.requests import Session
+s = json.loads(S)
+http = Session(impersonate="chrome131", timeout=25)
+for name in ("auth_token", "ct0"):
+    http.cookies.set(name, s[name], domain=".x.com")
+page = http.get("https://x.com/i/jf/", headers={"x-csrf-token": s["ct0"]}).text
+handles = set(re.findall(r'"screen_name"\s*:\s*"([A-Za-z0-9_]{1,15})"', page))
+print("HANDLE=" + (handles.pop() if len(handles) == 1 else ""))
+'''
+
+
+def detect_handle(args: argparse.Namespace, session: dict) -> str:
+    """Ask X, from the collector host (the IP the account will use), whose session this is."""
+    try:
+        out = ssh(args.host, f"sudo -n docker exec -i {shlex.quote(args.container)} python -",
+                  build_handle_probe_script(session))
+    except SystemExit:
+        return ""
+    match = re.search(r"^HANDLE=([A-Za-z0-9_]{1,15})$", out, re.MULTILINE)
+    return match.group(1) if match else ""
+
+
 def from_camoufox(args: argparse.Namespace) -> None:
     if not args.camoufox_data_dir:
         raise SystemExit("Set camoufox_data_dir in x-pool.json (or --camoufox-data-dir).")
@@ -268,10 +294,15 @@ def from_camoufox(args: argparse.Namespace) -> None:
     if not choice:
         return
     profile = profiles[int(choice) - 1]
-    guess = profile["name"].rsplit(" - ", 1)[-1] if " - " in profile["name"] else ""
-    hint = f" [{guess}]" if HANDLE.match(guess) else ""
-    login = (input(f"X username of '{profile['name']}' (without @){hint}: ").strip().lstrip("@")
-             or (guess if HANDLE.match(guess) else ""))
+    candidate = {"auth_token": profile["auth_token"], "ct0": profile["ct0"]}
+    login = detect_handle(args, candidate)
+    if login:
+        print(f"detected X username: @{login}")
+        override = input("Enter to confirm, or type another username: ").strip().lstrip("@")
+    else:
+        print("Could not detect the username automatically.")
+        override = input(f"X username of '{profile['name']}' (without @): ").strip().lstrip("@")
+    login = override or login
     if not HANDLE.match(login):
         raise SystemExit("Invalid handle.")
     session = {"username": login, "auth_token": profile["auth_token"], "ct0": profile["ct0"]}
