@@ -232,12 +232,21 @@ def apply_to_pool(args: argparse.Namespace, session: dict[str, str], apply: bool
         print("local session file deleted")
 
 
+def copy_sqlite(source: Path, target: Path) -> None:
+    """Copy a live SQLite file with its WAL, otherwise the newest rows are missing."""
+    shutil.copy(source, target)
+    for suffix in ("-wal", "-shm"):
+        sidecar = source.with_name(source.name + suffix)
+        if sidecar.is_file():
+            shutil.copy(sidecar, target.with_name(target.name + suffix))
+
+
 def camoufox_x_profiles(data_dir: Path) -> list[dict[str, str]]:
     """Profiles of the Camoufox Profiles app that hold an x.com login (cookies are plain SQLite)."""
     found = []
     with tempfile.TemporaryDirectory() as tmp:
         meta = Path(tmp) / "profiles.db"
-        shutil.copy(data_dir / "profiles.db", meta)
+        copy_sqlite(data_dir / "profiles.db", meta)
         with sqlite3.connect(meta) as con:
             names = dict(con.execute("SELECT id, name FROM profiles"))
         for folder in sorted((data_dir / "profiles").glob("profile_*")):
@@ -245,7 +254,7 @@ def camoufox_x_profiles(data_dir: Path) -> list[dict[str, str]]:
             if not cookies.is_file():
                 continue
             copy = Path(tmp) / f"{folder.name}.sqlite"
-            shutil.copy(cookies, copy)
+            copy_sqlite(cookies, copy)
             with sqlite3.connect(copy) as con:
                 rows = dict(con.execute(
                     "SELECT name, value FROM moz_cookies WHERE (host = '.x.com' OR host = 'x.com') "
