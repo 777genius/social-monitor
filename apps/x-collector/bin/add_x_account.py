@@ -9,6 +9,10 @@ argv or stdout.
   add_x_account.py LOGIN             # dry run from ~/.config/social-monitor/x-session-LOGIN.json
   add_x_account.py LOGIN --apply     # same file, writes to the pool
 
+Where the pool lives comes from ~/.config/social-monitor/x-pool.json (keys: host, container,
+secrets_dir, db_path) or the matching flags / X_POOL_<KEY> env vars; nothing is hardcoded.
+After a successful apply the local session file is deleted (--keep-local keeps it).
+
 Steps with --apply:
   1. host: timestamped backups of cookies.json and account-limits.json, then an
      atomic update (owner and mode preserved). A new login is appended to both files;
@@ -26,16 +30,20 @@ import inspect
 import json
 import os
 import re
+import shlex
 import stat
 import subprocess
 import sys
 from pathlib import Path
 
 SESSION_DIR = Path.home() / ".config/social-monitor"
-DEFAULT_HOST = "workers-fsn1-01-jump"
-DEFAULT_CONTAINER = "platform-social-monitor-social-x-collector-1"
-DEFAULT_SECRETS_DIR = "/srv/platform/projects/social-monitor/pipeline/from-do/secrets/x-collector"
-CONTAINER_DB = "/var/lib/social-monitor-x/scweet_state.db"
+CONFIG_FILE = SESSION_DIR / "x-pool.json"
+CONFIG_KEYS = {
+    "host": "ssh alias or host that runs the collector",
+    "container": "collector container name",
+    "secrets_dir": "host directory with cookies.json and account-limits.json",
+    "db_path": "Scweet state DB path inside the container",
+}
 HANDLE = re.compile(r"[A-Za-z0-9_]{1,15}\Z")
 SSH_TIMEOUT_S = 120
 
@@ -118,10 +126,10 @@ for path, data in ((cookies_path, new_cookies), (limits_path, new_limits)):
     )
 
 
-def build_container_script(session: dict, mode: str) -> str:
+def build_container_script(session: dict, mode: str, db_path: str) -> str:
     payload = json.dumps(session)
     return (
-        f"S = {payload!r}\nMODE = {mode!r}\nDB = {CONTAINER_DB!r}\n"
+        f"S = {payload!r}\nMODE = {mode!r}\nDB = {db_path!r}\n"
         + r'''
 import json, sqlite3, subprocess, sys
 s = json.loads(S)
@@ -157,6 +165,23 @@ if row is None or not row[4] or not row[5]:
     )
 
 
+def resolve_pool_config(args: argparse.Namespace) -> None:
+    """Flag > X_POOL_<KEY> env var > x-pool.json. No built-in defaults."""
+    file_values = json.loads(CONFIG_FILE.read_text()) if CONFIG_FILE.is_file() else {}
+    missing = []
+    for key in CONFIG_KEYS:
+        value = getattr(args, key) or os.environ.get(f"X_POOL_{key.upper()}") or file_values.get(key)
+        if not value:
+            missing.append(key)
+        setattr(args, key, value)
+    if missing:
+        raise SystemExit(
+            f"Pool location is not configured: {', '.join(missing)}.\n"
+            f"Put them into {CONFIG_FILE} as JSON, or pass flags / X_POOL_<KEY> env vars.\n"
+            + "\n".join(f"  {k}: {v}" for k, v in CONFIG_KEYS.items())
+        )
+
+
 def ssh(host: str, remote_cmd: str, script: str) -> str:
     result = subprocess.run(
         ["ssh", "-o", "ConnectTimeout=15", host, remote_cmd],
@@ -190,8 +215,12 @@ def apply_to_pool(args: argparse.Namespace, session: dict[str, str], apply: bool
         return
     mode = "update" if "MODE=update" in out else "add"
     print(f"[2/2] {'session refresh' if mode == 'update' else 'Scweet DB import'} in the container")
-    ssh(args.host, f"sudo -n docker exec -i {args.container} python -", build_container_script(session, mode))
+    ssh(args.host, f"sudo -n docker exec -i {shlex.quote(args.container)} python -",
+        build_container_script(session, mode, args.db_path))
     print("done. The next scheduled run uses the account.")
+    if not args.keep_local:
+        (SESSION_DIR / f"x-session-{session['username']}.json").unlink(missing_ok=True)
+        print("local session file deleted")
 
 
 def interactive(args: argparse.Namespace) -> None:
@@ -219,13 +248,14 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("login", nargs="?", help="omit for interactive mode")
     p.add_argument("--apply", action="store_true", help="write changes (default for LOGIN: dry run)")
-    p.add_argument("--host", default=DEFAULT_HOST)
-    p.add_argument("--container", default=DEFAULT_CONTAINER)
-    p.add_argument("--secrets-dir", default=DEFAULT_SECRETS_DIR)
+    for key, help_text in CONFIG_KEYS.items():
+        p.add_argument(f"--{key.replace('_', '-')}", help=help_text)
+    p.add_argument("--keep-local", action="store_true", help="keep the local session file after applying")
     p.add_argument("--daily-requests", type=int, default=10000)
     p.add_argument("--daily-tweets", type=int, default=100000)
     p.add_argument("--priority", type=int, default=50)
     a = p.parse_args()
+    resolve_pool_config(a)
     if a.login is None:
         interactive(a)
     else:
