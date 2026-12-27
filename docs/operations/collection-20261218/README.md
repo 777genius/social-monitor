@@ -33,20 +33,23 @@ read-only check against the retained incident report returned failure with the
 old policy and success with the candidate. Those checks alone do not establish a production rollout, recovery, provider
 isolation, or end-to-end health.
 
-The cross-boundary synthetic lifecycle regression additionally invokes this
-exact patched policy, binds its artifact digest into a main terminal proof,
+The cross-boundary synthetic lifecycle regression additionally invokes the
+patched generic outage classifier, binds its artifact digest into a main terminal proof,
 records the partial result in the real SQLite coordinator and checks that a
 subsequent Telegram ticket can be claimed. It also checks that altered evidence
 leaves the ticket `UNKNOWN`. Its native closure observations are test fakes;
 it does not exercise actual provider processes, database writes or watchdogs.
-Run it with `COLLECTION_POLICY_PREIMAGE` set to the exact captured policy path:
+By default it applies the actual patch to a checked-in synthetic wrapper around
+the exact generic outage-class preimage, so these cases run in CI. To exercise
+the complete captured policy instead and check that the wrapper's relevant
+preimage matches it, set `COLLECTION_POLICY_PREIMAGE`:
 
 ```sh
 COLLECTION_POLICY_PREIMAGE=/path/to/policy-before.sh npm run check:collector-coordination-native
 ```
 
-Without this private preimage, those lifecycle cases are explicitly skipped;
-the default CI run is not evidence that the patched native policy was exercised.
+The default wrapper does not exercise other native policy branches. Only the
+separate full-preimage run covers their interactions.
 
 The separate `provider-reconciliation-cascade.patch` includes the native policy
 and coordinator proof changes together with their observed hash cascade. It is
