@@ -137,11 +137,21 @@ class Ledger:
                 return None
             reason = None
             if source != 'main':
-                # Telegram callers share a phase allowance. Request-unfit
-                # tickets cannot own a turn, including an unfit oldest head.
-                ready = [r[0] for r in self.db.execute("SELECT DISTINCT source FROM tickets WHERE state='QUEUED' AND source!='main' AND deadline>=?",
-                                                     (now+required_seconds,))]
-                previous = self.db.execute("SELECT value FROM metadata WHERE key='last-telegram-source'").fetchone()
+                # Only channels executable by this invocation compete for its
+                # turn. A queued request owned by another service cannot run
+                # under this owner and must not strand the current executor.
+                # The two extra channels share one service and retain their
+                # own cursor; a hia invocation cannot reset their fairness.
+                group = allowed[owner['unit']]
+                ready = [r[0] for r in self.db.execute(
+                    "SELECT DISTINCT source FROM tickets WHERE state='QUEUED' AND deadline>=?",
+                    (now+required_seconds,)) if r[0] in group]
+                cursor_key = ('last-telegram-hia-source' if source == 'hiaimediaen'
+                              else 'last-telegram-extra-source')
+                previous = self.db.execute('SELECT value FROM metadata WHERE key=?', (cursor_key,)).fetchone()
+                if previous is None:
+                    previous = self.db.execute("SELECT value FROM metadata WHERE key='last-telegram-source'").fetchone()
+                    if previous is not None and previous[0] not in group:previous = None
                 if next_source(ready, previous[0] if previous else None) != source:reason = 'fairness-turn'
             if now + required_seconds > owner['deadline']:reason = 'executor-deadline'
             if elapsed_budget is not None and not elapsed_budget.fits(required_seconds):reason = 'executor-deadline'
@@ -153,7 +163,8 @@ class Ledger:
             claim = sha({'ticket': row['id'], 'owner': owner})
             self.db.execute("UPDATE tickets SET state='CLAIMED',owner=?,claim=?,reason=NULL WHERE id=?", (canonical(owner), claim, row['id']))
             if source != 'main':
-                self.db.execute("INSERT INTO metadata(key,value) VALUES('last-telegram-source',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (source,))
+                self.db.execute('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                                (cursor_key, source))
             self._event(row['id'], 'CLAIMED', now, {'claim': claim})
             return self.get(row['id'])
 
