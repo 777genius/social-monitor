@@ -1,4 +1,4 @@
-"""Cross-boundary regression against the exact captured native policy.
+"""Cross-boundary regression against the patched native outage policy.
 
 This uses synthetic artifacts and native closure callbacks; it is not a live
 provider, PostgreSQL, watchdog, or production end-to-end test.
@@ -15,28 +15,36 @@ from terminal_evidence import digest, main_proof
 
 ROOT = Path(__file__).resolve().parents[3]
 PATCH = ROOT / 'docs/operations/collection-20261218/provider-degraded-coverage.patch'
+FIXTURE = Path(__file__).parent / 'test-fixtures/provider-outage-preimage.sh'
 BEFORE = '1d86ed8fbe0e296fdc5fd5c3cf00df57c2864ffd845c6df0695424baf1340359'
 AFTER = '0bdcf96acec5c7b3e4eb13cdcc16114e983a8abb03f1897b86fb649a4f24bf43'
+FIXTURE_BEFORE = 'f3b96fdae12c4d904c7638e610f898b7d3a1704c5ea18b5e3572e529f82fccc1'
+FIXTURE_AFTER = '5ac549e241bac80a799afeb603f3b12abd1db8dccd4d25d1cdb670e583e8c0f1'
 PROVIDERS = ('github-trending-page', 'hacker-news', 'rss', 'reddit', 'x-twitter')
 
 
-@unittest.skipUnless(os.environ.get('COLLECTION_POLICY_PREIMAGE'),
-                     'requires the exact separately captured policy preimage')
 class ProviderOutageLifecycleTest(support.LedgerFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()
-        original = Path(os.environ['COLLECTION_POLICY_PREIMAGE'])
+        capture = os.environ.get('COLLECTION_POLICY_PREIMAGE')
+        original = Path(capture) if capture else FIXTURE
         self.assertFalse(original.is_symlink())
         raw = original.read_bytes()
-        self.assertEqual(hashlib.sha256(raw).hexdigest(), BEFORE)
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), BEFORE if capture else FIXTURE_BEFORE)
+        if capture:
+            fragment = FIXTURE.read_text().split('  [[ $mode == current-slot ]] || return 1\n', 1)[1]
+            fragment = fragment.rsplit('  return 1\n}\n', 1)[0]
+            self.assertIn(fragment.encode(), raw)
         self.policy = self.root / 'usr/local/sbin/social-monitor-posts-provider-policy.sh'
         self.policy.parent.mkdir(parents=True)
         self.policy.write_bytes(raw)
+        self.artifact = self.root / 'synthetic.json'
+        self.artifact.write_text(json.dumps(self.report('x-twitter')))
+        self.assertFalse(self.classify(), 'the preimage must reproduce the observed rejection')
         policy_patch = PATCH.read_text().split('--- a/usr/local/sbin/social-monitor-posts-once\n', 1)[0]
         subprocess.run(['patch', '--batch', '--fuzz=0', '-p1'], input=policy_patch,
                        text=True, cwd=self.root, check=True, stdout=subprocess.DEVNULL)
-        self.assertEqual(hashlib.sha256(self.policy.read_bytes()).hexdigest(), AFTER)
-        self.artifact = self.root / 'synthetic.json'
+        self.assertEqual(hashlib.sha256(self.policy.read_bytes()).hexdigest(), AFTER if capture else FIXTURE_AFTER)
 
     def report(self, failed_provider):
         scans = [{'providerKey': provider, 'status': 'succeeded'} for provider in PROVIDERS]
