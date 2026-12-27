@@ -30,9 +30,8 @@ It applies and reverses the full exact-hash patch in a temporary directory,
 checks syntax and runs synthetic positive and negative cases across all five
 providers. On the captured 2026-12-27 preimages the verifier passed. A separate
 read-only check against the retained incident report returned failure with the
-old policy and success with the candidate. These checks do not establish a
-production rollout, recovery, provider isolation, or end-to-end health. The
-production collector and its existing unreconciled attempt remain unchanged.
+old policy and success with the candidate. Those checks alone do not establish a production rollout, recovery, provider
+isolation, or end-to-end health.
 
 The separate `provider-reconciliation-cascade.patch` includes the native policy
 and coordinator proof changes together with their observed hash cascade. It is
@@ -43,7 +42,16 @@ admission, rolls back caught errors, and supports an operator-initiated rollback
 from a durable marker after interruption. The tests use synthetic files; two
 additional tests use the exact captured source bytes in synthetic paths.
 
-The candidate has not been installed or validated against the live native
-admission transition. It does not separate a hung or uncertain source from the
-shared collection role, lock, and global UNKNOWN gate. Full provider isolation
-and production end-to-end verification remain open.
+On 2026-12-27 the exact cascade was installed under the native lock after a
+verified offsite differential backup and separate disposable logical restore.
+Native admission passed after installation. The 2026-12-18 attempt was reconciled
+as partial, its bound coordinator ticket became `PARTIAL`, and a single current
+slot completed `COMPLETED_PARTIAL` with the next timer active. The public reader
+returned 305 posts for 2026-12-27 from Hacker News, Reddit, RSS and X during the
+observed run. These observations prove current collection and public readback,
+not independent fault containment for every failure mode.
+
+The candidate does not separate a hung or uncertain source from the shared
+collection role, lock, and global UNKNOWN gate. Full provider isolation and a
+subsequent natural scheduled run remain open. The PR CI gates remain required;
+installation evidence is not CI or a completed release claim.
