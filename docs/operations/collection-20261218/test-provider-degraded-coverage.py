@@ -6,6 +6,7 @@ Never modifies that preimage or contacts production.
 """
 import copy
 import hashlib
+from itertools import combinations
 import json
 from pathlib import Path
 import shutil
@@ -137,6 +138,36 @@ def main():
             report['scans'][failure_count-1]['observability']['failureKind'] = 'unknown'
             report['scans'][failure_count-1]['observability']['coverageState'] = 'partial'
             assert not accepted(candidate, report), ('unknown', failure_count)
+        # Exhaust every non-empty set of affected providers, including a
+        # healthy source before and after a failed one in acquisition order.
+        # These are artifact lifecycle decisions, not process isolation proof.
+        for size in range(1, len(PROVIDERS) + 1):
+            for affected in combinations(PROVIDERS, size):
+                for kind in ('unavailable', 'rate_limited', 'auth_failed', 'invalid_query'):
+                    value = fixture(affected[0])
+                    prototype = next(row for row in value['scans'] if row['providerKey'] == affected[0])
+                    for row in value['scans']:
+                        provider = row['providerKey']
+                        if provider not in affected:
+                            continue
+                        row.update(copy.deepcopy(prototype))
+                        row['providerKey'] = provider
+                        row['observability']['failureKind'] = kind
+                        if kind != 'rate_limited':
+                            row['observability']['coverageState'] = 'partial'
+                            row['observability']['rateLimitEventCount'] = 0
+                        value['targetWindow']['providerCounts'][provider] = 79
+                    assert accepted(candidate, value), (affected, kind)
+                    if size >= 3:
+                        uncertain = copy.deepcopy(value)
+                        failed = next(row for row in uncertain['scans']
+                                      if row['providerKey'] == affected[-1])
+                        failed['observability']['failureKind'] = 'unknown'
+                        failed['observability']['coverageState'] = 'partial'
+                        assert not accepted(candidate, uncertain), (affected, 'unknown')
+        skipped = fixture('x-twitter')
+        next(row for row in skipped['scans'] if row['providerKey'] == 'x-twitter')['status'] = 'skipped'
+        assert not accepted(candidate, skipped), 'skipped source remains outside this candidate'
         subprocess.run(['patch', '--reverse', '--batch', '--fuzz=0', '-p1', '-i', str(PATCH)],
                        cwd=root, check=True, stdout=subprocess.DEVNULL)
         assert digest(candidate) == BEFORE
