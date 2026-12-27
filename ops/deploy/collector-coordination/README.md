@@ -50,10 +50,13 @@ identity remain separate; old INVOCATION_ID is never exported into a new owner.
 Original timer units, native caller mode/argv and lock/owner commands remain
 unchanged. MAIN is reserved to its actual main executor; hia stays hia and extra's
 fixed calls stay machinelearningresearchnews/tldrtech. Under fd9 a TG caller may
-claim its oldest queued tick that still fits the native phase only on that
-source's round-robin turn; otherwise it
-safely defers. The TG cursor is independent of reserved main turns. A one-channel
-backlog cannot consume another source's turn. Fairness is conditional on unchanged
+claim its oldest queued tick that still fits the native phase. The two extra
+channels share a round-robin cursor because their invocations use the same
+executor. Hia uses its own cursor and cannot be delayed by an extra-channel
+backlog whose executor is not running; conversely hia's backlog cannot consume
+an extra-channel turn. Existing `last-telegram-source` metadata initializes a
+new service cursor only when its value belongs to that service's channels.
+Fairness is conditional on unchanged
 native admission/capacity and live natural timer opportunities; overload can
 expire an unlaunched tick honestly, never turn it into a later historical run.
 
