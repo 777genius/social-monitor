@@ -18,7 +18,9 @@ at the effect boundary. The native terminal verifier must establish exact
 attempt linkage, committed/partial outcome and physical writer/watchdog closure.
 
 Before integration, complete the write-surface and privilege inventory in
-`docs/plans/2026-12-27-source-failure-isolation.md`. Implement and test an
+`docs/plans/2026-12-27-source-failure-isolation.md`. The initial source-code
+inventory and cross-binding uniqueness issues are in `write-surface.md`.
+Implement and test an
 actual native guard, per-source fencing and source-specific process lifecycle,
 a safe ledger migration and backup/restore protocol, crash recovery, and a
 non-overlapping cutover from the current shared writer. The SQLite file's

@@ -1,0 +1,31 @@
+# Current collection write surface
+
+This is a source-code inventory for the current `current-slot` collection
+composition in `scripts/lib/clean-real-day-provider-acquisition.ts`. It is not
+a database privilege audit or proof that these are the only possible effects.
+Validate it against the deployed schema, SQL grants, triggers, foreign-key
+actions and every enabled adapter before authorizing independent writers.
+
+| Write path | Existing scope and isolation issue |
+| --- | --- |
+| Scan leases (`prisma-scan-lease.adapter.ts`) | Scoped by tenant, workspace and `scanJobId`; expired leases are deleted. This does not fence the other writes or establish source closure. |
+| Scan attempts, failure queue, jobs and cursors | The attempt, failure and job rows contain a source binding; cursor checkpoints contain a source binding. Every independent writer must also be confined when saving failure and final reporting, not only while fetching. |
+| Source items (`prisma-source-item-batch-writer.ts`) | Uniqueness and lookups use tenant, workspace, provider and provider item ID, **not binding**. Different bindings for one provider can target the same row. A binding-only policy can reject a legitimate existing item or permit a cross-binding update, depending on its design. |
+| Feed and baseline (`prisma-feed-projection.adapter.ts`) | Feed dedupe is unique by tenant, interest and dedupe key, not by binding. A projection can update an existing row and set its binding. Baseline rows identify a feed item rather than a binding. Cross-binding dedupe and row ownership need an explicit transactional contract. |
+| Candidate memory (`prisma-source-candidate-memory.repository.ts`) | Normal upserts carry binding and provider, but `remember` purges up to 500 expired records across the workspace before saving a candidate. Per-binding permissions would conflict with that cleanup unless it is separately scoped or moved to an independent maintenance authority. |
+| Engagement (`prisma-source-engagement-projection.adapter.ts`) | Writes snapshots, observations, daily rollups, source items, feed items and baselines. Retention deletes span a workspace. Some rows carry a source-item reference instead of a binding; the authorization join and maintenance ownership must be established for every operation. |
+| Conversation (`prisma-conversation-unit.repository.ts`) | Rows carry a binding, but uniqueness is tenant/provider/unit ID rather than binding. An upsert can therefore encounter an existing unit from another binding. |
+
+The runtime attaches tenant/workspace context using the guarded database pool;
+that context by itself is not evidence of source-specific authority. A writer
+must not be able to choose a wider scope, use the old shared unrestricted role,
+or obtain it through role membership. PostgreSQL superusers and `BYPASSRLS` roles
+ignore row security, and table-owner behavior depends on `FORCE ROW LEVEL
+SECURITY`; all are part of the live grant audit.
+
+The candidate role's authorization must cover inserts, updates, deletes,
+upserts and all indirect effects. In particular, prove how an already-committed
+source item shared by two bindings remains readable and correctly deduplicated
+without allowing either writer to mutate another binding's state. Test both
+concurrent and crash/late-write cases. A policy that merely filters `sourceBindingId`
+on obvious tables is insufficient for this schema.
