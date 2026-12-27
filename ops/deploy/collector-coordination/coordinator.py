@@ -17,7 +17,7 @@ from executor import exact_owner_dead, observe
 from ledger import Ledger
 from policy import SOURCES, Refusal, Tick, canonical, need
 from records import Record
-from terminal_evidence import artifact_digest, main_proof, telegram_proof
+from terminal_evidence import artifact_digest, main_proof, main_reconciled_proof, telegram_proof
 
 STATE=Path('/var/lib/platform/social-monitor/collection')
 LIB=Path('/usr/local/lib/social-monitor/collector-coordination')
@@ -109,6 +109,19 @@ def terminal_receipt(record,sidecar,binding,now):
         _,values=fields(started)
         artifact=Path('/srv/platform/projects/social-monitor/volumes/collection-artifacts')/binding['artifact']
         artifact=artifact/('reader-summary-clean-real-day-collection.'+values['date']+'.v1.json')
+        status,_ = fields(state)
+        if status == 'PARTIAL_RECONCILED':
+            # Called only after the native prior-history guard validates this exact
+            # receipt, artifact, backup and role under the inherited lock. Unlike
+            # a successful slot, this path retains a fired watchdog as evidence.
+            need(not any(os.path.lexists(record.path/name) for name in (
+                'state.next','reconciliation.receipt.next','reconciliation-proof.next')),
+                'main-reconciled-pending')
+            failed,completed=record.read('failed-state',with_mtime=True)
+            need(completed<=now,'main-reconciled-time-future')
+            return main_reconciled_proof(binding,started,state,failed,
+                record.read('reconciliation-proof'),record.read('reconciliation.receipt'),
+                artifact_digest(artifact),completed)
         need(not any(os.path.lexists(record.path/name) for name in ('slot-seal.pending','slot-seal.next',
              'completion-proof.next','state.next','watchdog-fired')),'main-terminal-pending')
         seal,completed=record.read('slot-seal',with_mtime=True)

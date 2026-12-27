@@ -1,0 +1,49 @@
+# Current-slot rate-limited coverage regression
+
+The retained 2026-12-18 current-slot attempt shows an X scan with `status=failed`,
+`failureKind=rate_limited`, no rows from that scan, and 79 previously visible
+items in the same day. Window-proof recomputation reports `coverageState=degraded`.
+The deployed outage classifier accepts `partial` and `unavailable`, but rejects
+this valid `degraded` state. That prevents partial closure and leaves the shared
+prior-history gate blocking all sources.
+
+`provider-degraded-coverage.patch` is a **candidate**, not an installer or a
+complete source-isolation solution. It accepts `degraded` only for a typed rate
+limit with a positive integral event count, existing exact retained-window/SLO
+count equality, and explicit partial coverage. The existing failed-scan zero counts remain in force. Three to five failed scans
+can close only when each has an explicit typed provider failure; the old policy
+for one or two failures, including its `unknown` handling, remains unchanged. This is a
+partial outcome, not a successful X scan or proof of coverage. The patch also
+updates the directly observed router, physical guard and authority-stage hash
+pins; other runtime lineage/coordination requirements must be checked before any
+installation. It does not reconcile existing attempts, change schedules, or
+make separate providers independently durable.
+
+The verifier requires four exact preimages in one directory, named
+`policy-before.sh`, `router-before.sh`, `physical-before.py`, and `stage-before`:
+
+```sh
+python3 docs/operations/collection-20261218/test-provider-degraded-coverage.py /path/to/policy-before.sh
+```
+
+It applies and reverses the full exact-hash patch in a temporary directory,
+checks syntax and runs synthetic positive and negative cases across all five
+providers. On the captured 2026-12-27 preimages the verifier passed. A separate
+read-only check against the retained incident report returned failure with the
+old policy and success with the candidate. These checks do not establish a
+production rollout, recovery, provider isolation, or end-to-end health. The
+production collector and its existing unreconciled attempt remain unchanged.
+
+The separate `provider-reconciliation-cascade.patch` includes the native policy
+and coordinator proof changes together with their observed hash cascade. It is
+verified forward and backward with `verify-reconciliation-cascade.py` against
+nine explicit captured preimages. `install-cascade.py` is a guarded candidate:
+it stages exact bytes under the native lock, records preimages, verifies native
+admission, rolls back caught errors, and supports an operator-initiated rollback
+from a durable marker after interruption. The tests use synthetic files; two
+additional tests use the exact captured source bytes in synthetic paths.
+
+The candidate has not been installed or validated against the live native
+admission transition. It does not separate a hung or uncertain source from the
+shared collection role, lock, and global UNKNOWN gate. Full provider isolation
+and production end-to-end verification remain open.
