@@ -1,3 +1,4 @@
+import { useSourceIsolationTestEnvironment } from './support/source-isolation-test-env';
 import { Test } from '@nestjs/testing';
 import { tenantId, workspaceId } from '@social-monitor/shared-kernel';
 import { IngestionWorkerModule } from '../../apps/ingestion-worker/src/ingestion-worker.module';
@@ -5,6 +6,20 @@ import { InMemoryScanAttemptRepository } from '../../libs/ingestion/adapters/per
 import { InMemorySourceItemRepository } from '../../libs/ingestion/adapters/persistence/in-memory-source-item.repository';
 import { InMemorySourceProviderRegistry } from '../../libs/ingestion/adapters/source/in-memory-source-provider.registry';
 import { ExecuteScanCommandHandler } from '../../libs/ingestion/interfaces/queue/execute-scan-command.handler';
+
+let restoreSourceIsolationEnvironment: (() => void) | undefined;
+let isolatedFetch: jest.SpiedFunction<typeof globalThis.fetch> | undefined;
+beforeEach(() => {
+  restoreSourceIsolationEnvironment = useSourceIsolationTestEnvironment();
+  try { isolatedFetch = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected network in synthetic test')); }
+  catch (error) { restoreSourceIsolationEnvironment(); throw error; }
+});
+afterEach(() => {
+  try { expect(isolatedFetch).not.toHaveBeenCalled(); }
+  finally {
+    try { isolatedFetch?.mockRestore(); } finally { restoreSourceIsolationEnvironment?.(); }
+  }
+});
 
 it('continues a real Nest source registry scan after invalid Reddit initialization', async () => {
   const changes = { REDDIT_APP_CLIENT_ID: 'synthetic-id', REDDIT_APP_CLIENT_SECRET: 'synthetic-secret',

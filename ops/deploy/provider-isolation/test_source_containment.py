@@ -17,6 +17,16 @@ runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 
 
+class TestDatabaseEnvironmentTests(unittest.TestCase):
+    def test_required_postgres_marker_and_private_identity_travel_together(self):
+        env = {'DATABASE_URL': 'synthetic-old', 'SOURCE_ISOLATION_PG_REQUIRED': '0'}
+        runner.set_verified_test_database_environment(env, 'synthetic-url', Path('/tmp/TEST-synthetic'))
+        self.assertEqual(env, {'DATABASE_URL': 'synthetic-url',
+                               'SOURCE_ISOLATION_TEST_DATABASE_URL': 'synthetic-url',
+                               'SOURCE_ISOLATION_TEST_PG_ROOT': '/tmp/TEST-synthetic',
+                               'SOURCE_ISOLATION_PG_REQUIRED': '1'})
+
+
 class ContainmentReceiptTests(unittest.TestCase):
     def test_only_confirmed_wrapper_exits_release_custody(self):
         with tempfile.TemporaryDirectory(prefix='TEST-source-custody-') as root:

@@ -1,3 +1,4 @@
+import { useSourceIsolationTestEnvironment, requireSourceIsolationPostgresWhenRequested } from './support/source-isolation-test-env';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
@@ -47,6 +48,20 @@ class OneUnavailableSource implements SourceFetcherPort {
     })), nextCursor: 'synthetic-next-cursor', warnings: [] };
   }
 }
+
+let restoreSourceIsolationEnvironment: (() => void) | undefined;
+let isolatedFetch: jest.SpiedFunction<typeof globalThis.fetch> | undefined;
+beforeEach(() => {
+  restoreSourceIsolationEnvironment = useSourceIsolationTestEnvironment();
+  try { isolatedFetch = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected network in synthetic test')); }
+  catch (error) { restoreSourceIsolationEnvironment(); throw error; }
+});
+afterEach(() => {
+  try { expect(isolatedFetch).not.toHaveBeenCalled(); }
+  finally {
+    try { isolatedFetch?.mockRestore(); } finally { restoreSourceIsolationEnvironment?.(); }
+  }
+});
 
 describe('source failure isolation through the ingestion worker (e2e)', () => {
   it('records invalid Reddit initialization and still ingests a later source', async () => {
@@ -125,6 +140,7 @@ describe('source failure isolation through the ingestion worker (e2e)', () => {
   });
 });
 
+requireSourceIsolationPostgresWhenRequested(process.env);
 const databaseUrl = process.env.SOURCE_ISOLATION_TEST_DATABASE_URL;
 const sandboxRoot = process.env.SOURCE_ISOLATION_TEST_PG_ROOT;
 const postgresTest = databaseUrl && sandboxRoot ? it : it.skip;

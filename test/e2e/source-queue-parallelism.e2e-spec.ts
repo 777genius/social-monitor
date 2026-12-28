@@ -1,3 +1,4 @@
+import { useSourceIsolationTestEnvironment } from './support/source-isolation-test-env';
 import { Test } from '@nestjs/testing';
 import { InMemoryMetricsRecorder } from '@social-monitor/platform-metrics';
 import { SystemClock, tenantId, workspaceId } from '@social-monitor/shared-kernel';
@@ -16,6 +17,20 @@ function deferred() {
   const promise = new Promise<void>((done) => { resolve = done; });
   return { promise, resolve };
 }
+
+let restoreSourceIsolationEnvironment: (() => void) | undefined;
+let isolatedFetch: jest.SpiedFunction<typeof globalThis.fetch> | undefined;
+beforeEach(() => {
+  restoreSourceIsolationEnvironment = useSourceIsolationTestEnvironment();
+  try { isolatedFetch = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected network in synthetic test')); }
+  catch (error) { restoreSourceIsolationEnvironment(); throw error; }
+});
+afterEach(() => {
+  try { expect(isolatedFetch).not.toHaveBeenCalled(); }
+  finally {
+    try { isolatedFetch?.mockRestore(); } finally { restoreSourceIsolationEnvironment?.(); }
+  }
+});
 
 it('delivers a healthy source while another source is stalled in the same queue batch', async () => {
   const waiting = deferred(), release = deferred(), healthyAck = deferred();

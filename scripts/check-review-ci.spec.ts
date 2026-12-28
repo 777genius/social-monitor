@@ -169,6 +169,12 @@ describe("quality gate lifecycle and Telegram native inventory", () => {
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" libs/ingestion/adapters/persistence/prisma/source-observation-batch-integrity.spec.ts", "") },
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" libs/ingestion/adapters/persistence/scan-cursor-provider-scope.spec.ts", "") },
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" scripts/lib/telegram-channel-checkpoint-provider.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" test/e2e/support/source-isolation-test-env.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" --clean-env", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace("--timeout-ms 225000 --clean-env", "--timeout-ms 225000") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" --copy-env SOURCE_ISOLATION_TEST_DATABASE_URL", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" --copy-env SOURCE_ISOLATION_TEST_PG_ROOT", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" --copy-env SOURCE_ISOLATION_PG_REQUIRED", "") },
   ])("rejects weakened collector integration %j", (changed) => {
     expect(checkLifecycleInventory({ ...packageScripts, ...changed }))
       .toEqual([expect.stringContaining("mandatory collector coordination scratch checks")]);

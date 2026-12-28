@@ -1,3 +1,4 @@
+import { useSourceIsolationTestEnvironment } from './support/source-isolation-test-env';
 import { Test } from '@nestjs/testing';
 import { tenantId, workspaceId } from '@social-monitor/shared-kernel';
 
@@ -6,6 +7,20 @@ import { RegistrySourceFetcherAdapter } from '../../libs/ingestion/adapters/sour
 import { ExecuteScanCommandHandler } from '../../libs/ingestion/interfaces/queue/execute-scan-command.handler';
 import type { SourceFetcherPort } from '../../libs/ingestion/ports';
 import { deterministicTestUuid } from './support/deterministic-test-uuid';
+
+let restoreSourceIsolationEnvironment: (() => void) | undefined;
+let isolatedFetch: jest.SpiedFunction<typeof globalThis.fetch> | undefined;
+beforeEach(() => {
+  restoreSourceIsolationEnvironment = useSourceIsolationTestEnvironment();
+  try { isolatedFetch = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected network in synthetic test')); }
+  catch (error) { restoreSourceIsolationEnvironment(); throw error; }
+});
+afterEach(() => {
+  try { expect(isolatedFetch).not.toHaveBeenCalled(); }
+  finally {
+    try { isolatedFetch?.mockRestore(); } finally { restoreSourceIsolationEnvironment?.(); }
+  }
+});
 
 describe('provider-specific cursor isolation (e2e)', () => {
   it('does not reuse or overwrite another provider cursor on the same binding', async () => {

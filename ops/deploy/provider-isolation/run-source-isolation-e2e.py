@@ -20,6 +20,12 @@ REPO = Path(__file__).resolve().parents[3]
 DATABASE = 'test_source_isolation_race'
 
 
+def set_verified_test_database_environment(env, url, root):
+    # Called only after the caller has verified the private cluster identity.
+    env.update(DATABASE_URL=url, SOURCE_ISOLATION_TEST_DATABASE_URL=url,
+               SOURCE_ISOLATION_TEST_PG_ROOT=str(root), SOURCE_ISOLATION_PG_REQUIRED='1')
+
+
 def stop_test_cluster(pg_ctl, data, env, root):
     try:
         status = subprocess.run([pg_ctl, '-D', str(data), 'status'], cwd=REPO, env=env,
@@ -99,7 +105,7 @@ def main(termination):
         if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]*', username):
             raise RuntimeError('unsupported operating-system user name')
         url = f'postgresql://{username}@127.0.0.1:{port}/{DATABASE}'
-        env.update(DATABASE_URL=url, SOURCE_ISOLATION_TEST_DATABASE_URL=url, SOURCE_ISOLATION_TEST_PG_ROOT=str(root))
+        set_verified_test_database_environment(env, url, root)
         contained('prisma-generate')
         contained('prisma-push')
         # db push initializes the new schema; reconstruct the legacy cursor
