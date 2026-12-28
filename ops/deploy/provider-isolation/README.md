@@ -142,6 +142,28 @@ lossless content revisions, real deduplication, retry classification, cursor
 recovery, role provisioning, privileges and retention remain unresolved. The
 synthetic materializer role and superuser-owned functions are not deployable.
 
+## Unresolved worker cursor race
+
+The draft includes a deliberately **failing, unskipped** regression test at
+`test/e2e/source-cursor-race.e2e-spec.ts`. It runs the actual ingestion worker
+with an in-memory repository. One scan pauses inside its synthetic fetcher;
+another scan for the same binding saves a newer cursor; the first then returns
+and overwrites it with its older cursor. A different binding completes during
+the pause. A second assertion in the opt-in disposable PostgreSQL E2E reproduces
+the same overwrite through the real Prisma adapters and current schema. The
+local PostgreSQL check used Prisma schema push, not production RLS or migrations.
+Neither reproduction establishes that this race caused the December incident.
+
+The current lease is scoped by scan job ID, so distinct jobs for one binding
+can overlap. Merely comparing the cursor at the end is insufficient: source,
+feed and other writes can already have committed before that comparison. A
+repair must fence all side effects for the exact source and prove closure of
+stale writers before another attempt can run; it must also preserve independent
+progress for unrelated bindings. The new failing test accepts safe rejection or
+queuing of the second same-source attempt as well as a correctly fenced overlap.
+Do not skip the regression or merge this draft until the real worker and
+PostgreSQL paths pass it and their native fencing is verified.
+
 This uses `prisma db push`, not the migration history or deployed grants; it
 recreates the relevant tenant policy on one table, not every production policy.
 The unscoped legacy role remains able to write across bindings by design in

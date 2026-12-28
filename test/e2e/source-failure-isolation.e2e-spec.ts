@@ -187,6 +187,57 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
         { source_binding_id: healthyBinding }, { source_binding_id: laterBinding },
       ]));
       expect(finalCursors.rows).not.toEqual(expect.arrayContaining([{ source_binding_id: partialBinding }]));
+
+      // Known regression: two jobs for one binding acquire distinct job leases
+      // and can finish in reverse order. Both read the same prior checkpoint.
+      const oldJob = randomUUID(), newJob = randomUUID(), retryJob = randomUUID(), independentJob = randomUUID();
+      let releaseOld!: () => void;
+      let markOldStarted!: () => void;
+      let markNewStarted!: () => void;
+      const oldStarted = new Promise<void>((resolve) => { markOldStarted = resolve; });
+      const newStarted = new Promise<void>((resolve) => { markNewStarted = resolve; });
+      const holdOld = new Promise<void>((resolve) => { releaseOld = resolve; });
+      const registry = moduleRef.get<SourceFetcherPort>(RegistrySourceFetcherAdapter);
+      jest.spyOn(registry, 'fetch').mockImplementation(async (input) => {
+        if (input.scanJobId === oldJob) {
+          markOldStarted();
+          await holdOld;
+          return { items: [], warnings: [], nextCursor: 'race-old-cursor' };
+        }
+        if (input.scanJobId === newJob) markNewStarted();
+        return { items: [], warnings: [], nextCursor: input.scanJobId === newJob || input.scanJobId === retryJob
+          ? 'race-new-cursor' : 'independent-cursor' };
+      });
+      const older = handler.handle(command(laterBinding, oldJob, laterPolicy)).then(
+        () => ({ status: 'succeeded' as const }), () => ({ status: 'rejected' as const }),
+      );
+      try {
+        await oldStarted;
+        await handler.handle(command(healthyBinding, independentJob, healthyPolicy));
+        const newer = handler.handle(command(laterBinding, newJob, laterPolicy)).then(
+          () => ({ status: 'succeeded' as const }), () => ({ status: 'rejected' as const }),
+        );
+        const overlap = await Promise.race([
+          newStarted.then(() => 'started' as const), newer.then(() => 'settled' as const),
+          new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 500)),
+        ]);
+        if (overlap === 'started') await newer;
+        releaseOld();
+        await older;
+        if ((await newer).status === 'rejected') {
+          await handler.handle(command(laterBinding, retryJob, laterPolicy));
+        }
+      } finally {
+        releaseOld();
+      }
+      const raceCursors = await client.query(
+        'SELECT source_binding_id,cursor_payload FROM cursor_checkpoints WHERE tenant_id=$1 AND source_binding_id IN ($2,$3)',
+        [tenant, laterBinding, healthyBinding],
+      );
+      expect(raceCursors.rows).toEqual(expect.arrayContaining([
+        { source_binding_id: healthyBinding, cursor_payload: expect.objectContaining({ cursor: 'independent-cursor' }) },
+        { source_binding_id: laterBinding, cursor_payload: expect.objectContaining({ cursor: 'race-new-cursor' }) },
+      ]));
     } finally {
       if (moduleRef) await moduleRef.close();
       for (const [name, value] of Object.entries(savedEnvironment)) {
