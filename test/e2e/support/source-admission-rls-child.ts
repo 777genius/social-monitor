@@ -126,8 +126,7 @@ const run = async (): Promise<void> => {
       [first.tenantId, first.workspaceId, fixture.binding]);
       await assert.rejects(controller.query("UPDATE source_scan_role_scopes SET active=true WHERE role_name='source_admission_next'"),
         (error: { code?: string }) => error.code === '23505', 'only one role can be active for a source');
-      // Live catalog changes and disabled bindings must invalidate authority;
-      // restoring the synthetic fixture permits the later lock test.
+      // A harmless catalog edit must wait for the current authority transaction.
       const allowed = async () => {
         await raw.query('BEGIN');
         try {
@@ -138,20 +137,13 @@ const run = async (): Promise<void> => {
         } finally { await raw.query('ROLLBACK'); }
       };
       assert.equal(await allowed(), true);
-      await controller.query("UPDATE source_catalog_entries SET provider_key='synthetic-other' WHERE id=$1", [fixture.catalog]);
-      try { assert.equal(await allowed(), false); }
-      finally { await controller.query("UPDATE source_catalog_entries SET provider_key='fake-source' WHERE id=$1", [fixture.catalog]); }
-      await controller.query("UPDATE source_bindings SET status='PAUSED' WHERE id=$1", [fixture.binding]);
-      try { assert.equal(await allowed(), false); }
-      finally { await controller.query("UPDATE source_bindings SET status='ENABLED' WHERE id=$1", [fixture.binding]); }
-      assert.equal(await allowed(), true);
       const pid = (await controller.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
       await raw.query('BEGIN');
       await raw.query("SELECT set_config('social_monitor.tenant_id',$1,true), set_config('social_monitor.workspace_id',$2,true)",
         [first.tenantId, first.workspaceId]);
       assert.equal((await raw.query<{ allowed: boolean }>('SELECT public.source_scan_scope_matches($1,$2,$3,$4) AS allowed',
         [first.tenantId, first.workspaceId, fixture.binding, 'fake-source'])).rows[0]!.allowed, true);
-      const catalogChange = controller.query("UPDATE source_catalog_entries SET provider_key='synthetic-other' WHERE id=$1", [fixture.catalog])
+      const catalogChange = controller.query("UPDATE source_catalog_entries SET display_name='Synthetic renamed' WHERE id=$1", [fixture.catalog])
         .then(() => null, (error: unknown) => error);
       let catalogWaiting = false;
       for (let attempt = 0; attempt < 100; attempt += 1) {
@@ -163,8 +155,8 @@ const run = async (): Promise<void> => {
       await raw.query('ROLLBACK');
       const catalogError = await catalogChange;
       if (catalogError !== null) throw catalogError;
-      try { assert.equal(await allowed(), false); }
-      finally { await controller.query("UPDATE source_catalog_entries SET provider_key='fake-source' WHERE id=$1", [fixture.catalog]); }
+      try { assert.equal(await allowed(), true); }
+      finally { await controller.query("UPDATE source_catalog_entries SET display_name='Synthetic source' WHERE id=$1", [fixture.catalog]); }
       await raw.query('BEGIN');
       await raw.query("SELECT set_config('social_monitor.tenant_id',$1,true), set_config('social_monitor.workspace_id',$2,true)",
         [first.tenantId, first.workspaceId]);

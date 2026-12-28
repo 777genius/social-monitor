@@ -246,6 +246,7 @@ model Interest {
 model SourceCatalogEntry {
   id                 String              @id @db.Uuid
   providerKey        String              @unique @map("provider_key")
+  sourceAuthorityEpoch String             @default(dbgenerated("gen_random_uuid()")) @map("source_authority_epoch") @db.Uuid
   displayName        String              @map("display_name")
   acquisitionMode    String              @map("acquisition_mode")
   readiness          String
@@ -275,6 +276,7 @@ model SourceBinding {
   workspaceId              String              @map("workspace_id") @db.Uuid
   interestId               String              @map("interest_id") @db.Uuid
   sourceCatalogEntryId     String              @map("source_catalog_entry_id") @db.Uuid
+  sourceAuthorityEpoch     String              @default(dbgenerated("gen_random_uuid()")) @map("source_authority_epoch") @db.Uuid
   capabilityProfileVersion Int                 @map("capability_profile_version")
   status                   SourceBindingStatus @default(DRAFT)
   config                   Json
@@ -732,6 +734,8 @@ model SourceScanRoleScope {
   workspaceId     String  @map("workspace_id") @db.Uuid
   sourceBindingId String  @map("source_binding_id") @db.Uuid
   providerKey     String  @map("provider_key")
+  bindingEpoch    String  @map("binding_epoch") @db.Uuid
+  catalogEpoch    String  @map("catalog_epoch") @db.Uuid
   active          Boolean @default(false)
   retiredAt       DateTime? @map("retired_at") @db.Timestamptz(6)
   @@index([tenantId, workspaceId, sourceBindingId], map: "source_scan_role_scope_lookup_idx")

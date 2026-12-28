@@ -72,6 +72,48 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
       [fixture.tenant, fixture.workspace]);
     expect((await authority.query('SELECT public.source_scan_scope_matches($1,$2,$3,$4) AS allowed',
       [fixture.tenant, fixture.workspace, fixture.a.binding, 'fake-source'])).rows).toEqual([{ allowed: true }]);
+    const writer = new Client({ connectionString: databaseUrl });
+    const monitor = new Client({ connectionString: databaseUrl });
+    const bProbeUrl = new URL(databaseUrl);
+    bProbeUrl.username = fixture.b.role;
+    const bProbe = new Client({ connectionString: bProbeUrl.toString() });
+    await writer.connect();
+    await monitor.connect();
+    await bProbe.connect();
+    const catalog = (await admin.query<{ id: string }>('SELECT source_catalog_entry_id AS id FROM source_bindings WHERE id=$1',
+      [fixture.a.binding])).rows[0]!.id;
+    const writerPid = (await writer.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+    const pendingCatalogEdit = writer.query("UPDATE source_catalog_entries SET display_name='Synthetic renamed' WHERE id=$1", [catalog])
+      .then(() => null, (error: unknown) => error);
+    let updateError: unknown;
+    try {
+      let waiting = false;
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const state = await monitor.query<{ wait: string | null }>('SELECT wait_event_type AS wait FROM pg_stat_activity WHERE pid=$1', [writerPid]);
+        if (state.rows[0]?.wait === 'Lock') { waiting = true; break; }
+        await new Promise<void>((resolve) => setTimeout(resolve, 25));
+      }
+      expect(waiting).toBe(true);
+      await bProbe.query('BEGIN');
+      await bProbe.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true),"
+        + "set_config('statement_timeout','1000ms',true)", [fixture.tenant, fixture.workspace]);
+      expect((await bProbe.query('SELECT public.source_scan_scope_matches($1,$2,$3,$4) AS allowed',
+        [fixture.tenant, fixture.workspace, fixture.b.binding, 'fake-source'])).rows).toEqual([{ allowed: true }]);
+    } finally {
+      await bProbe.query('ROLLBACK');
+      await authority.query('ROLLBACK');
+      updateError = await pendingCatalogEdit;
+      await admin.query("UPDATE source_catalog_entries SET display_name='Synthetic source' WHERE id=$1", [catalog]);
+      await writer.end();
+      await monitor.end();
+      await bProbe.end();
+    }
+    if (updateError !== null) throw updateError;
+    await authority.query('BEGIN');
+    await authority.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",
+      [fixture.tenant, fixture.workspace]);
+    expect((await authority.query('SELECT public.source_scan_scope_matches($1,$2,$3,$4) AS allowed',
+      [fixture.tenant, fixture.workspace, fixture.a.binding, 'fake-source'])).rows).toEqual([{ allowed: true }]);
     const b = start(fixture.b, 'hold');
     try {
       expect(await b.receive()).toEqual({ kind: 'held' });
@@ -256,6 +298,93 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
       expect((await stale.query('DELETE FROM scan_attempts WHERE scan_job_id=$1', [dying.job])).rowCount).toBe(0);
       await stale.query('ROLLBACK');
     } finally { await stale.end(); }
+    // A changed-and-restored catalog must not silently revive an old role.
+    // A role provisioned before a catalog generation change must not become
+    // active afterward, even if the provider text is changed back.
+    await admin.query('CREATE ROLE source_worker_stale_pending LOGIN NOINHERIT NOBYPASSRLS');
+    await admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key) '
+      + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source' FROM pg_roles WHERE rolname='source_worker_stale_pending'",
+    [fixture.tenant, fixture.workspace, fixture.b.binding]);
+    const oldBUrl = new URL(databaseUrl);
+    oldBUrl.username = fixture.b.role;
+    const oldB = new Client({ connectionString: oldBUrl.toString() });
+    const staleSnapshot = new Client({ connectionString: oldBUrl.toString() });
+    await oldB.connect();
+    await staleSnapshot.connect();
+    await staleSnapshot.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
+    await staleSnapshot.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",
+      [fixture.tenant, fixture.workspace]);
+    await staleSnapshot.query('SELECT count(*) FROM source_catalog_entries');
+    const allowedB = async () => {
+      await oldB.query('BEGIN');
+      try {
+        await oldB.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",
+          [fixture.tenant, fixture.workspace]);
+        return (await oldB.query<{ allowed: boolean }>('SELECT public.source_scan_scope_matches($1,$2,$3,$4) AS allowed',
+          [fixture.tenant, fixture.workspace, fixture.b.binding, 'fake-source'])).rows[0]!.allowed;
+      } finally { await oldB.query('ROLLBACK'); }
+    };
+    try {
+      expect(await allowedB()).toBe(true);
+      const catalogEpoch = (await admin.query<{ epoch: string }>('SELECT source_authority_epoch AS epoch FROM source_catalog_entries WHERE id=$1',
+        [catalog])).rows[0]!.epoch;
+      await admin.query("UPDATE source_catalog_entries SET provider_key='synthetic-next' WHERE id=$1", [catalog]);
+      expect(await allowedB()).toBe(false);
+      // Even a caller explicitly supplying the old epoch cannot reinstate it.
+      await admin.query("UPDATE source_catalog_entries SET provider_key='fake-source',source_authority_epoch=$2 WHERE id=$1", [catalog, catalogEpoch]);
+      expect(await allowedB()).toBe(false);
+      const staleResult = await staleSnapshot.query<{ allowed: boolean }>('SELECT public.source_scan_scope_matches($1,$2,$3,$4) AS allowed',
+        [fixture.tenant, fixture.workspace, fixture.b.binding, 'fake-source']).then(
+        (result) => result.rows[0]!.allowed, (error: { code?: string }) => error.code === '40001' ? false : Promise.reject(error),
+      );
+      expect(staleResult).toBe(false);
+      await expect(admin.query("UPDATE source_scan_role_scopes SET active=true WHERE role_name='source_worker_stale_pending'"))
+        .rejects.toMatchObject({ code: '23514' });
+    } finally {
+      await admin.query("UPDATE source_catalog_entries SET provider_key='fake-source' WHERE id=$1", [catalog]);
+      await staleSnapshot.query('ROLLBACK');
+      await staleSnapshot.end();
+      await oldB.end();
+    }
+    await admin.query('UPDATE source_scan_role_scopes SET active=false WHERE role_name=$1', [fixture.b.role]);
+    await admin.query('CREATE ROLE source_worker_fixture_c LOGIN NOINHERIT NOBYPASSRLS');
+    await admin.query('GRANT USAGE ON SCHEMA public TO source_worker_fixture_c');
+    await admin.query('GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid,text) TO source_worker_fixture_c');
+    await admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key) '
+      + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source' FROM pg_roles WHERE rolname='source_worker_fixture_c'",
+    [fixture.tenant, fixture.workspace, fixture.b.binding]);
+    await admin.query("UPDATE source_scan_role_scopes SET active=true WHERE role_name='source_worker_fixture_c'");
+    await expect(admin.query("UPDATE source_scan_role_scopes SET binding_epoch=gen_random_uuid() WHERE role_name='source_worker_fixture_c'"))
+      .rejects.toMatchObject({ code: '23514' });
+    await expect(admin.query('UPDATE source_bindings SET source_authority_epoch=gen_random_uuid() WHERE id=$1', [fixture.b.binding]))
+      .rejects.toMatchObject({ code: '23514' });
+    await expect(admin.query('UPDATE source_catalog_entries SET source_authority_epoch=gen_random_uuid() WHERE id=$1', [catalog]))
+      .rejects.toMatchObject({ code: '23514' });
+    const cUrl = new URL(databaseUrl);
+    cUrl.username = 'source_worker_fixture_c';
+    const c = new Client({ connectionString: cUrl.toString() });
+    await c.connect();
+    const allowedC = async () => {
+      await c.query('BEGIN');
+      try {
+        await c.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",
+          [fixture.tenant, fixture.workspace]);
+        return (await c.query<{ allowed: boolean }>('SELECT public.source_scan_scope_matches($1,$2,$3,$4) AS allowed',
+          [fixture.tenant, fixture.workspace, fixture.b.binding, 'fake-source'])).rows[0]!.allowed;
+      } finally { await c.query('ROLLBACK'); }
+    };
+    try {
+      expect(await allowedC()).toBe(true);
+      const bindingEpoch = (await admin.query<{ epoch: string }>('SELECT source_authority_epoch AS epoch FROM source_bindings WHERE id=$1',
+        [fixture.b.binding])).rows[0]!.epoch;
+      await admin.query("UPDATE source_bindings SET status='PAUSED',source_authority_epoch=$2 WHERE id=$1", [fixture.b.binding, bindingEpoch]);
+      expect(await allowedC()).toBe(false);
+      await admin.query("UPDATE source_bindings SET status='ENABLED',source_authority_epoch=$2 WHERE id=$1", [fixture.b.binding, bindingEpoch]);
+      expect(await allowedC()).toBe(false);
+    } finally {
+      await admin.query("UPDATE source_bindings SET status='ENABLED' WHERE id=$1", [fixture.b.binding]);
+      await c.end();
+    }
   } finally {
     for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     await Promise.all(children.map((child) => child.exitCode === null && child.signalCode === null

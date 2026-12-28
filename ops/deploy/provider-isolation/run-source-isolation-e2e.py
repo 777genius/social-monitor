@@ -77,6 +77,8 @@ def main():
                    "VALUES ('20000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000002',"
                    "'20000000-0000-4000-8000-000000000003','20000000-0000-4000-8000-000000000004',"
                    "'{\"cursor\":\"legacy-synthetic\"}',now())"], stdout=subprocess.DEVNULL)
+        run(sql + ['-c', 'ALTER TABLE source_bindings DROP COLUMN source_authority_epoch; '
+                   'ALTER TABLE source_catalog_entries DROP COLUMN source_authority_epoch'], stdout=subprocess.DEVNULL)
         run(sql + ['-c', 'DROP TABLE source_scan_admissions,source_scan_role_scopes,source_observation_inbox; '
                    'CREATE ROLE social_monitor_public_schema_owner NOLOGIN; '
                    'CREATE ROLE social_monitor_tenant_system_runtime NOLOGIN; '
