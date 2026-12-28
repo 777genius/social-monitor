@@ -119,7 +119,14 @@ projection; production composition supplies no inbox. E2E injects it into real
 Nest workers and exercises two bindings observing the same item and a separate
 staging failure. This shadow capture does not replace shared projection or
 establish isolation there. No cursor, conversation-unit completeness, fetch
-telemetry, stable retry identity or live article credentials are captured. Both SQL functions use a test-cluster superuser owner and are unsuitable
+telemetry, stable retry identity or live article credentials are captured. An unwired experimental projector now
+reuses the actual source-item and feed adapters within one database transaction
+for one verified staged post. A local lock timeout lets a conflicting item fail
+without blocking a different item; a disposable PostgreSQL E2E checks rollback
+on a feed lock, retry, idempotent feed identity and no cursor advance. It has no
+persisted projection receipt, completion protocol, authorized replay context,
+conversation/enrichment workflow, production authority or scheduler; a caller
+must not treat its return as proof of a completed scan. Both SQL functions use a test-cluster superuser owner and are unsuitable
 for production deployment.
 
 `postgres-materializer-prototype.sql` adds a **test-only** materialization

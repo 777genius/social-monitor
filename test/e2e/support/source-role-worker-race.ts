@@ -6,7 +6,7 @@ import { checkObservationSealRace } from './source-observation-seal-race';
 
 type Source = { binding: string; policy: string; role: 'source_worker_fixture_a' | 'source_worker_fixture_b' };
 type Fixture = { tenant: string; workspace: string; interest: string; a: Source; b: Source };
-type Message = { kind: 'held' | 'projected-and-held' | 'rejected' | 'succeeded' | 'staged' | 'empty-staged' | 'read-staged' | 'worker-staged'; leaseHeld?: boolean; fetched?: number; projected?: number; mismatchRejected?: boolean; subsetRejected?: boolean; supersetRejected?: boolean; changedRejected?: boolean; verifiedCount?: number };
+type Message = { kind: 'held' | 'projected-and-held' | 'rejected' | 'succeeded' | 'staged' | 'empty-staged' | 'read-staged' | 'worker-staged' | 'projected-stage' | 'project-stage-failed'; leaseHeld?: boolean; fetched?: number; projected?: number; mismatchRejected?: boolean; subsetRejected?: boolean; supersetRejected?: boolean; changedRejected?: boolean; verifiedCount?: number; feedItemId?: string; lockTimeout?: boolean };
 
 /** Caller has already established that admin is connected to its private synthetic cluster. */
 export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: string, fixture: Fixture): Promise<void> => {
@@ -25,7 +25,7 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     await admin.query('UPDATE source_scan_role_scopes SET active=true WHERE role_name=$1', [source.role]);
   }
   const children: ChildProcess[] = [];
-  const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run', existingJob?: string) => {
+  const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent', existingJob?: string) => {
     const job = existingJob ?? randomUUID();
     const child = spawn(process.execPath, ['-r', 'ts-node/register', '-r', 'tsconfig-paths/register',
       'test/e2e/support/source-role-worker-child.ts'], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], env: {
@@ -300,6 +300,8 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
 
     // Exercise staging from the actual worker scan, rather than calling the
     // staging adapter directly. Both bindings observe the same provider ID.
+    const beforeStagedCursor = await admin.query('SELECT updated_at FROM cursor_checkpoints '
+      + "WHERE tenant_id=$1 AND source_binding_id=$2 AND provider_key='fake-source'", [fixture.tenant, fixture.b.binding]);
     const stagedA = start(fixture.a, 'stage-run');
     expect(await stagedA.receive()).toEqual({ kind: 'worker-staged' });
     const stagedB = start(fixture.b, 'stage-run');
@@ -310,11 +312,51 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     expect(stagedRows.rows).toEqual(expect.arrayContaining([
       { source_binding_id: fixture.a.binding }, { source_binding_id: fixture.b.binding },
     ]));
+    const locked = new Client({ connectionString: databaseUrl });
+    await locked.connect();
+    try {
+      await locked.query('BEGIN');
+      await locked.query('INSERT INTO source_items(id,tenant_id,workspace_id,source_binding_id,provider_key,provider_item_id,canonical_url,title,body,published_at,content_hash,observed_at,metadata) '
+        + "VALUES ($1,$2,$3,$4,'fake-source','shared-staged-fixture','https://example.test/locked','Locked','Synthetic',now(),'fixture',now(),'{}')",
+      [randomUUID(), fixture.tenant, fixture.workspace, fixture.a.binding]);
+      const blocked = start(fixture.b, 'project-shared', stagedB.job);
+      expect(await blocked.receive()).toEqual({ kind: 'project-stage-failed', lockTimeout: true });
+      expect(await blocked.exited).toBe(0);
+      const feedLock = new Client({ connectionString: databaseUrl });
+      await feedLock.connect();
+      try {
+        await feedLock.query('BEGIN');
+        await feedLock.query('LOCK TABLE feed_items IN ACCESS EXCLUSIVE MODE');
+        const interrupted = start(fixture.b, 'project-independent', stagedB.job);
+        expect(await interrupted.receive()).toEqual({ kind: 'project-stage-failed', lockTimeout: true });
+        expect(await interrupted.exited).toBe(0);
+        // Source persistence happened first, but feed failure must roll it back.
+        expect((await admin.query('SELECT count(*)::int AS count FROM source_items WHERE tenant_id=$1 AND provider_key=$2 AND provider_item_id=$3',
+          [fixture.tenant, 'fake-source', 'independent-staged-fixture'])).rows).toEqual([{ count: 0 }]);
+        await feedLock.query('ROLLBACK');
+      } finally { await feedLock.end(); }
+      const independentProjection = start(fixture.b, 'project-independent', stagedB.job);
+      const firstProjection = await independentProjection.receive();
+      expect(firstProjection).toMatchObject({ kind: 'projected-stage', feedItemId: expect.any(String) });
+      expect(await independentProjection.exited).toBe(0);
+      const retryProjection = start(fixture.b, 'project-independent', stagedB.job);
+      expect(await retryProjection.receive()).toEqual(firstProjection);
+      expect(await retryProjection.exited).toBe(0);
+      expect((await admin.query('SELECT count(*)::int AS count FROM source_items WHERE tenant_id=$1 AND provider_key=$2 AND provider_item_id=$3',
+        [fixture.tenant, 'fake-source', 'independent-staged-fixture'])).rows).toEqual([{ count: 1 }]);
+      await locked.query('ROLLBACK');
+      const recoveredProjection = start(fixture.b, 'project-shared', stagedB.job);
+      expect(await recoveredProjection.receive()).toMatchObject({ kind: 'projected-stage', feedItemId: expect.any(String) });
+      expect(await recoveredProjection.exited).toBe(0);
+      const afterStagedCursor = await admin.query('SELECT updated_at FROM cursor_checkpoints '
+        + "WHERE tenant_id=$1 AND source_binding_id=$2 AND provider_key='fake-source'", [fixture.tenant, fixture.b.binding]);
+      expect(afterStagedCursor.rows).toEqual(beforeStagedCursor.rows);
+    } finally { await locked.end(); }
     stagedB.child.send('resume');
-    expect(await stagedB.receive()).toMatchObject({ kind: 'succeeded', fetched: 1 });
+    expect(await stagedB.receive()).toMatchObject({ kind: 'succeeded', fetched: 2 });
     expect(await stagedB.exited).toBe(0);
     stagedA.child.send('resume');
-    expect(await stagedA.receive()).toMatchObject({ kind: 'succeeded', fetched: 1 });
+    expect(await stagedA.receive()).toMatchObject({ kind: 'succeeded', fetched: 2 });
     expect(await stagedA.exited).toBe(0);
 
     // Kill A after real source and feed writes commit but before its cursor is

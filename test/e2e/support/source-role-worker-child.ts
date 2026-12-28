@@ -9,13 +9,14 @@ import { stageSourceObservations } from '../../../libs/ingestion/features/execut
 
 import { ArticleContentSourceItemEnrichmentAdapter } from '../../../apps/ingestion-worker/src/article-content-enrichment.module';
 import { IngestionWorkerModule } from '../../../apps/ingestion-worker/src/ingestion-worker.module';
+import { ExperimentalStagedItemProjector } from '../../../apps/ingestion-worker/src/adapters/feed/experimental-staged-item-projector';
 import { INGESTION_EXPERIMENTAL_SOURCE_OBSERVATION_INBOX, INGESTION_FEED_PROJECTION, INGESTION_WORKER_PRISMA_CLIENT } from '../../../apps/ingestion-worker/src/ingestion-worker-provider-tokens';
 import { RegistrySourceFetcherAdapter } from '../../../libs/ingestion/adapters/source/registry-source-fetcher.adapter';
 import { ExecuteScanCommandHandler } from '../../../libs/ingestion/interfaces/queue/execute-scan-command.handler';
 import { SourceFetchError, noopSourceItemEnrichment, type FeedProjectionPort, type SourceFetcherPort, type SourceObservationInboxPort } from '../../../libs/ingestion/ports';
 
 type Fixture = { tenant: string; workspace: string; interest: string; binding: string; policy: string; job: string;
-  role: 'source_worker_fixture_a' | 'source_worker_fixture_b'; mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' };
+  role: 'source_worker_fixture_a' | 'source_worker_fixture_b'; mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' };
 const run = async (): Promise<void> => {
   const input = process.env.SOURCE_ISOLATION_TEST_DATABASE_URL;
   const root = process.env.SOURCE_ISOLATION_TEST_PG_ROOT;
@@ -26,7 +27,7 @@ const run = async (): Promise<void> => {
   if (Object.keys(fixture).sort().join(',') !== 'binding,interest,job,mode,policy,role,tenant,workspace' ||
       ![fixture.tenant, fixture.workspace, fixture.interest, fixture.binding, fixture.policy, fixture.job].every((v) => uuid.test(v)) ||
       !['source_worker_fixture_a', 'source_worker_fixture_b'].includes(fixture.role) ||
-      !['hold', 'hold-after-projection', 'run', 'fail', 'stage', 'stage-empty', 'read-staged', 'stage-run'].includes(fixture.mode)) throw new Error('Invalid synthetic worker scope');
+      !['hold', 'hold-after-projection', 'run', 'fail', 'stage', 'stage-empty', 'read-staged', 'stage-run', 'project-shared', 'project-independent'].includes(fixture.mode)) throw new Error('Invalid synthetic worker scope');
   const url = new URL(input);
   if (url.protocol !== 'postgresql:' || url.hostname !== '127.0.0.1' || !url.port ||
       ['5432', '5433'].includes(url.port) || url.password || url.search || url.hash ||
@@ -61,9 +62,13 @@ const run = async (): Promise<void> => {
         process.on('message', (message: unknown) => { if (message === 'resume') resolve(); });
       });
     }
-    return { items: [{ externalId: fixture.mode === 'stage-run' ? 'shared-staged-fixture' : `synthetic-${fixture.job}`,
+    const items = [{ externalId: fixture.mode === 'stage-run' ? 'shared-staged-fixture' : `synthetic-${fixture.job}`,
       canonicalUrl: `https://example.test/${fixture.job}`, title: 'Synthetic post', body: 'Synthetic body',
-      publishedAt: new Date('2026-12-05T10:00:00Z') }], nextCursor: 'synthetic-cursor', warnings: [] };
+      publishedAt: new Date('2026-12-05T10:00:00Z') }];
+    if (fixture.mode === 'stage-run') items.push({ externalId: 'independent-staged-fixture',
+      canonicalUrl: 'https://example.test/independent', title: 'Independent post', body: 'Synthetic body',
+      publishedAt: new Date('2026-12-05T10:01:00Z') });
+    return { items, nextCursor: 'synthetic-cursor', warnings: [] };
   } };
   let activePrisma: unknown;
   const inbox: SourceObservationInboxPort | null = fixture.mode !== 'stage-run' ? null : {
@@ -82,6 +87,22 @@ const run = async (): Promise<void> => {
   try {
     await moduleRef.init();
     activePrisma = moduleRef.get<unknown>(INGESTION_WORKER_PRISMA_CLIENT);
+    if (fixture.mode === 'project-shared' || fixture.mode === 'project-independent') {
+      const scope = { tenantId: tenantId(fixture.tenant), workspaceId: workspaceId(fixture.workspace) };
+      const command = { ...scope, sourceBindingId: fixture.binding, scanJobId: fixture.job, providerKey: 'fake-source',
+        interestId: fixture.interest, externalId: fixture.mode === 'project-shared' ? 'shared-staged-fixture' : 'independent-staged-fixture',
+        snapshots: { interestQuerySnapshot: { interestId: fixture.interest, query: 'synthetic query' },
+          sourceBindingSnapshot: { sourceBindingId: fixture.binding, providerKey: 'fake-source',
+            sourceQuery: { mode: 'search' as const, query: 'synthetic query' } }, workspaceScopeSnapshot: scope } };
+      try {
+        const result = await runWithTenantDatabaseAccess(scope, () =>
+          new ExperimentalStagedItemProjector(activePrisma, new CryptoIdGenerator()).project(command));
+        process.send!({ kind: 'projected-stage', feedItemId: result.feedItemId });
+      } catch (error) {
+        process.send!({ kind: 'project-stage-failed', lockTimeout: error instanceof Error && /lock timeout|55P03/i.test(error.message) });
+      }
+      return;
+    }
     if (fixture.mode === 'read-staged') {
       const scope = { tenantId: tenantId(fixture.tenant), workspaceId: workspaceId(fixture.workspace) };
       const verified = await runWithTenantDatabaseAccess(scope, () => new PrismaSourceObservationBatchReader(
