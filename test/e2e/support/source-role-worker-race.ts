@@ -4,6 +4,7 @@ import { Client } from 'pg';
 import { checkCandidateRetentionIsolation } from './source-candidate-retention-check';
 import { checkObservationSealRace } from './source-observation-seal-race';
 import { checkProjectionReceiptScope, checkProjectorCannotAdmitScan } from './source-projection-receipt-scope';
+import { seedAndCheckProjectionContext } from './source-projection-context-recovery';
 
 type Source = { binding: string; policy: string; role: 'source_worker_fixture_a' | 'source_worker_fixture_b' };
 type Fixture = { tenant: string; workspace: string; interest: string; a: Source; b: Source };
@@ -34,6 +35,7 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     await admin.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON feed_signal_baseline_samples TO ${projector}`);
     await admin.query(`GRANT EXECUTE ON FUNCTION public.source_observation_generation_matches(uuid,uuid,uuid,text,uuid,uuid,uuid) TO ${projector}`);
     await admin.query(`GRANT EXECUTE ON FUNCTION public.source_projection_scope_matches(uuid,uuid,uuid,text) TO ${projector}`);
+    await admin.query(`GRANT EXECUTE ON FUNCTION public.source_projection_recover_context(uuid,uuid,uuid,uuid,text) TO ${projector}`);
     await admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key,purpose) '
       + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source','project' FROM pg_roles WHERE rolname=$4",
     [fixture.tenant, fixture.workspace, source.binding, projector]);
@@ -332,6 +334,9 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     expect(stagedRows.rows).toEqual(expect.arrayContaining([
       { source_binding_id: fixture.a.binding }, { source_binding_id: fixture.b.binding },
     ]));
+    await seedAndCheckProjectionContext(admin, databaseUrl, { tenant: fixture.tenant, workspace: fixture.workspace,
+      binding: fixture.b.binding, policy: fixture.b.policy, interest: fixture.interest, job: stagedB.job,
+      projector: 'source_projector_fixture_b', otherProjector: 'source_projector_fixture_a', scanner: fixture.b.role });
     const locked = new Client({ connectionString: databaseUrl });
     await locked.connect();
     try {
@@ -374,9 +379,11 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
         await admin.query('DROP FUNCTION public.test_reject_projection_receipt()');
       }
       // Even the first projection must match the context bound at fetch time.
+      await admin.query("UPDATE outbox_events SET payload=jsonb_set(payload,'{sourceQuery,query}',to_jsonb('changed query'::text)) WHERE id=$1", [stagedB.job]);
       const changedContext = start(fixture.b, 'project-conflict', stagedB.job);
       expect(await changedContext.receive()).toEqual({ kind: 'project-stage-failed', lockTimeout: false });
       expect(await changedContext.exited).toBe(0);
+      await admin.query("UPDATE outbox_events SET payload=jsonb_set(payload,'{sourceQuery,query}',to_jsonb('  synthetic query  '::text)) WHERE id=$1", [stagedB.job]);
       expect((await admin.query('SELECT count(*)::int AS count FROM source_observation_projections WHERE tenant_id=$1 AND scan_job_id=$2',
         [fixture.tenant, stagedB.job])).rows).toEqual([{ count: 0 }]);
       const independentProjection = start(fixture.b, 'project-independent', stagedB.job);

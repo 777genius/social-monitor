@@ -93,10 +93,7 @@ const run = async (): Promise<void> => {
     if (fixture.mode === 'project-shared' || fixture.mode === 'project-independent' || fixture.mode === 'project-conflict') {
       const scope = { tenantId: tenantId(fixture.tenant), workspaceId: workspaceId(fixture.workspace) };
       const command = { ...scope, sourceBindingId: fixture.binding, scanJobId: fixture.job, providerKey: 'fake-source',
-        interestId: fixture.interest, externalId: fixture.mode === 'project-shared' ? 'shared-staged-fixture' : 'independent-staged-fixture',
-        snapshots: { interestQuerySnapshot: { interestId: fixture.interest, query: fixture.mode === 'project-conflict' ? 'changed query' : 'synthetic query' },
-          sourceBindingSnapshot: { sourceBindingId: fixture.binding, providerKey: 'fake-source',
-            sourceQuery: { mode: 'search' as const, query: 'synthetic query' } }, workspaceScopeSnapshot: scope } };
+        externalId: fixture.mode === 'project-shared' ? 'shared-staged-fixture' : 'independent-staged-fixture' };
       try {
         const result = await runWithTenantDatabaseAccess(scope, () =>
           new ExperimentalStagedItemProjector(activePrisma, new CryptoIdGenerator()).project(command));

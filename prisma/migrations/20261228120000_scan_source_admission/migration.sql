@@ -514,4 +514,44 @@ END;
 $$;
 CREATE TRIGGER source_observation_projection_validate BEFORE INSERT ON "source_observation_projections"
   FOR EACH ROW EXECUTE FUNCTION public."source_observation_projection_validate"();
+-- Recovery exposes only the query fields needed for feed provenance, never
+-- provider parameters or a whole outbox payload. The immutable staged digest
+-- is checked by the caller before any projection is written.
+CREATE FUNCTION public."source_projection_recover_context"(
+  p_tenant UUID,p_workspace UUID,p_binding UUID,p_job UUID,p_provider TEXT)
+RETURNS TABLE(interest_id UUID,query_mode TEXT,source_query TEXT,interest_query_snapshot TEXT)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+  IF public.social_monitor_rls_workspace_match(p_tenant,p_workspace) IS DISTINCT FROM TRUE
+      OR public.source_projection_scope_matches(p_tenant,p_workspace,p_binding,p_provider) IS DISTINCT FROM TRUE THEN
+    RAISE EXCEPTION 'source projection authority denied' USING ERRCODE='42501';
+  END IF;
+  RETURN QUERY SELECT b.interest_id, o.payload->'sourceQuery'->>'mode',
+      o.payload->'sourceQuery'->>'query', o.payload->>'interestQuerySnapshot'
+    FROM public.source_observation_batches staged
+    JOIN public.scan_jobs job ON job.id=staged.scan_job_id AND job.tenant_id=staged.tenant_id
+      AND job.workspace_id=staged.workspace_id AND job.source_binding_id=staged.source_binding_id
+    JOIN public.outbox_events o ON o.id=job.id AND o.tenant_id=job.tenant_id AND o.workspace_id=job.workspace_id
+    JOIN public.source_bindings b ON b.id=job.source_binding_id AND b.tenant_id=job.tenant_id AND b.workspace_id=job.workspace_id
+    WHERE staged.tenant_id=p_tenant AND staged.workspace_id=p_workspace AND staged.source_binding_id=p_binding
+      AND staged.scan_job_id=p_job AND staged.provider_key=p_provider AND staged.sealed
+      AND staged.projection_context_digest IS NOT NULL
+      AND o.message_kind='COMMAND' AND o.event_type='ingestion.scan.execute' AND o.schema_version=1 AND o.status='PUBLISHED'
+      AND jsonb_typeof(o.payload)='object' AND jsonb_typeof(o.payload->'sourceQuery')='object'
+      AND jsonb_typeof(o.payload->'tenantId')='string' AND jsonb_typeof(o.payload->'workspaceId')='string'
+      AND jsonb_typeof(o.payload->'scanJobId')='string' AND jsonb_typeof(o.payload->'sourceBindingId')='string'
+      AND jsonb_typeof(o.payload->'scanPolicyId')='string' AND jsonb_typeof(o.payload->'interestId')='string'
+      AND jsonb_typeof(o.payload->'providerKey')='string'
+      AND jsonb_typeof(o.payload->'sourceQuery'->'mode')='string'
+      AND jsonb_typeof(o.payload->'sourceQuery'->'query')='string'
+      AND o.payload->'sourceQuery'->>'mode' IN ('search','listing','account_feed','thread','url')
+      AND (NOT (o.payload ? 'interestQuerySnapshot') OR jsonb_typeof(o.payload->'interestQuerySnapshot')='string')
+      AND o.payload->>'tenantId'=p_tenant::text AND o.payload->>'workspaceId'=p_workspace::text
+      AND o.payload->>'scanJobId'=p_job::text AND o.payload->>'sourceBindingId'=p_binding::text
+      AND o.payload->>'scanPolicyId'=job.scan_policy_id::text AND o.payload->>'interestId'=b.interest_id::text
+      AND o.payload->>'providerKey'=p_provider
+    FOR SHARE OF o,job;
+END;
+$$;
+REVOKE ALL ON FUNCTION public."source_projection_recover_context"(UUID,UUID,UUID,UUID,TEXT) FROM PUBLIC;
 COMMIT;
