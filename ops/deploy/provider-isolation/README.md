@@ -127,9 +127,10 @@ on a feed lock, retry, idempotent feed identity and no cursor advance. It record
 an immutable, source-scoped per-item receipt in the same transaction as both
 writes, and rejects replay with a different context. The test also injects a
 receipt insertion failure and checks all three effects roll back. The receipt
-is not independently authoritative: the fixture grants broad table access,
-a writer could forge a receipt for otherwise valid identities, and later data
-changes are not reconciled. It has no completion protocol, trusted replay
+is not independently authoritative: scan and projection now use distinct
+source-scoped roles, and a scan role cannot create receipts even if accidentally
+granted table access. An authorized projector can still fabricate a receipt for
+otherwise valid identities, and later data changes are not reconciled. It has no completion protocol, trusted replay
 context, conversation/enrichment workflow, production authority or scheduler;
 a caller must not treat its return as proof of a completed scan. Both SQL functions use a test-cluster superuser owner and are unsuitable
 for production deployment.
@@ -220,7 +221,7 @@ catalog edit, and B progressing while A holds compatible authority locks. No
 automatic role rotation or admission recovery exists, and other authority
 surfaces, including credential updates, are not yet covered. Its
 candidate lifecycle requires an initially inactive role, permits only one
-active role per source, and irreversibly retires an old role on deactivation;
+active role per source and purpose (scan or projection), and irreversibly retires an old role on deactivation;
 identity rows cannot be updated, deleted or truncated through ordinary DML.
 The synthetic test holds an old session open during rotation, rejects role
 reactivation and confirms that activating a new role does not restore the old

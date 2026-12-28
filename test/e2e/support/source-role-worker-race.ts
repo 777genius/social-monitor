@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import { checkCandidateRetentionIsolation } from './source-candidate-retention-check';
 import { checkObservationSealRace } from './source-observation-seal-race';
-import { checkProjectionReceiptScope } from './source-projection-receipt-scope';
+import { checkProjectionReceiptScope, checkProjectorCannotAdmitScan } from './source-projection-receipt-scope';
 
 type Source = { binding: string; policy: string; role: 'source_worker_fixture_a' | 'source_worker_fixture_b' };
 type Fixture = { tenant: string; workspace: string; interest: string; a: Source; b: Source };
@@ -19,11 +19,25 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     await admin.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO ${source.role}`);
     await admin.query(`REVOKE ALL ON source_scan_role_scopes FROM ${source.role}`);
     await admin.query(`GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid,text) TO ${source.role}`);
+    await admin.query(`GRANT EXECUTE ON FUNCTION public.source_projection_scope_matches(uuid,uuid,uuid,text) TO ${source.role}`);
     await admin.query(`GRANT EXECUTE ON FUNCTION public.source_observation_generation_matches(uuid,uuid,uuid,text,uuid,uuid,uuid) TO ${source.role}`);
     await admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key) '
       + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source' FROM pg_roles WHERE rolname=$4",
     [fixture.tenant, fixture.workspace, source.binding, source.role]);
     await admin.query('UPDATE source_scan_role_scopes SET active=true WHERE role_name=$1', [source.role]);
+    const projector = source.role.replace('source_worker_', 'source_projector_');
+    await admin.query(`CREATE ROLE ${projector} LOGIN NOINHERIT NOBYPASSRLS`);
+    await admin.query(`GRANT USAGE ON SCHEMA public TO ${projector}`);
+    await admin.query(`GRANT SELECT ON source_bindings,source_observation_batches,source_observation_inbox,source_item_engagement_snapshots TO ${projector}`);
+    await admin.query(`GRANT SELECT,INSERT ON source_observation_projections TO ${projector}`);
+    await admin.query(`GRANT SELECT,INSERT,UPDATE ON source_items,feed_items TO ${projector}`);
+    await admin.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON feed_signal_baseline_samples TO ${projector}`);
+    await admin.query(`GRANT EXECUTE ON FUNCTION public.source_observation_generation_matches(uuid,uuid,uuid,text,uuid,uuid,uuid) TO ${projector}`);
+    await admin.query(`GRANT EXECUTE ON FUNCTION public.source_projection_scope_matches(uuid,uuid,uuid,text) TO ${projector}`);
+    await admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key,purpose) '
+      + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source','project' FROM pg_roles WHERE rolname=$4",
+    [fixture.tenant, fixture.workspace, source.binding, projector]);
+    await admin.query('UPDATE source_scan_role_scopes SET active=true WHERE role_name=$1', [projector]);
   }
   const children: ChildProcess[] = [];
   const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' | 'project-conflict', existingJob?: string) => {
@@ -33,7 +47,8 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
       PATH: process.env.PATH, SOURCE_ISOLATION_TEST_DATABASE_URL: databaseUrl,
       SOURCE_ISOLATION_TEST_PG_ROOT: process.env.SOURCE_ISOLATION_TEST_PG_ROOT,
       SOURCE_ROLE_WORKER_FIXTURE: JSON.stringify({ tenant: fixture.tenant, workspace: fixture.workspace,
-        interest: fixture.interest, binding: source.binding, policy: source.policy, role: source.role, mode, job }),
+        interest: fixture.interest, binding: source.binding, policy: source.policy,
+        role: mode.startsWith('project-') ? source.role.replace('source_worker_', 'source_projector_') : source.role, mode, job }),
       TS_NODE_TRANSPILE_ONLY: 'true', TS_NODE_COMPILER_OPTIONS: '{"rootDir":"."}', NODE_ENV: 'test',
     } });
     children.push(child);
@@ -383,8 +398,12 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     stagedB.child.send('resume');
     expect(await stagedB.receive()).toMatchObject({ kind: 'succeeded', fetched: 2 });
     expect(await stagedB.exited).toBe(0);
-    await checkProjectionReceiptScope(databaseUrl, { tenant: fixture.tenant, workspace: fixture.workspace,
-      job: stagedB.job, ownRole: fixture.b.role, otherRole: fixture.a.role });
+    const receiptScope = { tenant: fixture.tenant, workspace: fixture.workspace, binding: fixture.b.binding,
+      job: stagedB.job, ownRole: 'source_projector_fixture_b', otherRole: 'source_projector_fixture_a', scanRole: fixture.b.role };
+    await checkProjectionReceiptScope(admin, databaseUrl, receiptScope);
+    await checkProjectorCannotAdmitScan(admin, databaseUrl, receiptScope);
+    await expect(admin.query("UPDATE source_scan_role_scopes SET purpose='project' WHERE role_name=$1", [fixture.b.role]))
+      .rejects.toMatchObject({ code: '23514' });
     stagedA.child.send('resume');
     expect(await stagedA.receive()).toMatchObject({ kind: 'succeeded', fetched: 2 });
     expect(await stagedA.exited).toBe(0);
@@ -480,6 +499,10 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     oldBUrl.username = fixture.b.role;
     const oldB = new Client({ connectionString: oldBUrl.toString() });
     const staleSnapshot = new Client({ connectionString: oldBUrl.toString() });
+    const projectorUrl = new URL(databaseUrl);
+    projectorUrl.username = 'source_projector_fixture_b';
+    const oldProjector = new Client({ connectionString: projectorUrl.toString() });
+    await oldProjector.connect();
     await oldB.connect();
     await staleSnapshot.connect();
     await staleSnapshot.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
@@ -495,15 +518,30 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
           [fixture.tenant, fixture.workspace, fixture.b.binding, 'fake-source'])).rows[0]!.allowed;
       } finally { await oldB.query('ROLLBACK'); }
     };
+    const projectorState = async () => {
+      await oldProjector.query('BEGIN');
+      try {
+        await oldProjector.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",
+          [fixture.tenant, fixture.workspace]);
+        const allowed = await oldProjector.query<{ allowed: boolean }>('SELECT public.source_projection_scope_matches($1,$2,$3,$4) AS allowed',
+          [fixture.tenant, fixture.workspace, fixture.b.binding, 'fake-source']);
+        const receipts = await oldProjector.query<{ count: number }>('SELECT count(*)::int AS count FROM source_observation_projections WHERE scan_job_id=$1',
+          [stagedB.job]);
+        return { allowed: allowed.rows[0]!.allowed, receipts: receipts.rows[0]!.count };
+      } finally { await oldProjector.query('ROLLBACK'); }
+    };
     try {
       expect(await allowedB()).toBe(true);
+      expect(await projectorState()).toEqual({ allowed: true, receipts: 2 });
       const catalogEpoch = (await admin.query<{ epoch: string }>('SELECT source_authority_epoch AS epoch FROM source_catalog_entries WHERE id=$1',
         [catalog])).rows[0]!.epoch;
       await admin.query("UPDATE source_catalog_entries SET provider_key='synthetic-next' WHERE id=$1", [catalog]);
       expect(await allowedB()).toBe(false);
+      expect(await projectorState()).toEqual({ allowed: false, receipts: 0 });
       // Even a caller explicitly supplying the old epoch cannot reinstate it.
       await admin.query("UPDATE source_catalog_entries SET provider_key='fake-source',source_authority_epoch=$2 WHERE id=$1", [catalog, catalogEpoch]);
       expect(await allowedB()).toBe(false);
+      expect(await projectorState()).toEqual({ allowed: false, receipts: 0 });
       const staleResult = await staleSnapshot.query<{ allowed: boolean }>('SELECT public.source_scan_scope_matches($1,$2,$3,$4) AS allowed',
         [fixture.tenant, fixture.workspace, fixture.b.binding, 'fake-source']).then(
         (result) => result.rows[0]!.allowed, (error: { code?: string }) => error.code === '40001' ? false : Promise.reject(error),
@@ -515,6 +553,7 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
       await admin.query("UPDATE source_catalog_entries SET provider_key='fake-source' WHERE id=$1", [catalog]);
       await staleSnapshot.query('ROLLBACK');
       await staleSnapshot.end();
+      await oldProjector.end();
       await oldB.end();
     }
     await admin.query('UPDATE source_scan_role_scopes SET active=false WHERE role_name=$1', [fixture.b.role]);

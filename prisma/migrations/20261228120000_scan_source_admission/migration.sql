@@ -66,6 +66,7 @@ CREATE TABLE "source_scan_role_scopes" (
   "workspace_id" UUID NOT NULL,
   "source_binding_id" UUID NOT NULL,
   "provider_key" TEXT NOT NULL CHECK (length("provider_key")>0),
+  "purpose" TEXT NOT NULL DEFAULT 'scan' CHECK ("purpose" IN ('scan','project')),
   "binding_epoch" UUID NOT NULL,
   "catalog_epoch" UUID NOT NULL,
   "profile_epoch" UUID NOT NULL,
@@ -75,9 +76,9 @@ CREATE TABLE "source_scan_role_scopes" (
 );
 CREATE UNIQUE INDEX "source_scan_role_scopes_role_name_key" ON "source_scan_role_scopes" ("role_name");
 -- Retired role identities are retained permanently. Only one generation can
--- be active for a source; another role may be provisioned before cutover.
+-- be active for each source and purpose; another role may be provisioned before cutover.
 CREATE UNIQUE INDEX "source_scan_role_scope_active_key"
-  ON "source_scan_role_scopes" ("tenant_id", "workspace_id", "source_binding_id") WHERE "active";
+  ON "source_scan_role_scopes" ("tenant_id", "workspace_id", "source_binding_id", "purpose") WHERE "active";
 CREATE INDEX "source_scan_role_scope_lookup_idx"
   ON "source_scan_role_scopes" ("tenant_id", "workspace_id", "source_binding_id");
 CREATE FUNCTION public."source_scan_role_scope_lifecycle"()
@@ -98,8 +99,8 @@ BEGIN
     IF NOT FOUND THEN RAISE EXCEPTION 'source authority scope not found' USING ERRCODE='23514'; END IF;
     RETURN NEW;
   END IF;
-  IF (NEW.role_oid,NEW.role_name,NEW.tenant_id,NEW.workspace_id,NEW.source_binding_id,NEW.provider_key,NEW.binding_epoch,NEW.catalog_epoch,NEW.profile_epoch)
-      IS DISTINCT FROM (OLD.role_oid,OLD.role_name,OLD.tenant_id,OLD.workspace_id,OLD.source_binding_id,OLD.provider_key,OLD.binding_epoch,OLD.catalog_epoch,OLD.profile_epoch) THEN
+  IF (NEW.role_oid,NEW.role_name,NEW.tenant_id,NEW.workspace_id,NEW.source_binding_id,NEW.provider_key,NEW.purpose,NEW.binding_epoch,NEW.catalog_epoch,NEW.profile_epoch)
+      IS DISTINCT FROM (OLD.role_oid,OLD.role_name,OLD.tenant_id,OLD.workspace_id,OLD.source_binding_id,OLD.provider_key,OLD.purpose,OLD.binding_epoch,OLD.catalog_epoch,OLD.profile_epoch) THEN
     RAISE EXCEPTION 'source role identity is immutable' USING ERRCODE='23514';
   END IF;
   IF NEW.retired_at IS DISTINCT FROM OLD.retired_at THEN
@@ -155,13 +156,34 @@ BEGIN
     JOIN public.source_catalog_entries c ON c.id=b.source_catalog_entry_id AND c.provider_key=s.provider_key
     JOIN public.capability_profiles p ON p.source_id=c.id AND p.version=b.capability_profile_version
     WHERE r.rolname=session_user AND s.tenant_id=p_tenant AND s.workspace_id=p_workspace
-      AND s.source_binding_id=p_binding AND s.provider_key=p_provider AND s.active
+      AND s.source_binding_id=p_binding AND s.provider_key=p_provider AND s.active AND s.purpose='scan'
       AND s.binding_epoch=b.source_authority_epoch AND s.catalog_epoch=c.source_authority_epoch
       AND s.profile_epoch=p.source_authority_epoch FOR SHARE OF s,b,c,p;
   RETURN FOUND;
 END;
 $$;
 REVOKE ALL ON FUNCTION public."source_scan_scope_matches"(UUID, UUID, UUID, TEXT) FROM PUBLIC;
+
+-- A distinct login may consume staged data and write projection receipts,
+-- but it does not acquire source admission or write source workflow state.
+CREATE FUNCTION public."source_projection_scope_matches"(p_tenant UUID,p_workspace UUID,p_binding UUID,p_provider TEXT)
+RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+  PERFORM 1 FROM public.source_scan_role_scopes s
+    JOIN pg_catalog.pg_roles r ON r.oid::bigint=s.role_oid AND r.rolname=s.role_name
+    JOIN public.source_bindings b ON b.id=s.source_binding_id AND b.tenant_id=s.tenant_id
+      AND b.workspace_id=s.workspace_id AND b.status='ENABLED' AND b.deleted_at IS NULL
+    JOIN public.source_catalog_entries c ON c.id=b.source_catalog_entry_id AND c.provider_key=s.provider_key
+    JOIN public.capability_profiles p ON p.source_id=c.id AND p.version=b.capability_profile_version
+    WHERE r.rolname=session_user AND s.tenant_id=p_tenant AND s.workspace_id=p_workspace
+      AND s.source_binding_id=p_binding AND s.provider_key=p_provider AND s.active AND s.purpose='project'
+      AND s.binding_epoch=b.source_authority_epoch AND s.catalog_epoch=c.source_authority_epoch
+      AND s.profile_epoch=p.source_authority_epoch FOR SHARE OF s,b,c,p;
+  RETURN FOUND;
+END;
+$$;
+REVOKE ALL ON FUNCTION public."source_projection_scope_matches"(UUID,UUID,UUID,TEXT) FROM PUBLIC;
+
 
 -- Historical staged data is readable only by the same current configuration
 -- generation, independently of whether its original job admission remains.
@@ -170,7 +192,8 @@ CREATE FUNCTION public."source_observation_generation_matches"(
   p_binding_epoch UUID,p_catalog_epoch UUID,p_profile_epoch UUID)
 RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
 BEGIN
-  IF NOT public.source_scan_scope_matches(p_tenant,p_workspace,p_binding,p_provider) THEN RETURN false; END IF;
+  IF NOT public.source_scan_scope_matches(p_tenant,p_workspace,p_binding,p_provider)
+      AND NOT public.source_projection_scope_matches(p_tenant,p_workspace,p_binding,p_provider) THEN RETURN false; END IF;
   RETURN EXISTS (SELECT 1 FROM public.source_scan_role_scopes s
     JOIN pg_catalog.pg_roles r ON r.oid::bigint=s.role_oid AND r.rolname=s.role_name
     WHERE r.rolname=session_user AND s.active AND s.tenant_id=p_tenant AND s.workspace_id=p_workspace
@@ -463,11 +486,11 @@ CREATE POLICY "tenant_isolation" ON "source_observation_projections"
   USING (public.social_monitor_rls_workspace_match("tenant_id","workspace_id"))
   WITH CHECK (public.social_monitor_rls_workspace_match("tenant_id","workspace_id"));
 CREATE POLICY "source_scope" ON "source_observation_projections" AS RESTRICTIVE
-  USING (EXISTS (SELECT 1 FROM "source_observation_batches" b
+  USING (public.source_projection_scope_matches("tenant_id","workspace_id","source_binding_id","provider_key") AND EXISTS (SELECT 1 FROM "source_observation_batches" b
     WHERE b.tenant_id="source_observation_projections".tenant_id AND b.workspace_id="source_observation_projections".workspace_id
       AND b.source_binding_id="source_observation_projections".source_binding_id AND b.scan_job_id="source_observation_projections".scan_job_id
       AND b.provider_key="source_observation_projections".provider_key AND b.sealed))
-  WITH CHECK (EXISTS (SELECT 1 FROM "source_observation_batches" b
+  WITH CHECK (public.source_projection_scope_matches("tenant_id","workspace_id","source_binding_id","provider_key") AND EXISTS (SELECT 1 FROM "source_observation_batches" b
     JOIN "source_observation_inbox" i ON i.tenant_id=b.tenant_id AND i.workspace_id=b.workspace_id
       AND i.source_binding_id=b.source_binding_id AND i.scan_job_id=b.scan_job_id AND i.provider_key=b.provider_key
     WHERE b.tenant_id="source_observation_projections".tenant_id AND b.workspace_id="source_observation_projections".workspace_id
