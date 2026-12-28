@@ -354,6 +354,15 @@ fencing, shutdown and production pool sizing are not solved by this setting.
 Do not enable it in production until these are addressed and the actual broker,
 retry queue and production-equivalent database gates have been verified.
 
+A stalled startup batch also delays installation of the poll timer, so a healthy
+source arriving after that batch was acquired cannot start even if a concurrency
+slot appears free. Simply allowing overlapping polls is unsafe with the current
+RabbitMQ reader: failed delivery cleanup can close the shared origin channel and
+cause the broker to redeliver other, still-running handlers. Any replacement must
+coordinate custody for all deliveries on that origin, including acquisition and
+shutdown, and fence database writes after broker-initiated disconnects. A local
+channel guard cannot prevent an external broker disconnect.
+
 ## Provider initialization failures
 
 The collection composition constructs each provider when first requested. A
