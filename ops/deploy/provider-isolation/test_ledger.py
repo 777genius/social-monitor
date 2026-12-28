@@ -43,7 +43,10 @@ class Guard:
 
 def process_claim(data):
     root, scope, authority = data
-    ledger = SourceAttemptLedger(root, owner_uid=os.geteuid())
+    try:
+        ledger = SourceAttemptLedger(root, owner_uid=os.geteuid())
+    except Refused:
+        return 'refused'
     try:
         try:
             ledger.create_intent(uid(), scope, authority, Guard())
@@ -52,6 +55,18 @@ def process_claim(data):
             return 'refused'
     finally:
         ledger.close()
+
+
+def process_open_existing(root, sender):
+    try:
+        ledger = SourceAttemptLedger(root, owner_uid=os.geteuid())
+    except Refused:
+        sender.send('refused')
+    else:
+        ledger.close()
+        sender.send('accepted')
+    finally:
+        sender.close()
 
 
 class IsolationLedgerTests(unittest.TestCase):
@@ -155,6 +170,93 @@ class IsolationLedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(Refused, 'ledger-existing-uninitialized'):
             SourceAttemptLedger(self.root, owner_uid=os.geteuid())
 
+    def test_missing_database_does_not_reinitialize_existing_anchor(self):
+        self.unknown_a()
+        self.ledger.close()
+        self.ledger.path.unlink()
+        with self.assertRaisesRegex(Refused, 'ledger-database-missing'):
+            SourceAttemptLedger(self.root, owner_uid=os.geteuid())
+        self.assertFalse(self.ledger.path.exists())
+
+    def test_missing_anchor_fails_while_open_and_on_reopen(self):
+        ident = self.unknown_a()
+        self.ledger.anchor.unlink()
+        with self.assertRaisesRegex(Refused, 'ledger-anchor-custody'):
+            self.ledger.mark_unknown(ident)
+        self.ledger.close()
+        with self.assertRaisesRegex(Refused, 'ledger-anchor-missing'):
+            SourceAttemptLedger(self.root, owner_uid=os.geteuid())
+
+    def test_mismatched_anchor_does_not_accept_a_different_ledger(self):
+        other_root = self.root / 'other-ledger'
+        other_root.mkdir(mode=0o700)
+        other = SourceAttemptLedger(other_root, owner_uid=os.geteuid())
+        try:
+            self.ledger.anchor.write_bytes(other.anchor.read_bytes())
+            with self.assertRaisesRegex(Refused, 'ledger-anchor-replaced'):
+                self.ledger.get(uid())
+            self.ledger.close()
+            with self.assertRaisesRegex(Refused, 'ledger-identity-mismatch'):
+                SourceAttemptLedger(self.root, owner_uid=os.geteuid())
+        finally:
+            other.close()
+
+    def test_failed_anchor_fsync_does_not_allow_silent_reinitialization(self):
+        root = self.root / 'failed-anchor'
+        root.mkdir(mode=0o700)
+        with patch('ledger.os.fsync', side_effect=OSError('synthetic fsync failure')):
+            with self.assertRaisesRegex(OSError, 'synthetic fsync failure'):
+                SourceAttemptLedger(root, owner_uid=os.geteuid())
+        with self.assertRaisesRegex(Refused, 'ledger-database-missing'):
+            SourceAttemptLedger(root, owner_uid=os.geteuid())
+
+    def test_failed_anchor_directory_fsync_does_not_initialize_database(self):
+        root = self.root / 'failed-anchor-directory'
+        root.mkdir(mode=0o700)
+        with patch('ledger.os.fsync', side_effect=[None, OSError('synthetic directory fsync failure')]):
+            with self.assertRaisesRegex(OSError, 'synthetic directory fsync failure'):
+                SourceAttemptLedger(root, owner_uid=os.geteuid())
+        with self.assertRaisesRegex(Refused, 'ledger-database-missing'):
+            SourceAttemptLedger(root, owner_uid=os.geteuid())
+
+    def test_fifo_anchor_is_rejected_without_blocking(self):
+        self.ledger.close()
+        self.ledger.anchor.unlink()
+        os.mkfifo(self.ledger.anchor, 0o600)
+        context = multiprocessing.get_context('spawn')
+        receiver, sender = context.Pipe(duplex=False)
+        process = context.Process(target=process_open_existing, args=(self.root, sender))
+        process.start()
+        sender.close()
+        try:
+            self.assertTrue(receiver.poll(5), 'opening synthetic FIFO anchor blocked')
+            self.assertEqual(receiver.recv(), 'refused')
+            process.join(timeout=5)
+            self.assertEqual(process.exitcode, 0)
+        finally:
+            receiver.close()
+            if process.is_alive():
+                process.terminate()
+                process.join(timeout=5)
+
+    def test_invalid_database_identity_fails_closed(self):
+        self.ledger.db.execute('DROP TABLE ledger_identity')
+        with self.assertRaisesRegex(Refused, 'ledger-identity-invalid'):
+            self.ledger.get(uid())
+
+    def test_partial_anchor_and_unsupported_version_fail_closed(self):
+        self.ledger.anchor.write_bytes(b'incomplete')
+        self.ledger.close()
+        with self.assertRaisesRegex(Refused, 'ledger-anchor-custody'):
+            SourceAttemptLedger(self.root, owner_uid=os.geteuid())
+        other_root = self.root / 'old-version'
+        other_root.mkdir(mode=0o700)
+        other = SourceAttemptLedger(other_root, owner_uid=os.geteuid())
+        other.db.execute('PRAGMA user_version=1')
+        other.close()
+        with self.assertRaisesRegex(Refused, 'ledger-version'):
+            SourceAttemptLedger(other_root, owner_uid=os.geteuid())
+
     def test_concurrent_open_rejects_ledger_before_first_initialization_commits(self):
         root = self.root / 'first-open'
         root.mkdir(mode=0o700)
@@ -241,6 +343,18 @@ class IsolationLedgerTests(unittest.TestCase):
                                                     (self.root, self.a, self.auth_a))))
         self.assertCountEqual(results, ['created', 'refused'])
         self.assertEqual(self.ledger.db.execute('SELECT count(*) FROM attempts').fetchone()[0], 1)
+
+    def test_two_processes_cannot_initialize_and_claim_the_same_fresh_ledger(self):
+        root = self.root / 'fresh-race'
+        root.mkdir(mode=0o700)
+        with ProcessPoolExecutor(max_workers=2, mp_context=multiprocessing.get_context('spawn')) as pool:
+            results = list(pool.map(process_claim, ((root, self.a, self.auth_a), (root, self.a, self.auth_a))))
+        self.assertCountEqual(results, ['created', 'refused'])
+        ledger = SourceAttemptLedger(root, owner_uid=os.geteuid())
+        try:
+            self.assertEqual(len(ledger.all_validated()), 1)
+        finally:
+            ledger.close()
 
     def test_shared_authority_race_has_only_one_intent(self):
         def claim(data):

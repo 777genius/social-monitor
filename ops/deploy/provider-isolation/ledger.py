@@ -114,18 +114,25 @@ class SourceAttemptLedger:
                  and not info.st_mode & 0o022, 'ledger-directory-custody')
         need(stat.S_IMODE(self.root.lstat().st_mode) == 0o700, 'ledger-directory-private')
         self.path = self.root / 'source-attempts.sqlite'
+        self.anchor = self.root / 'source-attempts.anchor'
+        self.owner_uid = owner_uid
+        self.initialized = False
+        anchor_created = self.initialize_anchor()
+        self.anchor_identity, self.anchor_id = self.read_anchor()
         created = False
-        try:
-            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        if anchor_created:
+            try:
+                fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            except FileExistsError as error:
+                raise Refused('ledger-database-unexpected') from error
             os.close(fd)
             created = True
-        except FileExistsError:
-            pass
+        else:
+            need(os.path.lexists(self.path), 'ledger-database-missing')
         before = self.path.lstat()
         need(stat.S_ISREG(before.st_mode) and before.st_uid == owner_uid and before.st_nlink == 1
              and stat.S_IMODE(before.st_mode) == 0o600, 'ledger-file-custody')
         self.identity = (before.st_dev, before.st_ino)
-        self.owner_uid = owner_uid
         self.db = sqlite3.connect(self.path, timeout=5, isolation_level=None)
         try:
             self.db.row_factory = sqlite3.Row
@@ -134,18 +141,23 @@ class SourceAttemptLedger:
             self.db.execute('PRAGMA trusted_schema=OFF')
             with self.transaction():
                 version = self.db.execute('PRAGMA user_version').fetchone()[0]
-                need(version in (0, 1), 'ledger-version')
+                need(version in (0, 2), 'ledger-version')
                 if version == 0:
                     # An existing empty file may be a truncated ledger with
                     # lost UNKNOWN attempts; never silently initialize it.
                     need(created, 'ledger-existing-uninitialized')
+                    self.db.execute('CREATE TABLE ledger_identity (id TEXT NOT NULL PRIMARY KEY)')
                     self.db.execute(SCHEMA)
-                    self.db.execute('PRAGMA user_version=1')
+                    self.db.execute('INSERT INTO ledger_identity(id) VALUES(?)', (self.anchor_id,))
+                    self.db.execute('PRAGMA user_version=2')
+                else:
+                    self.check_database_identity()
             fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
                 os.fsync(fd)
             finally:
                 os.close(fd)
+            self.initialized = True
         except BaseException:
             self.db.close()
             raise
@@ -153,11 +165,58 @@ class SourceAttemptLedger:
     def close(self):
         self.db.close()
 
+    def initialize_anchor(self):
+        if os.path.lexists(self.anchor):
+            return False
+        need(not os.path.lexists(self.path), 'ledger-anchor-missing')
+        try:
+            fd = os.open(self.anchor, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        except FileExistsError as error:
+            raise Refused('ledger-initialization-in-progress') from error
+        try:
+            data = (str(uuid.uuid4()) + '\n').encode('ascii')
+            need(os.write(fd, data) == len(data), 'ledger-anchor-write')
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        directory = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+        return True
+
+    def read_anchor(self):
+        try:
+            fd = os.open(self.anchor, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+            try:
+                info = os.fstat(fd)
+                need(stat.S_ISREG(info.st_mode) and info.st_uid == self.owner_uid and info.st_nlink == 1
+                     and stat.S_IMODE(info.st_mode) == 0o600, 'ledger-anchor-custody')
+                data = os.read(fd, 128)
+            finally:
+                os.close(fd)
+            value = data.decode('ascii')
+            need(value.endswith('\n') and canonical_uuid(value[:-1]), 'ledger-anchor-custody')
+            return (info.st_dev, info.st_ino), value[:-1]
+        except (OSError, UnicodeError) as error:
+            raise Refused('ledger-anchor-custody') from error
+
+    def check_database_identity(self):
+        try:
+            rows = self.db.execute('SELECT id FROM ledger_identity').fetchall()
+        except sqlite3.DatabaseError as error:
+            raise Refused('ledger-identity-invalid') from error
+        need(len(rows) == 1 and rows[0][0] == self.anchor_id, 'ledger-identity-mismatch')
+
     def custody(self):
+        need(self.read_anchor() == (self.anchor_identity, self.anchor_id), 'ledger-anchor-replaced')
         info = self.path.lstat()
         need((info.st_dev, info.st_ino) == self.identity and stat.S_ISREG(info.st_mode)
              and info.st_uid == self.owner_uid and info.st_nlink == 1
              and stat.S_IMODE(info.st_mode) == 0o600, 'ledger-file-replaced')
+        if self.initialized:
+            self.check_database_identity()
 
     @contextmanager
     def transaction(self):

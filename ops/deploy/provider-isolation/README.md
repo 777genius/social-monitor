@@ -28,8 +28,12 @@ private custody is necessary but does not replace those controls.
 
 An existing uninitialized or truncated ledger is rejected, even if an earlier
 initialization was interrupted: silently creating a new ledger could discard
-an unresolved attempt. Recovery requires a separately verified procedure; this
-check does not detect deletion or restoration of an older valid ledger.
+an unresolved attempt. A separately fsynced private anchor is bound to the
+database identity; a missing or mismatched member of that pair fails closed.
+Existing ledgers without an anchor require offline recovery, not automatic
+adoption. This detects neither deletion of both files nor restoration of an
+older matching pair; independently durable anti-rollback authority remains
+necessary before production use.
 
 Run synthetic state-machine and process-race tests with:
 
