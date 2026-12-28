@@ -238,6 +238,9 @@ it("reports a feed lock conflict without advancing its cursor while another sour
       expect.objectContaining({ sourceBindingId: blocked.sourceBindingId, status: "FAILED" }),
       expect.objectContaining({ sourceBindingId: independent.sourceBindingId, status: "SUCCEEDED" }),
     ]));
+    expect(db.rows("sourceScanAdmission")).toEqual([
+      expect.objectContaining({ sourceBindingId: blocked.sourceBindingId }),
+    ]);
     expect(globalThis.fetch).not.toHaveBeenCalled();
   } finally {
     if (timer !== undefined) clearTimeout(timer);

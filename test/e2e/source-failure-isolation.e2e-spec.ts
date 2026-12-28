@@ -28,6 +28,7 @@ import { checkCursorAdmissionIsolation } from './support/cursor-admission-isolat
 import { checkSourceCursorGenerationAdapter } from './support/source-cursor-generation-adapter';
 import { SourceCursorRoleRouter } from './support/source-cursor-role-router';
 import { checkParallelSourcePostgresAcquisition } from './support/parallel-source-postgres-acquisition';
+import { checkFeedLockTimeoutPostgresAcquisition } from './support/feed-lock-timeout-postgres-acquisition';
 import type { PrismaIngestionWorkerConnection } from '../../apps/ingestion-worker/src/adapters/persistence/prisma-ingestion-worker-connection';
 import { checkSourceAdmissionArticle } from './support/source-admission-article-isolation';
 import { checkFeedAdmissionIsolation } from './support/feed-admission-isolation';
@@ -484,6 +485,10 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       }
       console.info('Synthetic PostgreSQL isolation: parallel acquisition');
       await checkParallelSourcePostgresAcquisition(client,
+        moduleRef.get<PrismaIngestionWorkerConnection>(INGESTION_WORKER_PRISMA_CLIENT), cursorRouter,
+        databaseUrl!, { tenant, workspace, interest });
+      console.info('Synthetic PostgreSQL isolation: feed lock timeout');
+      await checkFeedLockTimeoutPostgresAcquisition(client,
         moduleRef.get<PrismaIngestionWorkerConnection>(INGESTION_WORKER_PRISMA_CLIENT), cursorRouter,
         databaseUrl!, { tenant, workspace, interest });
     } finally {

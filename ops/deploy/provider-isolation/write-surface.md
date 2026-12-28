@@ -95,6 +95,12 @@ The real Prisma/PostgreSQL conflict path still requires verification. This does 
 shared feed/canonical rows, a saturated pool, the native lock or a hung final
 report. Do not enable it until the real concurrent write paths and process and
 credential fencing have been verified on a disposable stack.
+The private PostgreSQL E2E now includes a real Prisma acquisition with a held
+shared feed row: it requires a database lock timeout, no feed or cursor for
+the failed source, retained admission, and successful persistence by a third
+source. Cursor calls use scoped logins; the other Prisma writes use the shared
+test administrator. The test is pending its contained PostgreSQL CI run and
+does not prove full worker isolation.
 The feed dedupe key is shared by tenant and interest, including across
 providers. A disposable PostgreSQL test holds one matching feed insert open,
 then verifies that another provider's raw SQL upsert on the same key times out while an
