@@ -10,22 +10,22 @@ import tempfile
 FILES = {
     'ledger': ('usr/local/lib/social-monitor/collector-coordination/ledger.py',
         '768dd33814dba60de6872f64ccd55f354ec94e9032f6a3340dce7b4b24fc0335',
-        '7a2864f0a33bcd37cbe796442e997c690f5089923ca6a44bef01310a2bc40c92'),
+        'f429312241d00be2cefe431cb1f69ec9f978e6dc03351e89f48da1ec11f7847b'),
     'hook': ('usr/local/lib/social-monitor/collector-coordination/coordinator-hook.sh',
         'ac21fb24cd8b264ce40b02d7948f423ccb4d38c615d582994169367c75ec249f',
-        '81f0391b047387b308f4b855bf0df83aa36cbbeff507e838791ece775bdb16af'),
+        '93dd07a21c5c70387d329bb69de6b7066869eaaec8a04c192cb1fad57b81a1a7'),
     'router': ('usr/local/sbin/social-monitor-posts-once',
         'e126a0f3066bae9b7ee95d803e3b2d39b32ee9c973f47594d96aff2451c9af61',
-        'f7c2dcfe4850f7056ed05c33c760565021fcdb7955b598e3ea03002560f7a00c'),
+        '52877564ae27b32a253f842e6afc7d70c13e70740f06f09ee69550bb7eb73b1b'),
     'extra': ('var/lib/platform/social-monitor/tg-extra/run-channels.sh',
         'ce7ba90510f81e72afcb22512145c2c0cf05a481fc3af57b5a4b761e4f880f4b',
-        '92a94c701c07ef7df7736b653df0ef2a80d6ea0a0ea191746b3524d7dd399cc4'),
+        'd328dc9b338c09fdcdc3f9af95bbcf25e0deff43f8afe45f46e40ac2bf864521'),
     'physical': ('usr/local/lib/social-monitor/current-source-guard/physical_operator_epoch.py',
         '2c32f8025c2f9c9100abe6e92902c7ef048c3c8247e762ea7e85cca5e8ba18c0',
-        '8aab152f1ae0a46bb6f85d0d79d9473b77756aec2c793851998137f9294f14f1'),
+        'a4f2e94c7d1a6d6ba23de341b0dab8af0330ee318652ecb5daad1726508cde79'),
     'stage': ('usr/local/sbin/social-monitor-posts-current-authority-stage',
         '44e89f6ea60fe099d73a0d1ceb33d484e3348fa3a5dae88ab3c21f1fae2c0381',
-        '0475271df567d80f91572f9a7453071dc8b9ebde6faf4bbf7133ac3d09e0dd93'),
+        '80b0c3406aff17c160cba1a0ebf5ae37daa07ed3397775ccbc6110208818804e'),
 }
 PATCH = Path(__file__).with_name('provider-service-fairness.patch').resolve()
 

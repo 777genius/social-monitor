@@ -1,0 +1,38 @@
+# Source scheduler service fairness
+
+On 2026-12-27 the Hia service finished native preclaim admission but deferred
+because an older, runnable ticket for the separate extra-channel service owned
+the global Telegram round-robin turn. That ticket could not be executed by Hia;
+the other timer had to run before Hia could make progress. No writer was opened
+in that deferred invocation.
+
+The candidate changes only queue selection: a service competes against channels
+it can actually execute. The extra service retains round-robin ordering across
+its two channels; Hia has a separate cursor. It preserves the global native lock,
+UNKNOWN gate, source-specific executor checks, deadlines and terminal evidence.
+It does not provide independent database writers or isolate hung or ambiguous
+attempts. The source cursor migration reads the old global cursor only if it
+belongs to the service group and never rewrites old queue tickets.
+
+`provider-service-fairness.patch` is an exact six-file pin cascade against the
+specified 2026-12-27 host preimages. The verifier applies and reverses it only
+in temporary paths. The builder derives an installer from the pinned previous
+installer without changing its lock, verification, rollback or recovery code;
+its bundle contains only exact verified candidate bytes. Neither helper contacts
+the host or installs the patch.
+
+```sh
+python3 -B docs/operations/collection-20261227/verify-service-fairness-cascade.py CAPTURE_DIR
+python3 -B docs/operations/collection-20261227/build-service-fairness-bundle.py CAPTURE_DIR NEW_PRIVATE_OUTPUT_DIR
+SERVICE_FAIRNESS_CAPTURE=CAPTURE_DIR SERVICE_FAIRNESS_BUNDLE=NEW_PRIVATE_OUTPUT_DIR \
+  python3 -B docs/operations/collection-20261227/test-service-fairness-install.py
+npm run check:collector-coordination-native
+```
+
+The install tests use only synthetic target files. Before any production
+installation, recheck the live preimages, prove no active writer and hold the
+existing native lock, preserve a consistent queue snapshot and a current
+restorable database backup, verify the full pin closure, and have a tested
+rollback and interrupted-install recovery procedure. Observe subsequent natural
+service invocations and their source-specific outcomes. A successful synthetic
+test or timer activation alone is not evidence of collection.
