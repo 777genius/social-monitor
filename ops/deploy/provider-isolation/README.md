@@ -186,14 +186,26 @@ workers in distinct OS processes and login roles. While A is paused in fetch,
 a second A job is refused and B writes its feed item and cursor. It then kills
 A after a feed projection committed but before its cursor advances: A's durable
 admission remains, a repeat A is refused, and B completes another scan. The test
-uses broad shared table grants for all other worker tables; it does not prove
-that A is unable to write B's data, establish cgroup/watchdog closure, or
-reconcile A's retained admission. This protects only admission and job-lease
-rows; it does not prove writer closure or fence any other write table. The tests
-apply the new migration and selected existing tenant policy functions, not the
-complete migration history or production grants. The prior in-memory
-and Prisma reproductions do not establish that this race caused the December
-incident.
+uses broad table grants but adds restrictive policies to cursor checkpoints,
+scan attempts and failure-queue rows in addition to admission and job leases.
+A's role cannot read or alter B's cursor or attempt, nor forge B's attempt or
+failure row. Revoking A's role also denies its previously opened connection
+access to A's guarded workflow rows. These checks do not fence source, feed or
+other tables, establish cgroup/watchdog closure, or reconcile A's admission.
+The restrictive policies also deny unscoped API and retry-queue roles; separate
+least-privilege authorities are not implemented. The tests apply the new
+migration and selected existing tenant policy functions, not the complete
+migration history or production grants. Run the opt-in worker E2E with Node 24,
+PostgreSQL 17 tools on `PATH`, and repository dependencies installed:
+
+```sh
+python3 -B ops/deploy/provider-isolation/run-source-isolation-e2e.py
+```
+
+The runner creates and verifies its own private local cluster and does not use
+an existing application database. PostgreSQL cases are otherwise skipped when
+their explicit test configuration is absent. The prior in-memory and Prisma
+reproductions do not establish that this race caused the December incident.
 
 Merely comparing the cursor at the end is insufficient: source, feed and other
 writes can already have committed before that comparison. This admission is

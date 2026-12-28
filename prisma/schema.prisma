@@ -714,6 +714,7 @@ model SourceScanRoleScope {
   sourceBindingId String  @map("source_binding_id") @db.Uuid
   active          Boolean @default(false)
   retiredAt       DateTime? @map("retired_at") @db.Timestamptz(6)
+  @@index([tenantId, workspaceId, sourceBindingId], map: "source_scan_role_scope_lookup_idx")
   @@map("source_scan_role_scopes")
 }
 

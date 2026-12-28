@@ -19,6 +19,8 @@ CREATE UNIQUE INDEX "source_scan_role_scopes_role_name_key" ON "source_scan_role
 -- be active for a source; another role may be provisioned before cutover.
 CREATE UNIQUE INDEX "source_scan_role_scope_active_key"
   ON "source_scan_role_scopes" ("tenant_id", "workspace_id", "source_binding_id") WHERE "active";
+CREATE INDEX "source_scan_role_scope_lookup_idx"
+  ON "source_scan_role_scopes" ("tenant_id", "workspace_id", "source_binding_id");
 CREATE FUNCTION public."source_scan_role_scope_lifecycle"()
 RETURNS TRIGGER LANGUAGE plpgsql SET search_path=pg_catalog AS $$
 BEGIN
@@ -112,4 +114,39 @@ CREATE POLICY "source_scope" ON "scan_leases" AS RESTRICTIVE
   WITH CHECK (EXISTS (SELECT 1 FROM "source_scan_admissions" AS a
     WHERE a."tenant_id"="scan_leases"."tenant_id" AND a."workspace_id"="scan_leases"."workspace_id"
       AND a."scan_job_id"="scan_leases"."scan_job_id"));
+-- These source-owned workflow rows require the caller's live, independently
+-- scoped admission as well as the existing permissive tenant policy. Worker
+-- credentials without a mapping fail closed. This intentionally also blocks
+-- legacy readers/schedulers until a separate, audited authority is provided.
+ALTER TABLE "cursor_checkpoints" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "cursor_checkpoints" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "source_scope" ON "cursor_checkpoints" AS RESTRICTIVE
+  USING (EXISTS (SELECT 1 FROM "source_scan_admissions" a
+    WHERE a."tenant_id"="cursor_checkpoints"."tenant_id"
+      AND a."workspace_id"="cursor_checkpoints"."workspace_id"
+      AND a."source_binding_id"="cursor_checkpoints"."source_binding_id"))
+  WITH CHECK (EXISTS (SELECT 1 FROM "source_scan_admissions" a
+    WHERE a."tenant_id"="cursor_checkpoints"."tenant_id"
+      AND a."workspace_id"="cursor_checkpoints"."workspace_id"
+      AND a."source_binding_id"="cursor_checkpoints"."source_binding_id"));
+
+ALTER TABLE "scan_attempts" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "scan_attempts" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "source_scope" ON "scan_attempts" AS RESTRICTIVE
+  USING (EXISTS (SELECT 1 FROM "source_scan_admissions" a
+    WHERE a."tenant_id"="scan_attempts"."tenant_id" AND a."workspace_id"="scan_attempts"."workspace_id"
+      AND a."source_binding_id"="scan_attempts"."source_binding_id" AND a."scan_job_id"="scan_attempts"."scan_job_id"))
+  WITH CHECK (EXISTS (SELECT 1 FROM "source_scan_admissions" a
+    WHERE a."tenant_id"="scan_attempts"."tenant_id" AND a."workspace_id"="scan_attempts"."workspace_id"
+      AND a."source_binding_id"="scan_attempts"."source_binding_id" AND a."scan_job_id"="scan_attempts"."scan_job_id"));
+
+ALTER TABLE "scan_failure_queue_entries" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "scan_failure_queue_entries" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "source_scope" ON "scan_failure_queue_entries" AS RESTRICTIVE
+  USING (EXISTS (SELECT 1 FROM "source_scan_admissions" a
+    WHERE a."tenant_id"="scan_failure_queue_entries"."tenant_id" AND a."workspace_id"="scan_failure_queue_entries"."workspace_id"
+      AND a."source_binding_id"="scan_failure_queue_entries"."source_binding_id" AND a."scan_job_id"="scan_failure_queue_entries"."scan_job_id"))
+  WITH CHECK (EXISTS (SELECT 1 FROM "source_scan_admissions" a
+    WHERE a."tenant_id"="scan_failure_queue_entries"."tenant_id" AND a."workspace_id"="scan_failure_queue_entries"."workspace_id"
+      AND a."source_binding_id"="scan_failure_queue_entries"."source_binding_id" AND a."scan_job_id"="scan_failure_queue_entries"."scan_job_id"));
 COMMIT;

@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import type { Client } from 'pg';
+import { Client } from 'pg';
 
 type Source = { binding: string; policy: string; role: 'source_worker_fixture_a' | 'source_worker_fixture_b' };
 type Fixture = { tenant: string; workspace: string; interest: string; a: Source; b: Source };
@@ -22,13 +22,14 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     await admin.query('UPDATE source_scan_role_scopes SET active=true WHERE role_name=$1', [source.role]);
   }
   const children: ChildProcess[] = [];
-  const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'run') => {
+  const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'run' | 'fail') => {
+    const job = randomUUID();
     const child = spawn(process.execPath, ['-r', 'ts-node/register', '-r', 'tsconfig-paths/register',
       'test/e2e/support/source-role-worker-child.ts'], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], env: {
       PATH: process.env.PATH, SOURCE_ISOLATION_TEST_DATABASE_URL: databaseUrl,
       SOURCE_ISOLATION_TEST_PG_ROOT: process.env.SOURCE_ISOLATION_TEST_PG_ROOT,
       SOURCE_ROLE_WORKER_FIXTURE: JSON.stringify({ tenant: fixture.tenant, workspace: fixture.workspace,
-        interest: fixture.interest, binding: source.binding, policy: source.policy, role: source.role, mode, job: randomUUID() }),
+        interest: fixture.interest, binding: source.binding, policy: source.policy, role: source.role, mode, job }),
       TS_NODE_TRANSPILE_ONLY: 'true', TS_NODE_COMPILER_OPTIONS: '{"rootDir":"."}', NODE_ENV: 'test',
     } });
     children.push(child);
@@ -51,7 +52,7 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
         ]);
       } finally { if (timer) clearTimeout(timer); }
     };
-    return { child, receive, exited };
+    return { child, receive, exited, job };
   };
   try {
     const a = start(fixture.a, 'hold');
@@ -65,6 +66,36 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     const cursors = await admin.query('SELECT source_binding_id FROM cursor_checkpoints '
       + 'WHERE tenant_id=$1 AND source_binding_id IN ($2,$3)', [fixture.tenant, fixture.a.binding, fixture.b.binding]);
     expect(cursors.rows).toEqual([{ source_binding_id: fixture.b.binding }]);
+    // A's role still has its admission. Check actual RLS against B's rows in
+    // the same workspace, including a forged insert using A's live job id.
+    const scopedUrl = new URL(databaseUrl);
+    scopedUrl.username = fixture.a.role;
+    const scoped = new Client({ connectionString: scopedUrl.toString() });
+    await scoped.connect();
+    try {
+      await scoped.query('BEGIN');
+      await scoped.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",
+        [fixture.tenant, fixture.workspace]);
+      expect((await scoped.query('SELECT id FROM cursor_checkpoints WHERE tenant_id=$1 AND source_binding_id=$2',
+        [fixture.tenant, fixture.b.binding])).rows).toEqual([]);
+      expect((await scoped.query("UPDATE cursor_checkpoints SET cursor_payload='{}' WHERE tenant_id=$1 AND source_binding_id=$2",
+        [fixture.tenant, fixture.b.binding])).rowCount).toBe(0);
+      expect((await scoped.query('SELECT scan_job_id FROM scan_attempts WHERE scan_job_id=$1', [b.job])).rows).toEqual([]);
+      expect((await scoped.query('DELETE FROM scan_attempts WHERE scan_job_id=$1', [b.job])).rowCount).toBe(0);
+      await scoped.query('SAVEPOINT forged_attempt');
+      await expect(scoped.query('INSERT INTO scan_attempts(scan_job_id,tenant_id,workspace_id,source_binding_id,started_at,updated_at) '
+        + 'VALUES ($1,$2,$3,$4,now(),now())', [randomUUID(), fixture.tenant, fixture.workspace, fixture.b.binding]))
+        .rejects.toMatchObject({ code: '42501' });
+      await scoped.query('ROLLBACK TO SAVEPOINT forged_attempt');
+      await scoped.query('SAVEPOINT forged_failure');
+      await expect(scoped.query('INSERT INTO scan_failure_queue_entries(id,tenant_id,workspace_id,scan_job_id,interest_id,source_binding_id,'
+        + 'scan_policy_id,provider_key,source_query,correlation_id,causation_id,attempt_number,retry_budget,failure_reason) '
+        + "VALUES ($1,$2,$3,$4,$5,$6,$7,'fixture','{}','fixture','fixture',1,0,'fixture')",
+      [randomUUID(), fixture.tenant, fixture.workspace, a.job, fixture.interest, fixture.b.binding, fixture.b.policy]))
+        .rejects.toMatchObject({ code: '42501' });
+      await scoped.query('ROLLBACK TO SAVEPOINT forged_failure');
+      await scoped.query('ROLLBACK');
+    } finally { await scoped.end(); }
     a.child.send('resume');
     expect(await a.receive()).toEqual({ kind: 'succeeded', fetched: 1, projected: 1 });
     expect(await a.exited).toBe(0);
@@ -105,6 +136,27 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     const cursorAfterB = await admin.query('SELECT updated_at FROM cursor_checkpoints '
       + 'WHERE tenant_id=$1 AND source_binding_id=$2', [fixture.tenant, fixture.a.binding]);
     expect(cursorAfterB.rows[0]!.updated_at).toEqual(beforeCrash.rows[0]!.checkpoint);
+    const failed = start(fixture.b, 'fail');
+    expect(await failed.receive()).toEqual({ kind: 'rejected', leaseHeld: false });
+    expect(await failed.exited).toBe(0);
+    const recordedFailure = await admin.query('SELECT a.status, q.status AS queue_status FROM scan_attempts a '
+      + 'JOIN scan_failure_queue_entries q ON q.scan_job_id=a.scan_job_id WHERE a.scan_job_id=$1', [failed.job]);
+    expect(recordedFailure.rows).toEqual([{ status: 'FAILED', queue_status: 'DEAD_LETTERED' }]);
+    // Revoking this generation prevents even an already-open session from
+    // touching its own guarded workflow rows. Feed/source rows remain out of
+    // scope of this experiment and still require independent fencing.
+    const stale = new Client({ connectionString: scopedUrl.toString() });
+    await stale.connect();
+    try {
+      await admin.query('UPDATE source_scan_role_scopes SET active=false WHERE role_name=$1', [fixture.a.role]);
+      await stale.query('BEGIN');
+      await stale.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",
+        [fixture.tenant, fixture.workspace]);
+      expect((await stale.query("UPDATE cursor_checkpoints SET cursor_payload='{}' WHERE tenant_id=$1 AND source_binding_id=$2",
+        [fixture.tenant, fixture.a.binding])).rowCount).toBe(0);
+      expect((await stale.query('DELETE FROM scan_attempts WHERE scan_job_id=$1', [dying.job])).rowCount).toBe(0);
+      await stale.query('ROLLBACK');
+    } finally { await stale.end(); }
   } finally {
     for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     await Promise.all(children.map((child) => child.exitCode === null && child.signalCode === null

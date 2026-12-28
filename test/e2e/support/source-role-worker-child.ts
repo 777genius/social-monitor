@@ -7,10 +7,10 @@ import { IngestionWorkerModule } from '../../../apps/ingestion-worker/src/ingest
 import { INGESTION_FEED_PROJECTION } from '../../../apps/ingestion-worker/src/ingestion-worker-provider-tokens';
 import { RegistrySourceFetcherAdapter } from '../../../libs/ingestion/adapters/source/registry-source-fetcher.adapter';
 import { ExecuteScanCommandHandler } from '../../../libs/ingestion/interfaces/queue/execute-scan-command.handler';
-import { noopSourceItemEnrichment, type FeedProjectionPort, type SourceFetcherPort } from '../../../libs/ingestion/ports';
+import { SourceFetchError, noopSourceItemEnrichment, type FeedProjectionPort, type SourceFetcherPort } from '../../../libs/ingestion/ports';
 
 type Fixture = { tenant: string; workspace: string; interest: string; binding: string; policy: string; job: string;
-  role: 'source_worker_fixture_a' | 'source_worker_fixture_b'; mode: 'hold' | 'hold-after-projection' | 'run' };
+  role: 'source_worker_fixture_a' | 'source_worker_fixture_b'; mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' };
 const run = async (): Promise<void> => {
   const input = process.env.SOURCE_ISOLATION_TEST_DATABASE_URL;
   const root = process.env.SOURCE_ISOLATION_TEST_PG_ROOT;
@@ -21,7 +21,7 @@ const run = async (): Promise<void> => {
   if (Object.keys(fixture).sort().join(',') !== 'binding,interest,job,mode,policy,role,tenant,workspace' ||
       ![fixture.tenant, fixture.workspace, fixture.interest, fixture.binding, fixture.policy, fixture.job].every((v) => uuid.test(v)) ||
       !['source_worker_fixture_a', 'source_worker_fixture_b'].includes(fixture.role) ||
-      !['hold', 'hold-after-projection', 'run'].includes(fixture.mode)) throw new Error('Invalid synthetic worker scope');
+      !['hold', 'hold-after-projection', 'run', 'fail'].includes(fixture.mode)) throw new Error('Invalid synthetic worker scope');
   const url = new URL(input);
   if (url.protocol !== 'postgresql:' || url.hostname !== '127.0.0.1' || !url.port ||
       ['5432', '5433'].includes(url.port) || url.password || url.search || url.hash ||
@@ -48,6 +48,8 @@ const run = async (): Promise<void> => {
   process.env.POSTGRES_RUNTIME_POOL_MIN = '0';
   process.env.POSTGRES_RUNTIME_POOL_MAX = '2';
   const fetcher: SourceFetcherPort = { fetch: async () => {
+    if (fixture.mode === 'fail') throw new SourceFetchError({ providerKey: 'fake-source', kind: 'rate_limited',
+      retryable: true, message: 'synthetic provider rate limit' });
     if (fixture.mode === 'hold') {
       process.send!({ kind: 'held' });
       await new Promise<void>((resolve) => {
