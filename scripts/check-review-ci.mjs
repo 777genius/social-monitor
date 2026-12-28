@@ -274,8 +274,11 @@ const telegramNativeCommand = "python3 -m unittest discover -s ops/deploy/telegr
 const collectorCoordinationCommand = "python3 -B -m unittest discover -s ops/deploy/collector-coordination -p 'test_*.py' && " +
   "python3 -B docs/operations/collection-20261218/test-install-cascade.py && " +
   "bash -n ops/deploy/collector-coordination/coordinator-hook.sh";
+const collectionOutageCommand = "node scripts/run-with-timeout.mjs --timeout-ms 90000 --node-options --max-old-space-size=1024 -- " +
+  "jest --config jest.config.ts --runInBand --runTestsByPath scripts/lib/collection-provider-outage-lifecycle.spec.ts";
 if (packageJson.scripts?.["check:telegram-channel-native"] !== telegramNativeCommand ||
-    packageJson.scripts?.["check:collector-coordination-native"] !== collectorCoordinationCommand) {
+    packageJson.scripts?.["check:collector-coordination-native"] !== collectorCoordinationCommand ||
+    packageJson.scripts?.["check:collection-outage-lifecycle"] !== collectionOutageCommand) {
   violations.push("package.json: retain Telegram native commands and mandatory collector coordination scratch checks");
 }
 if (lifecycleUsesRunner || preservedLifecycleSerial !== undefined) {
@@ -289,8 +292,8 @@ if (lifecycleUsesRunner || preservedLifecycleSerial !== undefined) {
       packageJson.scripts?.["check:production-lifecycle-runner:containment"] !==
         "node --experimental-strip-types --test ops/ci/production-lifecycle-runner.test.mts" ||
       packageJson.scripts?.["check:code-quality"] !==
-        "node scripts/check-code-quality.mjs && npm run check:production-lifecycle-runner && npm run check:telegram-channel-native") {
-    violations.push("package.json: typed lifecycle must retain all 29 serial commands and run portable registry checks plus mandatory native containment and Telegram native checks");
+        "node scripts/check-code-quality.mjs && npm run check:production-lifecycle-runner && npm run check:telegram-channel-native && npm run check:collection-outage-lifecycle") {
+    violations.push("package.json: typed lifecycle must retain all 29 serial commands and run portable registry checks plus mandatory native containment and Telegram native checks, including the collection outage lifecycle");
   }
 }
 const productionDeployLifecycleCommands = lifecycleUsesRunner
