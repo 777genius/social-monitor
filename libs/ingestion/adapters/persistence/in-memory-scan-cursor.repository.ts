@@ -1,3 +1,4 @@
+import { requireSourceCursorProvider } from '../../domain/value-objects/source-cursor-provider';
 import type { FindScanCursorQuery, SaveScanCursorCommand, ScanCursorRepositoryPort, ScanCursorRecord } from '../../ports';
 
 export class InMemoryScanCursorRepository implements ScanCursorRepositoryPort {
@@ -12,6 +13,6 @@ export class InMemoryScanCursorRepository implements ScanCursorRepositoryPort {
   }
 
   private key(query: FindScanCursorQuery): string {
-    return `${query.tenantId}:${query.workspaceId}:${query.sourceBindingId}`;
+    return JSON.stringify([query.tenantId, query.workspaceId, query.sourceBindingId, requireSourceCursorProvider(query.providerKey)]);
   }
 }

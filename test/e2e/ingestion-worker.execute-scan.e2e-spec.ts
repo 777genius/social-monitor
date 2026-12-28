@@ -95,6 +95,7 @@ describe('ingestion worker execute scan command (e2e)', () => {
       tenantId: tenantId(deterministicTestUuid('tenant-1')),
       workspaceId: workspaceId(deterministicTestUuid('workspace-1')),
       sourceBindingId: 'source-binding-1',
+      providerKey: 'fake-source',
     })).toEqual(expect.objectContaining({
       cursor: 'fake-cursor-next',
     }));
@@ -234,6 +235,7 @@ describe('ingestion worker execute scan command (e2e)', () => {
       tenantId: tenantId(deterministicTestUuid('tenant-1')),
       workspaceId: workspaceId(deterministicTestUuid('workspace-1')),
       sourceBindingId: 'source-binding-1',
+      providerKey: 'fake-source',
     })).resolves.toBeNull();
 
     await moduleRef.close();

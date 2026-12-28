@@ -196,6 +196,7 @@ const run = async (): Promise<void> => {
       tenantId: tenant,
       workspaceId: workspace,
       sourceBindingId: 'github-binding-smoke',
+      providerKey: LEGACY_GITHUB_ISSUES_PROVIDER_KEY,
     });
 
     assert(first.fetched === 1 && first.inserted === 1 && first.projected === 1, 'first GitHub scan counters mismatch');
@@ -322,6 +323,7 @@ const proveScheduledGitHubCollection = async ({
     tenantId: tenant,
     workspaceId: workspace,
     sourceBindingId: bindingId,
+    providerKey: LEGACY_GITHUB_ISSUES_PROVIDER_KEY,
   });
   assert(firstCursor?.cursor === '1', `expected scheduled GitHub cursor "1", got ${JSON.stringify(firstCursor)}`);
 

@@ -184,9 +184,9 @@ describe("HN/RSS recovery injected acquisition path", () => {
       readBinding: async () => binding,
       acquire: async (request: ReturnType<typeof parseRecoveryArgs>, _binding: RecoveryBinding, identity: { runId: string; attemptId: string; scanJobId: string }) => {
         scanJobs.push(identity.scanJobId);
-        const cursor = new IsolatedScanCursorRepository({ tenantId: tenantId(tenant), workspaceId: workspaceId(workspace), sourceBindingId: bindingId });
-        expect(await cursor.findBySourceBinding({ tenantId: tenantId(tenant), workspaceId: workspaceId(workspace), sourceBindingId: bindingId })).toBeNull();
-        await expect(cursor.findBySourceBinding({ tenantId: tenantId(tenant), workspaceId: workspaceId(workspace), sourceBindingId: "other-binding" })).rejects.toThrow("scope mismatch");
+        const cursor = new IsolatedScanCursorRepository({ tenantId: tenantId(tenant), workspaceId: workspaceId(workspace), sourceBindingId: bindingId, providerKey: "hacker-news" });
+        expect(await cursor.findBySourceBinding({ tenantId: tenantId(tenant), workspaceId: workspaceId(workspace), sourceBindingId: bindingId, providerKey: "hacker-news" })).toBeNull();
+        await expect(cursor.findBySourceBinding({ tenantId: tenantId(tenant), workspaceId: workspaceId(workspace), sourceBindingId: "other-binding", providerKey: "hacker-news" })).rejects.toThrow("scope mismatch");
         const provider = new HackerNewsSourceProvider(hn, clock);
         const fetcher = new RegistrySourceFetcherAdapter(
           new InMemorySourceProviderRegistry([provider], []),
@@ -284,7 +284,7 @@ describe("HN/RSS recovery injected acquisition path", () => {
       const feedItems = new InMemoryFeedItemReadRepository();
       const scan = new ExecuteScanUseCase(
         fetcher, sourceItems, new InMemoryFeedProjectionAdapter(feedItems),
-        new FakeScanAttemptRepository(), new IsolatedScanCursorRepository({ tenantId: tenantId(tenant), workspaceId: workspaceId(workspace), sourceBindingId: bindingId }),
+        new FakeScanAttemptRepository(), new IsolatedScanCursorRepository({ tenantId: tenantId(tenant), workspaceId: workspaceId(workspace), sourceBindingId: bindingId, providerKey: "rss" }),
         new FakeScanExecutionReporter(), new FakeScanFailureQueue(), new FakeScanLease(), new SequenceIdGenerator(), new FixedClock(observed),
       );
       const result = await scan.execute({
@@ -397,7 +397,7 @@ describe("HN/RSS recovery injected acquisition path", () => {
     const conversationProjection = new FakeConversationProjection();
     const scan = new ExecuteScanUseCase(
       requireCompleteRecoveryFetch(fetcher), sourceItems, new InMemoryFeedProjectionAdapter(feedItems),
-      new FakeScanAttemptRepository(), new IsolatedScanCursorRepository({ tenantId: tenantId(tenant), workspaceId: workspaceId(workspace), sourceBindingId: bindingId }),
+      new FakeScanAttemptRepository(), new IsolatedScanCursorRepository({ tenantId: tenantId(tenant), workspaceId: workspaceId(workspace), sourceBindingId: bindingId, providerKey: "hacker-news" }),
       new FakeScanExecutionReporter(), new FakeScanFailureQueue(), new FakeScanLease(), new SequenceIdGenerator(), new FixedClock(observed),
       undefined, undefined, conversationProjection,
     );

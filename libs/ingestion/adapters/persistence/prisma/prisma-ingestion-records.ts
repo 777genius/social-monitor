@@ -69,6 +69,7 @@ export type PrismaCursorCheckpointRecord = {
   readonly tenantId: string;
   readonly workspaceId: string;
   readonly sourceBindingId: string;
+  readonly providerKey: string | null;
   readonly cursorPayload: unknown;
   readonly updatedAt: Date;
 };
@@ -151,7 +152,8 @@ export const cursorFromPrisma = (
 ): ScanCursorRecord | null => {
   const payload = normalizeCursorPayload(record.cursorPayload);
 
-  if (payload === null) {
+  if (payload === null || typeof record.providerKey !== "string" ||
+      record.providerKey.length === 0 || record.providerKey.trim() !== record.providerKey) {
     return null;
   }
 
@@ -159,6 +161,7 @@ export const cursorFromPrisma = (
     tenantId: tenantId(record.tenantId),
     workspaceId: workspaceId(record.workspaceId),
     sourceBindingId: record.sourceBindingId,
+    providerKey: record.providerKey,
     cursor: payload.cursor,
     committedAt: record.updatedAt,
   };

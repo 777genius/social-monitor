@@ -107,6 +107,7 @@ const run = async (): Promise<void> => {
       tenantId: tenant,
       workspaceId: workspace,
       sourceBindingId: 'hn-binding-smoke',
+      providerKey: 'hacker-news',
     });
 
     if (result.fetched !== 2 || result.inserted !== 2 || result.projected !== 2) {

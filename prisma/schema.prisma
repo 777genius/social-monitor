@@ -400,12 +400,13 @@ model CursorCheckpoint {
   tenantId        String   @map("tenant_id") @db.Uuid
   workspaceId     String   @map("workspace_id") @db.Uuid
   sourceBindingId String   @map("source_binding_id") @db.Uuid
+  providerKey     String?  @map("provider_key")
   schemaVersion   Int      @default(1) @map("schema_version")
   cursorPayload   Json     @map("cursor_payload")
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  @@unique([tenantId, sourceBindingId])
+  @@unique([tenantId, sourceBindingId, providerKey], map: "cursor_checkpoints_tenant_binding_provider_key")
   @@index([tenantId, workspaceId])
   @@map("cursor_checkpoints")
 }

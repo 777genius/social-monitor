@@ -66,8 +66,8 @@ describe('source failure isolation through the ingestion worker (e2e)', () => {
         .toMatchObject({ status: 'failed', terminalFailure: true });
       expect((await attempts.findByScanJob({ ...scope, scanJobId: 'scan-healthy' }))?.toSnapshot())
         .toMatchObject({ status: 'succeeded', inserted: 2, projected: 2 });
-      expect(await cursors.findBySourceBinding({ ...scope, sourceBindingId: 'source-unavailable' })).toBeNull();
-      expect(await cursors.findBySourceBinding({ ...scope, sourceBindingId: 'source-healthy' }))
+      expect(await cursors.findBySourceBinding({ ...scope, sourceBindingId: 'source-unavailable', providerKey: 'fake-source' })).toBeNull();
+      expect(await cursors.findBySourceBinding({ ...scope, sourceBindingId: 'source-healthy', providerKey: 'fake-source' }))
         .toMatchObject({ cursor: 'synthetic-next-cursor' });
       expect(sourceItems.all()).toHaveLength(2);
       expect((await feed.list({ ...scope, interestId: 'interest-fixture', limit: 10 })).items).toHaveLength(2);
@@ -124,6 +124,7 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       const partialPolicy = randomUUID(), laterPolicy = randomUUID();
       const scopedA = randomUUID(), scopedB = randomUUID(), policyA = randomUUID(), policyB = randomUUID();
       const rlsBinding = randomUUID(), rlsPolicy = randomUUID();
+      const cursorBinding = randomUUID(), cursorPolicy = randomUUID();
       await client.query('INSERT INTO tenants(id,slug,name,updated_at) VALUES ($1,$2,$3,now())', [tenant, `test-${tenant}`, 'Synthetic tenant']);
       await client.query('INSERT INTO workspaces(id,tenant_id,slug,name,updated_at) VALUES ($1,$2,$3,$4,now())', [workspace, tenant, 'test-workspace', 'Synthetic workspace']);
       await client.query('INSERT INTO interests(id,tenant_id,workspace_id,name,query,updated_at) VALUES ($1,$2,$3,$4,$5,now())',
@@ -131,7 +132,7 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       await client.query('INSERT INTO source_catalog_entries(id,provider_key,display_name,acquisition_mode,readiness,updated_at) VALUES ($1,$2,$3,$4,$5,now())',
         [catalog, 'fake-source', 'Synthetic source', 'fixture', 'test']);
       for (const [binding, policy] of [[failedBinding, failedPolicy], [healthyBinding, healthyPolicy],
-        [partialBinding, partialPolicy], [laterBinding, laterPolicy], [scopedA, policyA], [scopedB, policyB], [rlsBinding, rlsPolicy]]) {
+        [partialBinding, partialPolicy], [laterBinding, laterPolicy], [scopedA, policyA], [scopedB, policyB], [rlsBinding, rlsPolicy], [cursorBinding, cursorPolicy]]) {
         await client.query('INSERT INTO source_bindings(id,tenant_id,workspace_id,interest_id,source_catalog_entry_id,capability_profile_version,status,config,updated_at) VALUES ($1,$2,$3,$4,$5,1,$6,$7,now())',
           [binding, tenant, workspace, interest, catalog, 'ENABLED', {}]);
         await client.query('INSERT INTO scan_policies(id,tenant_id,workspace_id,source_binding_id,interval_seconds,freshness_seconds,retry_budget,next_run_at,updated_at) VALUES ($1,$2,$3,$4,3600,3600,0,now(),now())',
@@ -147,11 +148,11 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
         .overrideProvider(ArticleContentSourceItemEnrichmentAdapter).useValue(noopSourceItemEnrichment).compile();
       await moduleRef.init();
       const handler = moduleRef.get(ExecuteScanCommandHandler);
-      const command = (binding: string, job: string, policy: string) => ({
+      const command = (binding: string, job: string, policy: string, providerKey = 'fake-source') => ({
         commandId: job, commandType: 'ingestion.scan.execute', schemaVersion: 1,
         correlationId: `correlation-${job}`, causationId: `request-${job}`,
         payload: { tenantId: tenant, workspaceId: workspace, scanJobId: job, interestId: interest,
-          sourceBindingId: binding, scanPolicyId: policy, providerKey: 'fake-source',
+          sourceBindingId: binding, scanPolicyId: policy, providerKey,
           sourceQuery: { mode: 'search' as const, query: 'synthetic query' }, retryBudget: 0 },
       });
       await expect(handler.handle(command(failedBinding, failedJob, failedPolicy))).rejects.toThrow('synthetic provider rate limit');
@@ -265,6 +266,30 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       expect(raceCursors.rows).toEqual(expect.arrayContaining([
         { source_binding_id: healthyBinding, cursor_payload: expect.objectContaining({ cursor: 'independent-cursor' }) },
         { source_binding_id: laterBinding, cursor_payload: expect.objectContaining({ cursor: 'race-new-cursor' }) },
+      ]));
+      // A legacy cursor has no trustworthy provider identity. It remains
+      // untouched while two provider-specific cursors are independently used.
+      const legacyId = randomUUID();
+      await client.query('INSERT INTO cursor_checkpoints(id,tenant_id,workspace_id,source_binding_id,provider_key,cursor_payload,updated_at) '
+        + "VALUES ($1,$2,$3,$4,NULL,'{\"cursor\":\"legacy-synthetic\"}',now())",
+      [legacyId, tenant, workspace, cursorBinding]);
+      const observed: Array<{ provider: string; cursor: string | undefined }> = [];
+      jest.spyOn(registry, 'fetch').mockImplementation(async (input) => {
+        observed.push({ provider: input.providerKey, cursor: input.cursor });
+        return { items: [], warnings: [], nextCursor: `${input.providerKey}-${observed.length}` };
+      });
+      await handler.handle(command(cursorBinding, randomUUID(), cursorPolicy, 'provider-a'));
+      await handler.handle(command(cursorBinding, randomUUID(), cursorPolicy, 'provider-b'));
+      await handler.handle(command(cursorBinding, randomUUID(), cursorPolicy, 'provider-a'));
+      expect(observed).toEqual([{ provider: 'provider-a', cursor: undefined },
+        { provider: 'provider-b', cursor: undefined }, { provider: 'provider-a', cursor: 'provider-a-1' }]);
+      const separated = await client.query('SELECT provider_key,cursor_payload FROM cursor_checkpoints '
+        + 'WHERE tenant_id=$1 AND source_binding_id=$2', [tenant, cursorBinding]);
+      expect(separated.rows).toHaveLength(3);
+      expect(separated.rows).toEqual(expect.arrayContaining([
+        { provider_key: null, cursor_payload: { cursor: 'legacy-synthetic' } },
+        { provider_key: 'provider-a', cursor_payload: { cursor: 'provider-a-3' } },
+        { provider_key: 'provider-b', cursor_payload: { cursor: 'provider-b-2' } },
       ]));
       // If the ordinary job lease disappears, release must roll back rather
       // than silently delete the still-authoritative source admission.

@@ -226,9 +226,12 @@ adapter itself trusts callers to provide sanitized observations. The worker is
 not wired to use the inbox. The inbox has no
 batch-completeness or cursor-commit protocol, materializer, production
 authorization/retention worker, offboarding or tested restore; staging does not
-mean the item is published. Existing cursor checkpoints are keyed by binding,
-not provider, so changing a binding's provider can still reuse the former
-provider's cursor; this is unresolved. Its stored content is
+mean the item is published. The draft also keys cursors by binding and provider.
+Because the historical provider for an existing cursor cannot be established
+from current configuration, migration preserves it with a NULL provider and
+new scans do not consume it. This can cause provider refetch and requires a
+reviewed production migration, replay/rate-limit plan and rollback. An E2E
+checks A/B/A scans and retains a synthetic legacy cursor without assigning it. Its stored content is
 user data and must not be deployed without those controls.
 
 The runner creates and verifies its own private local cluster and does not use

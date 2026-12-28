@@ -44,7 +44,7 @@ def check_scan_cursor(test, admin, a, b, root_sql):
     def cursor(binding):
         with admin.cursor() as cur:
             cur.execute('SELECT cursor_payload FROM public.cursor_checkpoints '
-                        'WHERE tenant_id=%s AND workspace_id=%s AND source_binding_id=%s',
+                        "WHERE tenant_id=%s AND workspace_id=%s AND source_binding_id=%s AND provider_key='synthetic-provider'",
                         (TENANT, WORKSPACE, binding))
             row = cur.fetchone()
             return None if row is None else row[0]
@@ -146,7 +146,7 @@ def check_scan_cursor(test, admin, a, b, root_sql):
         test.assertEqual(project(STALE_A, 0), 'projected_in_transaction')
         with admin.cursor() as cur:
             cur.execute('UPDATE public.cursor_checkpoints SET cursor_payload=%s::jsonb '
-                        'WHERE tenant_id=%s AND source_binding_id=%s',
+                        "WHERE tenant_id=%s AND source_binding_id=%s AND provider_key='synthetic-provider'",
                         (json.dumps({'cursor': 'cursor-a-newer'}), TENANT, A))
         test.assertEqual(finish(STALE_A), 'stale_cursor')
         test.assertEqual(cursor(A), {'cursor': 'cursor-a-newer'})

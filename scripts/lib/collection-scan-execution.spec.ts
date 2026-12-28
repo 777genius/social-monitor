@@ -22,7 +22,7 @@ describe("collection scan execution composition", () => {
   it("uses the complete explicit boundary without consulting live cursor storage", async () => {
     const liveCursor = { findFirst: jest.fn(), upsert: jest.fn() };
     const scopedConnection = { cursorCheckpoint: liveCursor } as unknown as PrismaIngestionWorkerConnection;
-    const scope = { tenantId: tenantId("tenant-a"), workspaceId: workspaceId("workspace-a"), sourceBindingId: "binding-a" };
+    const scope = { tenantId: tenantId("tenant-a"), workspaceId: workspaceId("workspace-a"), sourceBindingId: "binding-a", providerKey: "fixture" };
     const isolated = new IsolatedScanCursorRepository(scope);
     const reporter: CollectionScanExecution["reporter"] = {
       reportSucceeded: jest.fn(async () => undefined),
@@ -52,6 +52,7 @@ describe("collection scan execution composition", () => {
         tenantId: tenantId("tenant-a"),
         workspaceId: workspaceId("workspace-a"),
         sourceBindingId: "binding-a",
+        providerKey: "fixture",
       }),
     } as unknown as CollectionScanExecution)).toThrow("boundary is incomplete");
   });

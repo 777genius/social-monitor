@@ -176,7 +176,8 @@ BEGIN
     RETURN 'pending';
   END IF;
   SELECT * INTO existing FROM public.cursor_checkpoints c
-    WHERE c.tenant_id=batch.tenant_id AND c.source_binding_id=batch.binding_id FOR UPDATE;
+    WHERE c.tenant_id=batch.tenant_id AND c.source_binding_id=batch.binding_id
+      AND c.provider_key=batch.provider_key FOR UPDATE;
   IF FOUND THEN
     IF existing.workspace_id<>batch.workspace_id OR existing.cursor_payload IS DISTINCT FROM batch.base_cursor THEN
       RETURN 'stale_cursor';
@@ -186,9 +187,9 @@ BEGIN
   ELSE
     IF batch.base_cursor IS NOT NULL THEN RETURN 'stale_cursor'; END IF;
     INSERT INTO public.cursor_checkpoints
-      (id,tenant_id,workspace_id,source_binding_id,cursor_payload,updated_at)
-    VALUES(gen_random_uuid(),batch.tenant_id,batch.workspace_id,batch.binding_id,batch.next_cursor,clock_timestamp())
-    ON CONFLICT (tenant_id,source_binding_id) DO NOTHING RETURNING id INTO created;
+      (id,tenant_id,workspace_id,source_binding_id,provider_key,cursor_payload,updated_at)
+    VALUES(gen_random_uuid(),batch.tenant_id,batch.workspace_id,batch.binding_id,batch.provider_key,batch.next_cursor,clock_timestamp())
+    ON CONFLICT (tenant_id,source_binding_id,provider_key) DO NOTHING RETURNING id INTO created;
     IF created IS NULL THEN RETURN 'stale_cursor'; END IF;
   END IF;
   UPDATE source_fence_test.scan_batches SET state='APPLIED' WHERE attempt_id=p_attempt;

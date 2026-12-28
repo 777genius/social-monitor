@@ -345,9 +345,12 @@ export class FakeScanCursorRepository implements ScanCursorRepositoryPort {
     this.cursor = command;
   }
 
-  async findBySourceBinding(): Promise<
+  async findBySourceBinding(query?: Parameters<ScanCursorRepositoryPort["findBySourceBinding"]>[0]): Promise<
     Parameters<ScanCursorRepositoryPort["save"]>[0] | null
   > {
+    if (query !== undefined && this.cursor !== null &&
+        (query.tenantId !== this.cursor.tenantId || query.workspaceId !== this.cursor.workspaceId ||
+         query.sourceBindingId !== this.cursor.sourceBindingId || query.providerKey !== this.cursor.providerKey)) return null;
     return this.cursor;
   }
 }

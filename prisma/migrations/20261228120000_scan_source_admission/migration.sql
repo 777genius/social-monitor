@@ -125,17 +125,23 @@ CREATE POLICY "source_scope" ON "scan_leases" AS RESTRICTIVE
 -- scoped admission as well as the existing permissive tenant policy. Worker
 -- credentials without a mapping fail closed. This intentionally also blocks
 -- legacy readers/schedulers until a separate, audited authority is provided.
+-- Legacy cursor ownership is unknown: preserve it as NULL and never infer its
+-- provider from today's configuration. New scans start without that cursor.
+ALTER TABLE "cursor_checkpoints" ADD COLUMN "provider_key" TEXT;
+DROP INDEX "cursor_checkpoints_tenant_id_source_binding_id_key";
+CREATE UNIQUE INDEX "cursor_checkpoints_tenant_binding_provider_key"
+  ON "cursor_checkpoints" ("tenant_id", "source_binding_id", "provider_key");
 ALTER TABLE "cursor_checkpoints" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "cursor_checkpoints" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "source_scope" ON "cursor_checkpoints" AS RESTRICTIVE
   USING (EXISTS (SELECT 1 FROM "source_scan_admissions" a
     WHERE a."tenant_id"="cursor_checkpoints"."tenant_id"
       AND a."workspace_id"="cursor_checkpoints"."workspace_id"
-      AND a."source_binding_id"="cursor_checkpoints"."source_binding_id"))
+      AND a."source_binding_id"="cursor_checkpoints"."source_binding_id" AND a."provider_key"="cursor_checkpoints"."provider_key"))
   WITH CHECK (EXISTS (SELECT 1 FROM "source_scan_admissions" a
     WHERE a."tenant_id"="cursor_checkpoints"."tenant_id"
       AND a."workspace_id"="cursor_checkpoints"."workspace_id"
-      AND a."source_binding_id"="cursor_checkpoints"."source_binding_id"));
+      AND a."source_binding_id"="cursor_checkpoints"."source_binding_id" AND a."provider_key"="cursor_checkpoints"."provider_key"));
 
 ALTER TABLE "scan_attempts" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "scan_attempts" FORCE ROW LEVEL SECURITY;

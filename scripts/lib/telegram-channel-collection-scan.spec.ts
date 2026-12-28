@@ -28,7 +28,7 @@ describe('standalone Telegram live collection', () => {
     const reporter = new ProductionCollectionScanJobReporter(scanJobs, ids, clock);
     const nextCursor = writeTelegramCursor({ version: 1, channel: 'hiaimediaen', scope: 'live', lastId: 20,
       pending: { beforeId: 25, ceilingId: 30, floorId: 20, fromTime: 1, untilTime: 100 } });
-    await scanCursors.save({ ...telegramCollectionScope, sourceBindingId: target.sourceBindingId, cursor: priorCursor, committedAt: now });
+    await scanCursors.save({ ...telegramCollectionScope, sourceBindingId: target.sourceBindingId, providerKey: 'telegram', cursor: priorCursor, committedAt: now });
     const fetch = jest.fn(async (_command: FetchSourceItemsCommand): Promise<FetchSourceItemsResult> => {
       void _command;
       return {
@@ -55,7 +55,7 @@ describe('standalone Telegram live collection', () => {
     expect(fetch.mock.calls[0]?.[0].sourceQuery.parameters).toBeUndefined();
     expect(result).toMatchObject({ status: 'partial', complete: false, backfillPending: true,
       cursorBefore: { lastId: 20, beforeId: 29 }, cursorAfter: { lastId: 20, beforeId: 25 }, pageCount: 5 });
-    expect((await scanCursors.findBySourceBinding({ ...telegramCollectionScope, sourceBindingId: target.sourceBindingId }))?.cursor).toBe(nextCursor);
+    expect((await scanCursors.findBySourceBinding({ ...telegramCollectionScope, sourceBindingId: target.sourceBindingId, providerKey: 'telegram' }))?.cursor).toBe(nextCursor);
     expect((await scanJobs.findById({ ...telegramCollectionScope, scanJobId: result.scanJobId }))?.toSnapshot()).toMatchObject({
       sourceBindingId: target.sourceBindingId, scanPolicyId: target.scanPolicyId, status: 'succeeded',
       executionMetadata: { collectionComplete: false, backfillPending: true, pageCount: 5 },

@@ -125,8 +125,12 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
       await authority.end();
     }
     const cursors = await admin.query('SELECT source_binding_id FROM cursor_checkpoints '
-      + 'WHERE tenant_id=$1 AND source_binding_id IN ($2,$3)', [fixture.tenant, fixture.a.binding, fixture.b.binding]);
+      + "WHERE tenant_id=$1 AND source_binding_id IN ($2,$3) AND provider_key='fake-source'", [fixture.tenant, fixture.a.binding, fixture.b.binding]);
     expect(cursors.rows).toEqual([{ source_binding_id: fixture.b.binding }]);
+    const wrongProviderCursor = randomUUID();
+    await admin.query('INSERT INTO cursor_checkpoints(id,tenant_id,workspace_id,source_binding_id,provider_key,cursor_payload,updated_at) '
+      + "VALUES ($1,$2,$3,$4,'wrong-provider','{\"cursor\":\"synthetic\"}',now())",
+    [wrongProviderCursor, fixture.tenant, fixture.workspace, fixture.a.binding]);
     const memoryA = randomUUID(), memoryB = randomUUID(), memoryFuture = randomUUID(), memoryRefreshed = randomUUID();
     for (const [id, binding, expiry] of [[memoryA, fixture.a.binding, -3600],
       [memoryB, fixture.b.binding, -3600], [memoryFuture, fixture.b.binding, 3600],
@@ -146,6 +150,13 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
       await scoped.query('BEGIN');
       await scoped.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",
         [fixture.tenant, fixture.workspace]);
+      expect((await scoped.query('SELECT id FROM cursor_checkpoints WHERE id=$1', [wrongProviderCursor])).rows).toEqual([]);
+      expect((await scoped.query("UPDATE cursor_checkpoints SET cursor_payload='{}' WHERE id=$1", [wrongProviderCursor])).rowCount).toBe(0);
+      await scoped.query('SAVEPOINT forged_cursor_provider');
+      await expect(scoped.query('INSERT INTO cursor_checkpoints(id,tenant_id,workspace_id,source_binding_id,provider_key,cursor_payload,updated_at) '
+        + "VALUES ($1,$2,$3,$4,'another-provider','{}',now())", [randomUUID(), fixture.tenant, fixture.workspace, fixture.a.binding]))
+        .rejects.toMatchObject({ code: '42501' });
+      await scoped.query('ROLLBACK TO SAVEPOINT forged_cursor_provider');
       expect((await scoped.query('SELECT id FROM source_candidate_memory WHERE id=$1', [memoryA])).rows).toEqual([{ id: memoryA }]);
       expect((await scoped.query('SELECT id FROM source_candidate_memory WHERE id=$1', [memoryB])).rows).toEqual([]);
       expect((await scoped.query('DELETE FROM source_candidate_memory WHERE id=$1', [memoryB])).rowCount).toBe(0);
@@ -188,20 +199,20 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     expect(await a.receive()).toEqual({ kind: 'succeeded', fetched: 1, projected: 1 });
     expect(await a.exited).toBe(0);
     const final = await admin.query('SELECT source_binding_id FROM cursor_checkpoints '
-      + 'WHERE tenant_id=$1 AND source_binding_id IN ($2,$3)', [fixture.tenant, fixture.a.binding, fixture.b.binding]);
+      + "WHERE tenant_id=$1 AND source_binding_id IN ($2,$3) AND provider_key='fake-source'", [fixture.tenant, fixture.a.binding, fixture.b.binding]);
     expect(final.rows).toEqual(expect.arrayContaining([{ source_binding_id: fixture.a.binding }, { source_binding_id: fixture.b.binding }]));
 
     // Kill A after real source and feed writes commit but before its cursor is
     // advanced. Preserve its admission; it is not safe to infer no effects.
     const beforeCrash = await admin.query('SELECT '
       + '(SELECT count(*)::int FROM feed_items WHERE tenant_id=$1 AND source_binding_id=$2) AS projected, '
-      + '(SELECT updated_at FROM cursor_checkpoints WHERE tenant_id=$1 AND source_binding_id=$2) AS checkpoint',
+      + "(SELECT updated_at FROM cursor_checkpoints WHERE tenant_id=$1 AND source_binding_id=$2 AND provider_key='fake-source') AS checkpoint",
     [fixture.tenant, fixture.a.binding]);
     const dying = start(fixture.a, 'hold-after-projection');
     expect(await dying.receive()).toEqual({ kind: 'projected-and-held' });
     const afterProjection = await admin.query('SELECT '
       + '(SELECT count(*)::int FROM feed_items WHERE tenant_id=$1 AND source_binding_id=$2) AS projected, '
-      + '(SELECT updated_at FROM cursor_checkpoints WHERE tenant_id=$1 AND source_binding_id=$2) AS checkpoint',
+      + "(SELECT updated_at FROM cursor_checkpoints WHERE tenant_id=$1 AND source_binding_id=$2 AND provider_key='fake-source') AS checkpoint",
     [fixture.tenant, fixture.a.binding]);
     expect(afterProjection.rows[0]!.projected).toBe(beforeCrash.rows[0]!.projected + 1);
     expect(afterProjection.rows[0]!.checkpoint).toEqual(beforeCrash.rows[0]!.checkpoint);
@@ -219,10 +230,10 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     expect(await independent.receive()).toEqual({ kind: 'succeeded', fetched: 1, projected: 1 });
     expect(await independent.exited).toBe(0);
     const retainedAfterB = await admin.query('SELECT source_binding_id FROM source_scan_admissions '
-      + 'WHERE tenant_id=$1 AND source_binding_id=$2', [fixture.tenant, fixture.a.binding]);
+      + "WHERE tenant_id=$1 AND source_binding_id=$2 AND provider_key='fake-source'", [fixture.tenant, fixture.a.binding]);
     expect(retainedAfterB.rows).toEqual([{ source_binding_id: fixture.a.binding }]);
     const cursorAfterB = await admin.query('SELECT updated_at FROM cursor_checkpoints '
-      + 'WHERE tenant_id=$1 AND source_binding_id=$2', [fixture.tenant, fixture.a.binding]);
+      + "WHERE tenant_id=$1 AND source_binding_id=$2 AND provider_key='fake-source'", [fixture.tenant, fixture.a.binding]);
     expect(cursorAfterB.rows[0]!.updated_at).toEqual(beforeCrash.rows[0]!.checkpoint);
     const failed = start(fixture.b, 'fail');
     expect(await failed.receive()).toEqual({ kind: 'rejected', leaseHeld: false });

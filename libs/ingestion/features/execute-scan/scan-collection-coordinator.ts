@@ -55,6 +55,7 @@ export async function collectAndProjectScan(
     tenantId: command.tenantId,
     workspaceId: command.workspaceId,
     sourceBindingId: sourceBinding.sourceBindingId,
+    providerKey: sourceBinding.providerKey,
   });
   const fetched = await deps.sourceFetcher.fetch({
     tenantId: command.tenantId,
@@ -195,6 +196,7 @@ export async function collectAndProjectScan(
       tenantId: command.tenantId,
       workspaceId: command.workspaceId,
       sourceBindingId: sourceBinding.sourceBindingId,
+      providerKey: sourceBinding.providerKey,
       cursor: fetched.nextCursor,
       committedAt: deps.clock.now(),
     });

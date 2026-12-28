@@ -70,9 +70,9 @@ describe('concurrent source cursor isolation (e2e)', () => {
         await handler.handle(command('newer-scan-retry', 'binding-a'));
       }
       const cursors = moduleRef.get(InMemoryScanCursorRepository);
-      expect(await cursors.findBySourceBinding({ ...scope, sourceBindingId: 'binding-b' }))
+      expect(await cursors.findBySourceBinding({ ...scope, sourceBindingId: 'binding-b', providerKey: 'fake-source' }))
         .toMatchObject({ cursor: 'independent-cursor' });
-      expect(await cursors.findBySourceBinding({ ...scope, sourceBindingId: 'binding-a' }))
+      expect(await cursors.findBySourceBinding({ ...scope, sourceBindingId: 'binding-a', providerKey: 'fake-source' }))
         .toMatchObject({ cursor: 'newer-cursor' });
     } finally {
       releaseOlder();

@@ -196,9 +196,10 @@ export type PrismaIngestionClient = {
   readonly cursorCheckpoint: {
     upsert(args: {
       readonly where: {
-        readonly tenantId_sourceBindingId: {
+        readonly tenantId_sourceBindingId_providerKey: {
           readonly tenantId: string;
           readonly sourceBindingId: string;
+          readonly providerKey: string;
         };
       };
       readonly update: {
@@ -209,6 +210,7 @@ export type PrismaIngestionClient = {
         readonly tenantId: string;
         readonly workspaceId: string;
         readonly sourceBindingId: string;
+        readonly providerKey: string;
         readonly cursorPayload: Readonly<Record<string, unknown>>;
       };
     }): Promise<PrismaCursorCheckpointRecord>;
@@ -217,6 +219,7 @@ export type PrismaIngestionClient = {
         readonly tenantId: string;
         readonly workspaceId: string;
         readonly sourceBindingId: string;
+        readonly providerKey: string;
       };
     }): Promise<PrismaCursorCheckpointRecord | null>;
   };

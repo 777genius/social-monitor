@@ -67,6 +67,16 @@ def main():
         url = f'postgresql://{username}@127.0.0.1:{port}/{DATABASE}'
         env.update(DATABASE_URL=url, SOURCE_ISOLATION_TEST_DATABASE_URL=url, SOURCE_ISOLATION_TEST_PG_ROOT=str(root))
         run([tools['node'], 'node_modules/prisma/build/index.js', 'db', 'push'], stdout=subprocess.DEVNULL)
+        # db push initializes the new schema; reconstruct the legacy cursor
+        # shape and seed synthetic pre-migration state before applying SQL.
+        run(sql + ['-c', 'DROP INDEX cursor_checkpoints_tenant_binding_provider_key; '
+                   'ALTER TABLE cursor_checkpoints DROP COLUMN provider_key; '
+                   'CREATE UNIQUE INDEX cursor_checkpoints_tenant_id_source_binding_id_key '
+                   'ON cursor_checkpoints(tenant_id,source_binding_id); '
+                   "INSERT INTO cursor_checkpoints(id,tenant_id,workspace_id,source_binding_id,cursor_payload,updated_at) "
+                   "VALUES ('20000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000002',"
+                   "'20000000-0000-4000-8000-000000000003','20000000-0000-4000-8000-000000000004',"
+                   "'{\"cursor\":\"legacy-synthetic\"}',now())"], stdout=subprocess.DEVNULL)
         run(sql + ['-c', 'DROP TABLE source_scan_admissions,source_scan_role_scopes,source_observation_inbox; '
                    'CREATE ROLE social_monitor_public_schema_owner NOLOGIN; '
                    'CREATE ROLE social_monitor_tenant_system_runtime NOLOGIN; '
@@ -84,6 +94,11 @@ def main():
                 stdout=subprocess.DEVNULL)
         run(sql + ['-c', 'ALTER TABLE source_catalog_entries OWNER TO social_monitor_public_schema_owner'], stdout=subprocess.DEVNULL)
         run(sql + ['-f', 'prisma/migrations/20261228120000_scan_source_admission/migration.sql'], stdout=subprocess.DEVNULL)
+        legacy = run(sql + ['-At', '-c', "SELECT provider_key IS NULL AND cursor_payload->>'cursor'='legacy-synthetic' "
+                            "FROM cursor_checkpoints WHERE id='20000000-0000-4000-8000-000000000001'"],
+                     stdout=subprocess.PIPE, text=True).stdout.strip()
+        if legacy != 't':
+            raise RuntimeError('legacy cursor migration did not preserve unassigned state')
         run([tools['npm'], 'run', 'check:collection-outage-lifecycle'])
     finally:
         if start_attempted:
