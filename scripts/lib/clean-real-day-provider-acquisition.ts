@@ -1,4 +1,4 @@
-import { buildProviders, xCollectorConfigured } from "./clean-real-day-source-providers";
+import { buildProviderRegistry, xCollectorConfigured } from "./clean-real-day-source-providers";
 import { collectionProviderFailureKind } from "./provider-collection-failure";
 import { ArticleContentSourceItemEnrichmentAdapter } from "@social-monitor/ingestion/adapters/enrichment/article-content-source-item-enrichment.adapter";
 import { HttpReadabilityArticleContentExtractor } from "@social-monitor/ingestion/adapters/enrichment/http-readability-article-content-extractor";
@@ -12,10 +12,8 @@ import { PrismaScanLeaseAdapter } from "@social-monitor/ingestion/adapters/persi
 import { PrismaSourceItemRepository } from "@social-monitor/ingestion/adapters/persistence/prisma/prisma-source-item.repository";
 import { PrismaSourceCandidateMemoryRepository } from "@social-monitor/ingestion/adapters/persistence/prisma/prisma-source-candidate-memory.repository";
 import { CircuitBreakerSourceFetcherAdapter } from "@social-monitor/ingestion/adapters/source/circuit-breaker-source-fetcher.adapter";
-import { InMemorySourceProviderRegistry } from "@social-monitor/ingestion/adapters/source/in-memory-source-provider.registry";
 import { RegistrySourceFetcherAdapter } from "@social-monitor/ingestion/adapters/source/registry-source-fetcher.adapter";
 import { SocialResearchSourceQueryPlannerAdapter } from "@social-monitor/ingestion/adapters/source/social-research-source-query-planner.adapter";
-import { sourceReadinessProfiles } from "@social-monitor/ingestion/adapters/source/source-readiness-profiles";
 import { ExecuteScanUseCase } from "@social-monitor/ingestion/features/execute-scan/execute-scan.use-case";
 import {
   NOOP_SOURCE_CANDIDATE_MEMORY,
@@ -328,10 +326,7 @@ export const buildLiveRuntime = (params: {
   } : baseScanExecution;
   const fetcher = new CircuitBreakerSourceFetcherAdapter(
       new RegistrySourceFetcherAdapter(
-        new InMemorySourceProviderRegistry(
-          buildProviders(clock, params.includeGitHub),
-          sourceReadinessProfiles,
-        ),
+        buildProviderRegistry(clock, params.includeGitHub),
         new CleanRealDaySourceConfigReader(params.targets, clock),
         new SocialResearchSourceQueryPlannerAdapter(),
       ),
