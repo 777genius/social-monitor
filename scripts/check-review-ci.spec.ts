@@ -137,7 +137,7 @@ const checkLifecycleInventory = (scripts: Record<string, string>): string[] => r
 );
 
 describe("quality gate lifecycle and Telegram native inventory", () => {
-  const expectedQualityCommand = "node scripts/check-code-quality.mjs && npm run check:production-lifecycle-runner && npm run check:telegram-channel-native";
+  const expectedQualityCommand = "node scripts/check-code-quality.mjs && npm run check:production-lifecycle-runner && npm run check:telegram-channel-native && npm run check:collection-outage-lifecycle";
   it("accepts the complete quality command and existing lifecycle contracts", () => {
     expect(packageScripts["check:code-quality"]).toBe(expectedQualityCommand);
     expect(checkLifecycleInventory(packageScripts)).toEqual([]);
@@ -148,6 +148,8 @@ describe("quality gate lifecycle and Telegram native inventory", () => {
     { "check:telegram-channel-native": "npm run check:collector-coordination-native" },
     { "check:collector-coordination-native": packageScripts["check:collector-coordination-native"].replace("test_*.py", "test_budget.py") },
     { "check:collector-coordination-native": packageScripts["check:collector-coordination-native"].replace(" && python3 -B docs/operations/collection-20261218/test-install-cascade.py", "") },
+    { "check:collection-outage-lifecycle": "true" },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].split(" && ")[0] },
   ])("rejects weakened collector integration %j", (changed) => {
     expect(checkLifecycleInventory({ ...packageScripts, ...changed }))
       .toEqual([expect.stringContaining("mandatory collector coordination scratch checks")]);
@@ -156,6 +158,7 @@ describe("quality gate lifecycle and Telegram native inventory", () => {
     "node scripts/check-code-quality.mjs",
     "npm run check:production-lifecycle-runner",
     "npm run check:telegram-channel-native",
+    "npm run check:collection-outage-lifecycle",
   ])("rejects omission of mandatory quality command %s", (omitted) => {
     const command = expectedQualityCommand.split(" && ").filter((part) => part !== omitted).join(" && ");
     expect(checkLifecycleInventory({ ...packageScripts, "check:code-quality": command }))

@@ -36,3 +36,26 @@ restorable database backup, verify the full pin closure, and have a tested
 rollback and interrupted-install recovery procedure. Observe subsequent natural
 service invocations and their source-specific outcomes. A successful synthetic
 test or timer activation alone is not evidence of collection.
+
+On 2026-12-28 the six-file candidate was installed under the native lock after
+an encrypted differential backup (`20261228-042028F_20261228-051424D`) and a
+consistent SQLite queue snapshot. The installer retained six verified rollback
+preimages and its committed marker; all postimage hashes and native admission
+were independently checked afterwards. There were no active or UNKNOWN tickets
+at that check. The first install attempt refused before mutation because its
+`oneshot` systemd start job was visible to native admission; a read-only probe
+identified the manager-job boundary, and the successful attempt used a simple
+service once its start job cleared. The native guard was not changed.
+
+A scheduled Hia invocation was deferred during the backup at native admission;
+the exact cause of that refusal was not established. In the natural extra-service
+invocation started at 04:47 UTC on 2026-12-28, the first channel,
+`machinelearningresearchnews`, subsequently reported `COMPLETED_VALIDATED`,
+and its selected ticket reached `COMPLETED`. The service selected an older
+queued ticket; the tickets enqueued by the same invocation are not evidence of
+that outcome. By 05:05 UTC the second channel, `tldrtech`, had also reported
+`COMPLETED_VALIDATED` at the native layer; its selected coordinator ticket was
+`PARTIAL`, not `COMPLETED`. The service exited successfully and no active or
+UNKNOWN tickets remained. This does not establish full coverage for the partial
+channel. The candidate still has the shared-writer and UNKNOWN limitations
+above; CI and release qualification remain open.
