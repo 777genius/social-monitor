@@ -175,9 +175,16 @@ process with a non-superuser synthetic role tests the migration's restrictive
 role-bound policies on the admission and job-lease tables: another source's
 rows within the same workspace cannot be seen or deleted, spoofing a source
 setting has no effect, and role revocation waits for a transaction holding its
-authority row. The role map is private and uses both role OID and name. The
-tests apply the new migration and selected existing tenant policy functions,
-not the complete migration history or production grants. The prior in-memory
+authority row. The role map is private and uses both role OID and name. Its
+candidate lifecycle requires an initially inactive role, permits only one
+active role per source, and irreversibly retires an old role on deactivation;
+identity rows cannot be updated, deleted or truncated through ordinary DML.
+The synthetic test holds an old session open during rotation, rejects role
+reactivation and confirms that activating a new role does not restore the old
+session's access. This protects only admission and job-lease rows; it does not
+prove writer closure or fence any other write table. The tests apply the new
+migration and selected existing tenant policy functions, not the complete
+migration history or production grants. The prior in-memory
 and Prisma reproductions do not establish that this race caused the December
 incident.
 
@@ -193,7 +200,10 @@ so that source cannot resume without verified reconciliation. There is no
 reconciliation implementation here. Existing workers must be drained and
 physically fenced before a cutover. After backup restoration, independently
 fence every pre-restore writer and rebuild role-to-OID mappings before trusting
-restored admission state. The migration is intentionally incompatible with
+restored admission state. The append-only role lifecycle also prevents a normal
+logical restore from directly inserting active or retired mapping rows; a
+separately authorized, fully fenced restore mechanism is not implemented.
+The migration is intentionally incompatible with
 unmapped runtime roles and could halt current workers. Production role grants,
 safe provisioning and rotation, retention operation, rollback and restore must
 be verified. Do not deploy or merge the draft as a complete repair.

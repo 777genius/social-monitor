@@ -28,9 +28,10 @@ export const checkSourceAdmissionTenantRls = async (admin: Client, databaseUrl: 
     otherBinding: randomUUID(), otherAdmission: randomUUID(), otherJob: randomUUID(),
     crossTenant: randomUUID(), crossWorkspace: randomUUID(), crossBinding: randomUUID(),
     crossAdmission: randomUUID(), crossJob: randomUUID() };
-  await admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,active) '
-    + "SELECT oid::bigint,rolname,$1,$2,$3,true FROM pg_roles WHERE rolname='source_admission_fixture'",
+  await admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id) '
+    + "SELECT oid::bigint,rolname,$1,$2,$3 FROM pg_roles WHERE rolname='source_admission_fixture'",
   [fixture.tenant, fixture.workspace, fixture.binding]);
+  await admin.query("UPDATE source_scan_role_scopes SET active=true WHERE role_name='source_admission_fixture'");
   await admin.query('INSERT INTO source_scan_admissions(id,tenant_id,workspace_id,source_binding_id,scan_job_id,acquired_at) '
     + 'VALUES ($1,$2,$3,$4,$5,now()),($6,$7,$8,$9,$10,now())',
   [fixture.otherAdmission, fixture.tenant, fixture.workspace, fixture.otherBinding, fixture.otherJob,

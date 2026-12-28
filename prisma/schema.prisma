@@ -713,8 +713,7 @@ model SourceScanRoleScope {
   workspaceId     String  @map("workspace_id") @db.Uuid
   sourceBindingId String  @map("source_binding_id") @db.Uuid
   active          Boolean @default(false)
-
-  @@unique([tenantId, workspaceId, sourceBindingId], map: "source_scan_role_scope_key")
+  retiredAt       DateTime? @map("retired_at") @db.Timestamptz(6)
   @@map("source_scan_role_scopes")
 }
 

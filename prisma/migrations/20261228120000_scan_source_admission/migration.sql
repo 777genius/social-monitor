@@ -11,11 +11,50 @@ CREATE TABLE "source_scan_role_scopes" (
   "workspace_id" UUID NOT NULL,
   "source_binding_id" UUID NOT NULL,
   "active" BOOLEAN NOT NULL DEFAULT false,
+  "retired_at" TIMESTAMPTZ(6),
   CONSTRAINT "source_scan_role_scopes_pkey" PRIMARY KEY ("role_oid")
 );
 CREATE UNIQUE INDEX "source_scan_role_scopes_role_name_key" ON "source_scan_role_scopes" ("role_name");
-CREATE UNIQUE INDEX "source_scan_role_scope_key"
-  ON "source_scan_role_scopes" ("tenant_id", "workspace_id", "source_binding_id");
+-- Retired role identities are retained permanently. Only one generation can
+-- be active for a source; another role may be provisioned before cutover.
+CREATE UNIQUE INDEX "source_scan_role_scope_active_key"
+  ON "source_scan_role_scopes" ("tenant_id", "workspace_id", "source_binding_id") WHERE "active";
+CREATE FUNCTION public."source_scan_role_scope_lifecycle"()
+RETURNS TRIGGER LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+  IF TG_OP IN ('DELETE','TRUNCATE') THEN
+    RAISE EXCEPTION 'source role identity cannot be erased' USING ERRCODE='23514';
+  END IF;
+  IF TG_OP='INSERT' THEN
+    IF NEW.active OR NEW.retired_at IS NOT NULL THEN
+      RAISE EXCEPTION 'source role must be provisioned inactive' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF (NEW.role_oid,NEW.role_name,NEW.tenant_id,NEW.workspace_id,NEW.source_binding_id)
+      IS DISTINCT FROM (OLD.role_oid,OLD.role_name,OLD.tenant_id,OLD.workspace_id,OLD.source_binding_id) THEN
+    RAISE EXCEPTION 'source role identity is immutable' USING ERRCODE='23514';
+  END IF;
+  IF NEW.retired_at IS DISTINCT FROM OLD.retired_at THEN
+    IF OLD.retired_at IS NOT NULL OR NEW.retired_at IS NULL OR NEW.active THEN
+      RAISE EXCEPTION 'source role retirement is irreversible' USING ERRCODE='23514';
+    END IF;
+    -- Pending roles can also be retired; do not trust a caller-supplied time.
+    NEW.retired_at:=clock_timestamp();
+  END IF;
+  IF OLD.retired_at IS NOT NULL AND NEW.active THEN
+    RAISE EXCEPTION 'retired source role cannot be reactivated' USING ERRCODE='23514';
+  END IF;
+  IF OLD.active AND NOT NEW.active THEN NEW.retired_at:=clock_timestamp(); END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER source_scan_role_scope_row_lifecycle
+  BEFORE INSERT OR UPDATE OR DELETE ON "source_scan_role_scopes"
+  FOR EACH ROW EXECUTE FUNCTION public."source_scan_role_scope_lifecycle"();
+CREATE TRIGGER source_scan_role_scope_no_truncate
+  BEFORE TRUNCATE ON "source_scan_role_scopes"
+  FOR EACH STATEMENT EXECUTE FUNCTION public."source_scan_role_scope_lifecycle"();
 ALTER TABLE "source_scan_role_scopes" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "source_scan_role_scopes" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "tenant_isolation" ON "source_scan_role_scopes"

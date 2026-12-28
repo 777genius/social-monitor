@@ -96,6 +96,31 @@ const run = async (): Promise<void> => {
     await controller.connect();
     await monitor.connect();
     try {
+      const forbidden = (error: { code?: string }) => error.code === '23514';
+      await assert.rejects(controller.query("DELETE FROM source_scan_role_scopes WHERE role_name='source_admission_fixture'"), forbidden);
+      await assert.rejects(controller.query('TRUNCATE source_scan_role_scopes'), forbidden);
+      await assert.rejects(controller.query("UPDATE source_scan_role_scopes SET source_binding_id=$1 WHERE role_name='source_admission_fixture'",
+        [fixture.otherBinding]), forbidden);
+      await assert.rejects(controller.query("UPDATE source_scan_role_scopes SET retired_at=now() WHERE role_name='source_admission_fixture'"), forbidden);
+      await controller.query('CREATE ROLE source_admission_cancelled LOGIN NOINHERIT NOBYPASSRLS');
+      await controller.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id) '
+        + "SELECT oid::bigint,rolname,$1,$2,$3 FROM pg_roles WHERE rolname='source_admission_cancelled'",
+      [first.tenantId, first.workspaceId, fixture.binding]);
+      await controller.query("UPDATE source_scan_role_scopes SET retired_at=now() WHERE role_name='source_admission_cancelled'");
+      await assert.rejects(controller.query("UPDATE source_scan_role_scopes SET active=true WHERE role_name='source_admission_cancelled'"), forbidden);
+      await assert.rejects(controller.query("UPDATE source_scan_role_scopes SET retired_at=NULL WHERE role_name='source_admission_cancelled'"), forbidden);
+      await controller.query('CREATE ROLE source_admission_next LOGIN NOINHERIT NOBYPASSRLS');
+      await controller.query('GRANT USAGE ON SCHEMA public TO source_admission_next');
+      await controller.query('GRANT SELECT,INSERT,DELETE ON source_scan_admissions,scan_leases TO source_admission_next');
+      await controller.query('GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid) TO source_admission_next');
+      await assert.rejects(controller.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,active) '
+        + "SELECT oid::bigint,rolname,$1,$2,$3,true FROM pg_roles WHERE rolname='source_admission_next'",
+      [first.tenantId, first.workspaceId, fixture.binding]), forbidden);
+      await controller.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id) '
+        + "SELECT oid::bigint,rolname,$1,$2,$3 FROM pg_roles WHERE rolname='source_admission_next'",
+      [first.tenantId, first.workspaceId, fixture.binding]);
+      await assert.rejects(controller.query("UPDATE source_scan_role_scopes SET active=true WHERE role_name='source_admission_next'"),
+        (error: { code?: string }) => error.code === '23505', 'only one role can be active for a source');
       const pid = (await controller.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
       await raw.query('BEGIN');
       await raw.query("SELECT set_config('social_monitor.tenant_id',$1,true), set_config('social_monitor.workspace_id',$2,true)",
@@ -118,9 +143,29 @@ const run = async (): Promise<void> => {
       await assert.rejects(runWithTenantDatabaseAccess(first, () => adapter.release(a)));
       const retained = await controller.query('SELECT id FROM source_scan_admissions WHERE id=$1', [a.sourceAdmissionId]);
       assert.deepEqual(retained.rows, [{ id: a.sourceAdmissionId }]);
-      // Test-only reactivation so the synthetic fixture can close cleanly.
-      await controller.query("UPDATE source_scan_role_scopes SET active=true WHERE role_name='source_admission_fixture'");
-      await runWithTenantDatabaseAccess(first, () => adapter.release(a));
+      await assert.rejects(
+        controller.query("UPDATE source_scan_role_scopes SET active=true WHERE role_name='source_admission_fixture'"),
+        (error: { code?: string }) => error.code === '23514',
+        'a retired role must never be reactivated while old sessions may exist',
+      );
+      // Keep the original session connected while a fresh role is mapped to the
+      // same binding. Activating a new role does not restore the old session.
+      await controller.query("UPDATE source_scan_role_scopes SET active=true WHERE role_name='source_admission_next'");
+      const nextUrl = new URL(input);
+      nextUrl.username = 'source_admission_next';
+      const next = new Client({ connectionString: nextUrl.toString() });
+      await next.connect();
+      try {
+        await next.query('BEGIN');
+        await next.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",
+          [first.tenantId, first.workspaceId]);
+        assert.deepEqual((await next.query('SELECT id FROM source_scan_admissions WHERE id=$1', [a.sourceAdmissionId])).rows,
+          [{ id: a.sourceAdmissionId }]);
+        await next.query('ROLLBACK');
+        await assert.rejects(runWithTenantDatabaseAccess(first, () => adapter.release(a)));
+      } finally {
+        await next.end();
+      }
     } finally {
       await raw.query('ROLLBACK');
       await monitor.end();
