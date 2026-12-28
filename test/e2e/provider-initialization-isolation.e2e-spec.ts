@@ -5,13 +5,16 @@ import { InMemoryScanAttemptRepository } from '../../libs/ingestion/adapters/per
 import { InMemorySourceItemRepository } from '../../libs/ingestion/adapters/persistence/in-memory-source-item.repository';
 import { RegistrySourceFetcherAdapter } from '../../libs/ingestion/adapters/source/registry-source-fetcher.adapter';
 import { ExecuteScanCommandHandler } from '../../libs/ingestion/interfaces/queue/execute-scan-command.handler';
+import { useProviderInitializationTestEnvironment } from './support/provider-initialization-test-env';
 import { buildProviderRegistry } from '../../scripts/lib/clean-real-day-source-providers';
 
 it('starts the worker and ingests a later source when Reddit initialization fails', async () => {
-  const previous = process.env.REDDIT_REFRESH_TOKEN_URL;
+  const restoreEnvironment = useProviderInitializationTestEnvironment();
+  let network: jest.SpiedFunction<typeof globalThis.fetch> | undefined;
   process.env.REDDIT_REFRESH_TOKEN_URL = 'http://example.invalid/synthetic-private-path';
   let moduleRef: Awaited<ReturnType<ReturnType<typeof Test.createTestingModule>['compile']>> | undefined;
   try {
+    network = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected network in synthetic test'));
     const registry = buildProviderRegistry(new SystemClock(), true);
     const healthy = await registry.getProvider('hacker-news');
     if (healthy === null) throw new Error('Synthetic healthy provider unavailable');
@@ -37,9 +40,10 @@ it('starts the worker and ingests a later source when Reddit initialization fail
     expect((await attempts.findByScanJob({ ...scope, scanJobId: 'job-healthy-hn' }))?.toSnapshot())
       .toMatchObject({ status: 'succeeded', inserted: 1, projected: 1 });
     expect(sourceItems.all()).toHaveLength(1);
+    expect(network).not.toHaveBeenCalled();
   } finally {
-    await moduleRef?.close();
-    if (previous === undefined) delete process.env.REDDIT_REFRESH_TOKEN_URL;
-    else process.env.REDDIT_REFRESH_TOKEN_URL = previous;
+    try { await moduleRef?.close(); } finally {
+      try { network?.mockRestore(); } finally { restoreEnvironment(); }
+    }
   }
 });

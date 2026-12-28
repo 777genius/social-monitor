@@ -5,14 +5,17 @@ import { InMemoryScanAttemptRepository } from '../../libs/ingestion/adapters/per
 import { InMemorySourceItemRepository } from '../../libs/ingestion/adapters/persistence/in-memory-source-item.repository';
 import { InMemorySourceProviderRegistry } from '../../libs/ingestion/adapters/source/in-memory-source-provider.registry';
 import { ExecuteScanCommandHandler } from '../../libs/ingestion/interfaces/queue/execute-scan-command.handler';
+import { useProviderInitializationTestEnvironment } from './support/provider-initialization-test-env';
 
 it('continues a real Nest source registry scan after invalid Reddit initialization', async () => {
+  const restoreEnvironment = useProviderInitializationTestEnvironment();
+  let network: jest.SpiedFunction<typeof globalThis.fetch> | undefined;
   const changes = { REDDIT_APP_CLIENT_ID: 'synthetic-id', REDDIT_APP_CLIENT_SECRET: 'synthetic-secret',
     REDDIT_APP_TOKEN_URL: 'http://example.invalid/synthetic-private-path' };
-  const old = Object.fromEntries(Object.keys(changes).map((key) => [key, process.env[key]]));
   Object.assign(process.env, changes);
   let moduleRef: Awaited<ReturnType<ReturnType<typeof Test.createTestingModule>['compile']>> | undefined;
   try {
+    network = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected network in synthetic test'));
     moduleRef = await Test.createTestingModule({ imports: [IngestionWorkerModule] }).compile();
     await moduleRef.init();
     const registry = moduleRef.get(InMemorySourceProviderRegistry);
@@ -38,10 +41,10 @@ it('continues a real Nest source registry scan after invalid Reddit initializati
     expect((await attempts.findByScanJob({ ...scope, scanJobId: 'job-healthy-hn' }))?.toSnapshot())
       .toMatchObject({ status: 'succeeded', inserted: 1, projected: 1 });
     expect(sourceItems.all()).toHaveLength(1);
+    expect(network).not.toHaveBeenCalled();
   } finally {
-    await moduleRef?.close();
-    for (const [key, value] of Object.entries(old)) {
-      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    try { await moduleRef?.close(); } finally {
+      try { network?.mockRestore(); } finally { restoreEnvironment(); }
     }
   }
 });
