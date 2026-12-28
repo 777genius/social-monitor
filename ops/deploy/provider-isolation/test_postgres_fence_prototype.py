@@ -508,6 +508,8 @@ class PostgresFencePrototype(unittest.TestCase):
                 cur.execute('RESET statement_timeout')
         from materializer_experiment_checks import check_materialization
         check_materialization(self, admin, a, b, HERE)
+        from scan_cursor_experiment_checks import check_scan_cursor
+        check_scan_cursor(self, admin, a, b, HERE)
 
 
 if __name__ == '__main__':

@@ -122,6 +122,26 @@ retention, service isolation or production credentials. The single synthetic
 materializer role and superuser-owned function are not an acceptable rollout
 authorization model. No installed runtime uses this SQL.
 
+`postgres-scan-cursor-prototype.sql` explores a separate immutable scan batch
+against the actual Prisma source-item, feed and cursor tables. It requires a
+fixed item count, seals only a complete batch, records each projection, and
+compares the previous cursor before atomically updating it and marking the batch
+applied. The disposable test verifies that a failed projection leaves A's
+cursor unchanged while B completes; that a transaction rolled back after the
+finish call leaves no committed B cursor; and that a stale A cursor cannot
+overwrite a newer value or prevent B from advancing. Duplicate item replays
+must match exactly, a sealed batch cannot be changed, and an unresolved batch
+prevents another batch for that same binding. Function results describe the
+current transaction and must not be treated as committed until commit succeeds.
+
+This test intentionally rejects empty batches because it has no independent
+proof of a successful empty provider response. It is not an actual ingestion
+pipeline or migration: the caller supplies the count, and fetch completeness,
+provider evidence, scan-attempt linkage, source process and watchdog fencing,
+lossless content revisions, real deduplication, retry classification, cursor
+recovery, role provisioning, privileges and retention remain unresolved. The
+synthetic materializer role and superuser-owned functions are not deployable.
+
 This uses `prisma db push`, not the migration history or deployed grants; it
 recreates the relevant tenant policy on one table, not every production policy.
 The unscoped legacy role remains able to write across bindings by design in
