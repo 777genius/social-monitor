@@ -4,6 +4,8 @@ export type AcquireScanLeaseCommand = {
   readonly tenantId: TenantId;
   readonly workspaceId: WorkspaceId;
   readonly scanJobId: string;
+  /** Admission hint; this field alone is not a distributed writer fence. */
+  readonly sourceBindingId?: string;
   readonly workerId: string;
   readonly leasedAt: Date;
   readonly ttlSeconds: number;
@@ -13,6 +15,7 @@ export type ScanLease = {
   readonly tenantId: TenantId;
   readonly workspaceId: WorkspaceId;
   readonly scanJobId: string;
+  readonly sourceBindingId?: string;
   readonly workerId: string;
   readonly fencingToken: string;
   readonly leasedAt: Date;

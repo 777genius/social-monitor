@@ -12,6 +12,7 @@ export const isCurrentInMemoryScanLease = (lease: ScanLease, now: Date): boolean
 
 export class InMemoryScanLeaseAdapter implements ScanLeasePort {
   private readonly leases = new Map<string, ScanLease>();
+  private readonly sourceOwners = new Map<string, ScanLease>();
 
   async acquire(command: AcquireScanLeaseCommand): Promise<ScanLease | null> {
     const key = leaseKey(command);
@@ -20,17 +21,25 @@ export class InMemoryScanLeaseAdapter implements ScanLeasePort {
     if (existing !== undefined && existing.expiresAt.getTime() > command.leasedAt.getTime()) {
       return null;
     }
+    const source = sourceKey(command);
+    // A deadline does not prove that a previously started operation stopped.
+    // Keep this process-local source guard until the exact handle is released.
+    if (source !== undefined && this.sourceOwners.has(source)) {
+      return null;
+    }
 
     const lease: ScanLease = {
       tenantId: command.tenantId,
       workspaceId: command.workspaceId,
       scanJobId: command.scanJobId,
+      ...(command.sourceBindingId === undefined ? {} : { sourceBindingId: command.sourceBindingId }),
       workerId: command.workerId,
       fencingToken: `${command.scanJobId}:${command.workerId}:${command.leasedAt.getTime()}`,
       leasedAt: command.leasedAt,
       expiresAt: new Date(command.leasedAt.getTime() + command.ttlSeconds * 1000),
     };
     this.leases.set(key, lease);
+    if (source !== undefined) this.sourceOwners.set(source, lease);
     leaseOwners.set(lease, this);
 
     return lease;
@@ -40,8 +49,12 @@ export class InMemoryScanLeaseAdapter implements ScanLeasePort {
     const key = leaseKey(lease);
     const existing = this.leases.get(key);
 
-    if (existing?.fencingToken === lease.fencingToken) {
+    if (existing === lease) {
       this.leases.delete(key);
+    }
+    const source = sourceKey(lease);
+    if (source !== undefined && this.sourceOwners.get(source) === lease) {
+      this.sourceOwners.delete(source);
     }
   }
 
@@ -51,4 +64,9 @@ export class InMemoryScanLeaseAdapter implements ScanLeasePort {
 }
 
 const leaseKey = (params: Pick<ScanLease, 'tenantId' | 'workspaceId' | 'scanJobId'>): string =>
-  `${params.tenantId}:${params.workspaceId}:${params.scanJobId}`;
+  JSON.stringify([params.tenantId, params.workspaceId, params.scanJobId]);
+
+const sourceKey = (params: Pick<ScanLease, 'tenantId' | 'workspaceId' | 'sourceBindingId'>): string | undefined =>
+  params.sourceBindingId === undefined
+    ? undefined
+    : JSON.stringify([params.tenantId, params.workspaceId, params.sourceBindingId]);

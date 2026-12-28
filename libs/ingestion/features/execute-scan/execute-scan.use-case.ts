@@ -111,6 +111,7 @@ export class ExecuteScanUseCase {
       tenantId: command.tenantId,
       workspaceId: command.workspaceId,
       scanJobId: command.scanJobId,
+      sourceBindingId: sourceBinding.sourceBindingId,
       workerId: command.workerId ?? "ingestion-worker-local",
       leasedAt: this.clock.now(),
       ttlSeconds: scanPolicy.leaseTtlSeconds,
