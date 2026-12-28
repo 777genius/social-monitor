@@ -8,6 +8,7 @@ SET LOCAL search_path = public, pg_catalog;
 -- roles remain invalid even if an administrator later restores the old value.
 ALTER TABLE "source_bindings" ADD COLUMN "source_authority_epoch" UUID NOT NULL DEFAULT gen_random_uuid();
 ALTER TABLE "source_catalog_entries" ADD COLUMN "source_authority_epoch" UUID NOT NULL DEFAULT gen_random_uuid();
+ALTER TABLE "capability_profiles" ADD COLUMN "source_authority_epoch" UUID NOT NULL DEFAULT gen_random_uuid();
 CREATE FUNCTION public."source_binding_authority_epoch"()
 RETURNS TRIGGER LANGUAGE plpgsql SET search_path=pg_catalog AS $$
 BEGIN
@@ -42,6 +43,22 @@ END;
 $$;
 CREATE TRIGGER source_catalog_authority_epoch BEFORE INSERT OR UPDATE ON "source_catalog_entries"
   FOR EACH ROW EXECUTE FUNCTION public."source_catalog_authority_epoch"();
+CREATE FUNCTION public."source_profile_authority_epoch"()
+RETURNS TRIGGER LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+  IF TG_OP='INSERT' THEN
+    NEW.source_authority_epoch:=gen_random_uuid();
+  ELSIF (NEW.id,NEW.source_id,NEW.version,NEW.schema_version,NEW.config)
+    IS DISTINCT FROM (OLD.id,OLD.source_id,OLD.version,OLD.schema_version,OLD.config) THEN
+    NEW.source_authority_epoch:=gen_random_uuid();
+  ELSIF NEW.source_authority_epoch IS DISTINCT FROM OLD.source_authority_epoch THEN
+    RAISE EXCEPTION 'profile authority generation is database controlled' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER source_profile_authority_epoch BEFORE INSERT OR UPDATE ON "capability_profiles"
+  FOR EACH ROW EXECUTE FUNCTION public."source_profile_authority_epoch"();
 CREATE TABLE "source_scan_role_scopes" (
   "role_oid" BIGINT NOT NULL,
   "role_name" TEXT NOT NULL,
@@ -51,6 +68,7 @@ CREATE TABLE "source_scan_role_scopes" (
   "provider_key" TEXT NOT NULL CHECK (length("provider_key")>0),
   "binding_epoch" UUID NOT NULL,
   "catalog_epoch" UUID NOT NULL,
+  "profile_epoch" UUID NOT NULL,
   "active" BOOLEAN NOT NULL DEFAULT false,
   "retired_at" TIMESTAMPTZ(6),
   CONSTRAINT "source_scan_role_scopes_pkey" PRIMARY KEY ("role_oid")
@@ -72,15 +90,16 @@ BEGIN
     IF NEW.active OR NEW.retired_at IS NOT NULL THEN
       RAISE EXCEPTION 'source role must be provisioned inactive' USING ERRCODE='23514';
     END IF;
-    SELECT b.source_authority_epoch,c.source_authority_epoch INTO NEW.binding_epoch,NEW.catalog_epoch
+    SELECT b.source_authority_epoch,c.source_authority_epoch,p.source_authority_epoch INTO NEW.binding_epoch,NEW.catalog_epoch,NEW.profile_epoch
       FROM public.source_bindings b JOIN public.source_catalog_entries c ON c.id=b.source_catalog_entry_id
+      JOIN public.capability_profiles p ON p.source_id=c.id AND p.version=b.capability_profile_version
       WHERE b.id=NEW.source_binding_id AND b.tenant_id=NEW.tenant_id AND b.workspace_id=NEW.workspace_id
-        AND b.status='ENABLED' AND b.deleted_at IS NULL AND c.provider_key=NEW.provider_key FOR SHARE OF b,c;
+        AND b.status='ENABLED' AND b.deleted_at IS NULL AND c.provider_key=NEW.provider_key FOR SHARE OF b,c,p;
     IF NOT FOUND THEN RAISE EXCEPTION 'source authority scope not found' USING ERRCODE='23514'; END IF;
     RETURN NEW;
   END IF;
-  IF (NEW.role_oid,NEW.role_name,NEW.tenant_id,NEW.workspace_id,NEW.source_binding_id,NEW.provider_key,NEW.binding_epoch,NEW.catalog_epoch)
-      IS DISTINCT FROM (OLD.role_oid,OLD.role_name,OLD.tenant_id,OLD.workspace_id,OLD.source_binding_id,OLD.provider_key,OLD.binding_epoch,OLD.catalog_epoch) THEN
+  IF (NEW.role_oid,NEW.role_name,NEW.tenant_id,NEW.workspace_id,NEW.source_binding_id,NEW.provider_key,NEW.binding_epoch,NEW.catalog_epoch,NEW.profile_epoch)
+      IS DISTINCT FROM (OLD.role_oid,OLD.role_name,OLD.tenant_id,OLD.workspace_id,OLD.source_binding_id,OLD.provider_key,OLD.binding_epoch,OLD.catalog_epoch,OLD.profile_epoch) THEN
     RAISE EXCEPTION 'source role identity is immutable' USING ERRCODE='23514';
   END IF;
   IF NEW.retired_at IS DISTINCT FROM OLD.retired_at THEN
@@ -95,9 +114,11 @@ BEGIN
   END IF;
   IF NOT OLD.active AND NEW.active THEN
     PERFORM 1 FROM public.source_bindings b JOIN public.source_catalog_entries c ON c.id=b.source_catalog_entry_id
+      JOIN public.capability_profiles p ON p.source_id=c.id AND p.version=b.capability_profile_version
       WHERE b.id=NEW.source_binding_id AND b.tenant_id=NEW.tenant_id AND b.workspace_id=NEW.workspace_id
         AND b.status='ENABLED' AND b.deleted_at IS NULL AND c.provider_key=NEW.provider_key
-        AND b.source_authority_epoch=NEW.binding_epoch AND c.source_authority_epoch=NEW.catalog_epoch FOR SHARE OF b,c;
+        AND b.source_authority_epoch=NEW.binding_epoch AND c.source_authority_epoch=NEW.catalog_epoch
+        AND p.source_authority_epoch=NEW.profile_epoch FOR SHARE OF b,c,p;
     IF NOT FOUND THEN RAISE EXCEPTION 'source authority generation changed' USING ERRCODE='23514'; END IF;
   END IF;
   IF OLD.active AND NOT NEW.active THEN NEW.retired_at:=clock_timestamp(); END IF;
@@ -132,9 +153,11 @@ BEGIN
     JOIN public.source_bindings b ON b.id=s.source_binding_id AND b.tenant_id=s.tenant_id
       AND b.workspace_id=s.workspace_id AND b.status='ENABLED' AND b.deleted_at IS NULL
     JOIN public.source_catalog_entries c ON c.id=b.source_catalog_entry_id AND c.provider_key=s.provider_key
+    JOIN public.capability_profiles p ON p.source_id=c.id AND p.version=b.capability_profile_version
     WHERE r.rolname=session_user AND s.tenant_id=p_tenant AND s.workspace_id=p_workspace
       AND s.source_binding_id=p_binding AND s.provider_key=p_provider AND s.active
-      AND s.binding_epoch=b.source_authority_epoch AND s.catalog_epoch=c.source_authority_epoch FOR SHARE OF s,b,c;
+      AND s.binding_epoch=b.source_authority_epoch AND s.catalog_epoch=c.source_authority_epoch
+      AND s.profile_epoch=p.source_authority_epoch FOR SHARE OF s,b,c,p;
   RETURN FOUND;
 END;
 $$;

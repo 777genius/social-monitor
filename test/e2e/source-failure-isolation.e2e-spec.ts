@@ -131,6 +131,8 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
         [interest, tenant, workspace, 'Synthetic interest', 'synthetic query']);
       await client.query('INSERT INTO source_catalog_entries(id,provider_key,display_name,acquisition_mode,readiness,updated_at) VALUES ($1,$2,$3,$4,$5,now())',
         [catalog, 'fake-source', 'Synthetic source', 'fixture', 'test']);
+      await client.query('INSERT INTO capability_profiles(id,source_id,version,schema_version,config) VALUES ($1,$2,1,1,$3)',
+        [randomUUID(), catalog, {}]);
       for (const [binding, policy] of [[failedBinding, failedPolicy], [healthyBinding, healthyPolicy],
         [partialBinding, partialPolicy], [laterBinding, laterPolicy], [scopedA, policyA], [scopedB, policyB], [rlsBinding, rlsPolicy], [cursorBinding, cursorPolicy]]) {
         await client.query('INSERT INTO source_bindings(id,tenant_id,workspace_id,interest_id,source_catalog_entry_id,capability_profile_version,status,config,updated_at) VALUES ($1,$2,$3,$4,$5,1,$6,$7,now())',

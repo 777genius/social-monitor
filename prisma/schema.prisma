@@ -258,6 +258,7 @@ model SourceCatalogEntry {
 }
 
 model CapabilityProfile {
+  sourceAuthorityEpoch String @default(dbgenerated("gen_random_uuid()")) @map("source_authority_epoch") @db.Uuid
   id            String             @id @db.Uuid
   sourceId      String             @map("source_id") @db.Uuid
   version       Int

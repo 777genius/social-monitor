@@ -178,7 +178,7 @@ setting has no effect, and role revocation waits for a transaction holding its
 authority row. The role map is private and uses both role OID and name, plus
 the exact provider. Each admission validates that provider against the active,
 non-deleted binding and live source catalog, and retains SHARE locks on those
-authority rows until transaction end. Security-relevant binding and catalog
+authority rows until transaction end. Security-relevant binding, catalog and capability-profile
 changes generate new database-controlled UUID epochs: restoring an old value
 cannot revive a stale role or activate a previously provisioned stale role.
 A source cannot stage an observation or candidate-memory row under another
@@ -186,7 +186,7 @@ provider. The disposable E2E checks config changes and reversions, stale
 repeatable-read snapshots, paused bindings, a blocked concurrent harmless
 catalog edit, and B progressing while A holds compatible authority locks. No
 automatic role rotation or admission recovery exists, and other authority
-surfaces, including capability-profile updates, are not yet covered. Its
+surfaces, including credential updates, are not yet covered. Its
 candidate lifecycle requires an initially inactive role, permits only one
 active role per source, and irreversibly retires an old role on deactivation;
 identity rows cannot be updated, deleted or truncated through ordinary DML.
@@ -258,8 +258,8 @@ reconciliation implementation here. Existing workers must be drained and
 physically fenced before a cutover. After backup restoration, independently
 fence every pre-restore writer and rebuild role-to-OID mappings before trusting
 restored admission state. The append-only role lifecycle also prevents a normal
-logical restore from directly inserting active or retired mapping rows. Binding
-and catalog insert triggers also assign fresh epochs during a logical restore.
+logical restore from directly inserting active or retired mapping rows. Binding,
+catalog and profile insert triggers also assign fresh epochs during a logical restore.
 A separately authorized, fully fenced restore mechanism and evidence review are
 not implemented.
 The migration is intentionally incompatible with

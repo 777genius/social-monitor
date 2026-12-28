@@ -385,6 +385,52 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
       await admin.query("UPDATE source_bindings SET status='ENABLED' WHERE id=$1", [fixture.b.binding]);
       await c.end();
     }
+    // A mutable capability profile is authority too: changing and restoring
+    // its contents must not revive the role bound to the previous generation.
+    await admin.query("UPDATE source_scan_role_scopes SET active=false WHERE role_name='source_worker_fixture_c'");
+    await admin.query('CREATE ROLE source_worker_fixture_d LOGIN NOINHERIT NOBYPASSRLS');
+    await admin.query('GRANT USAGE ON SCHEMA public TO source_worker_fixture_d');
+    await admin.query('GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid,text) TO source_worker_fixture_d');
+    await admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key) '
+      + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source' FROM pg_roles WHERE rolname='source_worker_fixture_d'",
+    [fixture.tenant, fixture.workspace, fixture.b.binding]);
+    await admin.query("UPDATE source_scan_role_scopes SET active=true WHERE role_name='source_worker_fixture_d'");
+    const dUrl = new URL(databaseUrl);
+    dUrl.username = 'source_worker_fixture_d';
+    const d = new Client({ connectionString: dUrl.toString() });
+    await d.connect();
+    const allowedD = async () => {
+      await d.query('BEGIN');
+      try {
+        await d.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",
+          [fixture.tenant, fixture.workspace]);
+        return (await d.query<{ allowed: boolean }>('SELECT public.source_scan_scope_matches($1,$2,$3,$4) AS allowed',
+          [fixture.tenant, fixture.workspace, fixture.b.binding, 'fake-source'])).rows[0]!.allowed;
+      } finally { await d.query('ROLLBACK'); }
+    };
+    try {
+      expect(await allowedD()).toBe(true);
+      const unrelatedProfile = randomUUID();
+      await admin.query('INSERT INTO capability_profiles(id,source_id,version,schema_version,config) VALUES ($1,$2,2,1,$3)',
+        [unrelatedProfile, catalog, {}]);
+      await admin.query('UPDATE capability_profiles SET config=$2 WHERE id=$1', [unrelatedProfile, { synthetic: true }]);
+      expect(await allowedD()).toBe(true);
+      await admin.query('CREATE ROLE source_worker_profile_pending LOGIN NOINHERIT NOBYPASSRLS');
+      await admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key) '
+        + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source' FROM pg_roles WHERE rolname='source_worker_profile_pending'",
+      [fixture.tenant, fixture.workspace, fixture.b.binding]);
+      const profileEpoch = (await admin.query<{ epoch: string }>('SELECT source_authority_epoch AS epoch FROM capability_profiles WHERE source_id=$1 AND version=1',
+        [catalog])).rows[0]!.epoch;
+      await expect(admin.query('UPDATE capability_profiles SET source_authority_epoch=gen_random_uuid() WHERE source_id=$1 AND version=1', [catalog]))
+        .rejects.toMatchObject({ code: '23514' });
+      await admin.query('UPDATE capability_profiles SET config=$2 WHERE source_id=$1 AND version=1', [catalog, { synthetic: true }]);
+      expect(await allowedD()).toBe(false);
+      await admin.query('UPDATE capability_profiles SET config=$2,source_authority_epoch=$3 WHERE source_id=$1 AND version=1',
+        [catalog, {}, profileEpoch]);
+      expect(await allowedD()).toBe(false);
+      await expect(admin.query("UPDATE source_scan_role_scopes SET active=true WHERE role_name='source_worker_profile_pending'"))
+        .rejects.toMatchObject({ code: '23514' });
+    } finally { await d.end(); }
   } finally {
     for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     await Promise.all(children.map((child) => child.exitCode === null && child.signalCode === null

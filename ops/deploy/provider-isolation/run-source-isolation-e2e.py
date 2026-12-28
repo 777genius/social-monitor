@@ -78,7 +78,8 @@ def main():
                    "'20000000-0000-4000-8000-000000000003','20000000-0000-4000-8000-000000000004',"
                    "'{\"cursor\":\"legacy-synthetic\"}',now())"], stdout=subprocess.DEVNULL)
         run(sql + ['-c', 'ALTER TABLE source_bindings DROP COLUMN source_authority_epoch; '
-                   'ALTER TABLE source_catalog_entries DROP COLUMN source_authority_epoch'], stdout=subprocess.DEVNULL)
+                   'ALTER TABLE source_catalog_entries DROP COLUMN source_authority_epoch; '
+                   'ALTER TABLE capability_profiles DROP COLUMN source_authority_epoch'], stdout=subprocess.DEVNULL)
         run(sql + ['-c', 'DROP TABLE source_scan_admissions,source_scan_role_scopes,source_observation_inbox; '
                    'CREATE ROLE social_monitor_public_schema_owner NOLOGIN; '
                    'CREATE ROLE social_monitor_tenant_system_runtime NOLOGIN; '
@@ -94,7 +95,8 @@ def main():
                        'USING (public.social_monitor_rls_workspace_match(tenant_id,workspace_id)) '
                        'WITH CHECK (public.social_monitor_rls_workspace_match(tenant_id,workspace_id))'],
                 stdout=subprocess.DEVNULL)
-        run(sql + ['-c', 'ALTER TABLE source_catalog_entries OWNER TO social_monitor_public_schema_owner'], stdout=subprocess.DEVNULL)
+        run(sql + ['-c', 'ALTER TABLE source_catalog_entries OWNER TO social_monitor_public_schema_owner; '
+                   'ALTER TABLE capability_profiles OWNER TO social_monitor_public_schema_owner'], stdout=subprocess.DEVNULL)
         run(sql + ['-f', 'prisma/migrations/20261228120000_scan_source_admission/migration.sql'], stdout=subprocess.DEVNULL)
         legacy = run(sql + ['-At', '-c', "SELECT provider_key IS NULL AND cursor_payload->>'cursor'='legacy-synthetic' "
                             "FROM cursor_checkpoints WHERE id='20000000-0000-4000-8000-000000000001'"],
