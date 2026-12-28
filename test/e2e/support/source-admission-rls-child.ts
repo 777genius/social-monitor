@@ -117,7 +117,9 @@ const run = async (): Promise<void> => {
       await controller.query('CREATE ROLE source_admission_next LOGIN NOINHERIT NOBYPASSRLS');
       await controller.query('GRANT USAGE ON SCHEMA public TO source_admission_next');
       await controller.query('GRANT SELECT,INSERT,DELETE ON source_scan_admissions,scan_leases TO source_admission_next');
+      await controller.query('GRANT UPDATE(id) ON source_scan_admissions TO source_admission_next');
       await controller.query('GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid,text) TO source_admission_next');
+      await controller.query('GRANT EXECUTE ON FUNCTION public.source_active_job_admission_matches(uuid,uuid,uuid) TO source_admission_next');
       await assert.rejects(controller.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key,active) '
         + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source',true FROM pg_roles WHERE rolname='source_admission_next'",
       [first.tenantId, first.workspaceId, fixture.binding]), forbidden);

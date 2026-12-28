@@ -259,17 +259,29 @@ REVOKE ALL ON FUNCTION public."source_active_admission_matches"(UUID,UUID,UUID,U
 GRANT EXECUTE ON FUNCTION public."source_active_admission_matches"(UUID,UUID,UUID,UUID)
   TO "social_monitor_public_schema_owner";
 
+-- Lease rows have no binding column. Admission RLS restricts the invoker to
+-- its authenticated source, and the exact non-null job identifies the row to
+-- lock until the caller's transaction ends.
+CREATE FUNCTION public."source_active_job_admission_matches"(p_tenant UUID,p_workspace UUID,p_job UUID)
+RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog AS $$
+BEGIN
+  IF p_tenant IS NULL OR p_workspace IS NULL OR p_job IS NULL THEN RETURN false; END IF;
+  PERFORM 1 FROM public.source_scan_admissions a WHERE a.tenant_id=p_tenant AND a.workspace_id=p_workspace
+    AND a.scan_job_id=p_job FOR SHARE OF a;
+  RETURN FOUND;
+END;
+$$;
+REVOKE ALL ON FUNCTION public."source_active_job_admission_matches"(UUID,UUID,UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public."source_active_job_admission_matches"(UUID,UUID,UUID)
+  TO "social_monitor_public_schema_owner";
+
 -- A job lease is usable only through its own source admission. The caller must
 -- insert admission first and delete the job lease before deleting admission.
 ALTER TABLE "scan_leases" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "scan_leases" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "source_scope" ON "scan_leases" AS RESTRICTIVE
-  USING (EXISTS (SELECT 1 FROM "source_scan_admissions" AS a
-    WHERE a."tenant_id"="scan_leases"."tenant_id" AND a."workspace_id"="scan_leases"."workspace_id"
-      AND a."scan_job_id"="scan_leases"."scan_job_id"))
-  WITH CHECK (EXISTS (SELECT 1 FROM "source_scan_admissions" AS a
-    WHERE a."tenant_id"="scan_leases"."tenant_id" AND a."workspace_id"="scan_leases"."workspace_id"
-      AND a."scan_job_id"="scan_leases"."scan_job_id"));
+  USING (public.source_active_job_admission_matches("tenant_id","workspace_id","scan_job_id"))
+  WITH CHECK (public.source_active_job_admission_matches("tenant_id","workspace_id","scan_job_id"));
 -- These source-owned workflow rows require the caller's live, independently
 -- scoped admission as well as the existing permissive tenant policy. Worker
 -- credentials without a mapping fail closed. This intentionally also blocks

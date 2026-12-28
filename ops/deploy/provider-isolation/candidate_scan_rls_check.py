@@ -50,7 +50,7 @@ def check_candidate_scan_rls(case):
             tenant_sql = (repo / 'prisma/migrations/20260723153000_tenant_row_level_security/migration.sql').read_text()
             cur.execute(tenant_sql[tenant_sql.index('CREATE OR REPLACE FUNCTION public.social_monitor_rls_system_access()'):
                                    tenant_sql.index('DO $tenant_root_rls$')])
-            for table in ('cursor_checkpoints', 'scan_attempts', 'scan_failure_queue_entries', 'source_candidate_memory',
+            for table in ('cursor_checkpoints', 'scan_leases', 'scan_attempts', 'scan_failure_queue_entries', 'source_candidate_memory',
                           'source_bindings', 'scan_policies', 'scan_jobs', 'outbox_events'):
                 cur.execute(f'ALTER TABLE {table} OWNER TO social_monitor_public_schema_owner; '
                             f'ALTER TABLE {table} ENABLE ROW LEVEL SECURITY; CREATE POLICY tenant_isolation ON {table} '
@@ -100,6 +100,27 @@ def check_candidate_scan_rls(case):
             cur.execute('SELECT id FROM scan_policies WHERE id=%s', (POLICY_A,))
             case.assertEqual(cur.fetchall(), [])
         a.rollback()
+        # A raw lease INSERT must hold its admission until commit; B can
+        # concurrently insert its own lease without waiting for A.
+        with admin.cursor() as cur:
+            cur.execute("INSERT INTO source_scan_admissions(id,tenant_id,workspace_id,source_binding_id,provider_key,scan_job_id,acquired_at) VALUES (%s,%s,%s,%s,'fake-source',%s,now())", (ADMISSION_A, TENANT, WORKSPACE, BINDING_A, JOB_A))
+        _scope(a)
+        with a.cursor() as cur:
+            _insert_lease(cur, LEASE_A, JOB_A)
+        _race_revocation(case, admin, a, b, revoker, 'lease')
+        case.termination.check()
+        _scope(a)
+        with a.cursor() as cur:
+            cur.execute("UPDATE scan_leases SET worker_id='late' WHERE id=%s", (LEASE_A,))
+            case.assertEqual(cur.rowcount, 0)
+            cur.execute('SAVEPOINT stale_lease_insert')
+            with case.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                _insert_lease(cur, LEASE_STALE, JOB_A)
+            cur.execute('ROLLBACK TO SAVEPOINT stale_lease_insert')
+        a.rollback()
+        with admin.cursor() as cur:
+            cur.execute('DELETE FROM scan_leases WHERE id IN (%s,%s)', (LEASE_A, LEASE_B))
+            case.assertEqual(cur.rowcount, 2)
         for kind in ('attempt', 'failure'):
             with admin.cursor() as cur:
                 cur.execute("INSERT INTO source_scan_admissions(id,tenant_id,workspace_id,source_binding_id,provider_key,scan_job_id,acquired_at) VALUES (%s,%s,%s,%s,'fake-source',%s,now())", (ADMISSION_A, TENANT, WORKSPACE, BINDING_A, JOB_A))
@@ -163,6 +184,9 @@ PROFILE = '10000000-0000-4000-8000-000000000013'
 FAILURE_A = '10000000-0000-4000-8000-000000000014'
 FAILURE_B = '10000000-0000-4000-8000-000000000015'
 FAILURE_FORGED = '10000000-0000-4000-8000-000000000016'
+LEASE_A = '10000000-0000-4000-8000-000000000017'
+LEASE_B = '10000000-0000-4000-8000-000000000018'
+LEASE_STALE = '10000000-0000-4000-8000-000000000019'
 
 
 def _scope(connection):
@@ -210,9 +234,12 @@ def _race_revocation(case, admin, a, b, revoker, kind):
                 _insert_attempt(cur, BINDING_B, JOB_B)
             elif kind == 'failure':
                 _insert_failure(cur, FAILURE_B, BINDING_B, POLICY_B, JOB_B, 'fake-source')
+            elif kind == 'lease':
+                _insert_lease(cur, LEASE_B, JOB_B)
             else:
                 raise AssertionError('Unknown synthetic revocation phase')
         b.commit()
+        case.assertFalse(finished.is_set(), 'revocation completed while A retained admission')
         a.commit()
         case.assertTrue(finished.wait(5))
         case.assertEqual(errors, [])
@@ -228,6 +255,12 @@ def _race_revocation(case, admin, a, b, revoker, kind):
         except BaseException:
             type(case).custody.unproven = True
             raise
+
+
+def _insert_lease(cur, lease, job):
+    cur.execute("INSERT INTO scan_leases(id,tenant_id,workspace_id,scan_job_id,worker_id,fencing_token,leased_at,expires_at) VALUES (%s,%s,%s,%s,'synthetic','synthetic',now(),now()+interval '1 hour') RETURNING id::text",
+                (lease, TENANT, WORKSPACE, job))
+    if cur.fetchall() != [(lease,)]: raise AssertionError('Synthetic scan lease was not inserted')
 
 
 def _insert_attempt(cur, binding, job):
@@ -256,7 +289,7 @@ def _seed(cur):
         cur.execute(f'CREATE ROLE {role} LOGIN NOINHERIT NOBYPASSRLS')
         cur.execute(f'GRANT USAGE ON SCHEMA public TO {role}; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO {role}')
         cur.execute(f'REVOKE ALL ON source_scan_role_scopes FROM {role}')
-        cur.execute(f'GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid,text),public.source_active_admission_matches(uuid,uuid,uuid,uuid) TO {role}')
+        cur.execute(f'GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid,text),public.source_active_admission_matches(uuid,uuid,uuid,uuid),public.source_active_job_admission_matches(uuid,uuid,uuid) TO {role}')
         cur.execute("INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key) SELECT oid::bigint,rolname,%s,%s,%s,'fake-source' FROM pg_roles WHERE rolname=%s", (TENANT, WORKSPACE, binding, role))
         cur.execute('UPDATE source_scan_role_scopes SET active=true WHERE role_name=%s', (role,))
         cur.execute("INSERT INTO source_scan_admissions(id,tenant_id,workspace_id,source_binding_id,provider_key,scan_job_id,acquired_at) VALUES (%s,%s,%s,%s,'fake-source',%s,now())", (admission, TENANT, WORKSPACE, binding, job))

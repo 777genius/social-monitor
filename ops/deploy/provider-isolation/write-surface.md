@@ -87,7 +87,11 @@ The candidate attempt and failure-queue policies also take the existing
 invoker admission lock for their exact binding and job, including raw writes;
 the failure queue additionally checks the provider. Source roles need the
 minimum admission privileges required by PostgreSQL row locking, which remain
-subject to a real grant audit. Lease, candidate-memory and staged-observation
+subject to a real grant audit. The candidate lease policy now also locks the
+visible admission by its exact job. A disposable minimal PostgreSQL test covers
+lease insert/update/delete races in READ COMMITTED and REPEATABLE READ and the
+admission-plus-lease create/release sequence. The full Prisma-schema race and
+ordered migration chain remain unverified. Candidate-memory and staged-observation
 policies still need separate locking and lock-order review; this change is not
 a complete workflow fence. Admission rows cannot be updated in place, so a
 column-level UPDATE grant needed for row locking cannot rewrite their identity;

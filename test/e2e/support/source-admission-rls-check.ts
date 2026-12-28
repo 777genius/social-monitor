@@ -23,7 +23,9 @@ export const checkSourceAdmissionTenantRls = async (admin: Client, databaseUrl: 
   }
   await admin.query('GRANT USAGE ON SCHEMA public TO source_admission_fixture');
   await admin.query('GRANT SELECT, INSERT, DELETE ON source_scan_admissions, scan_leases TO source_admission_fixture');
+  await admin.query('GRANT UPDATE(id) ON source_scan_admissions TO source_admission_fixture');
   await admin.query('GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid,text) TO source_admission_fixture');
+  await admin.query('GRANT EXECUTE ON FUNCTION public.source_active_job_admission_matches(uuid,uuid,uuid) TO source_admission_fixture');
   const fixture = { tenant: scope.tenant, workspace: scope.workspace, binding: scope.binding, catalog: scope.catalog,
     otherBinding: randomUUID(), otherAdmission: randomUUID(), otherJob: randomUUID(),
     crossTenant: randomUUID(), crossWorkspace: randomUUID(), crossBinding: randomUUID(),
