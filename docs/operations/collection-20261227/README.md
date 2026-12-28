@@ -59,3 +59,9 @@ that outcome. By 05:05 UTC the second channel, `tldrtech`, had also reported
 UNKNOWN tickets remained. This does not establish full coverage for the partial
 channel. The candidate still has the shared-writer and UNKNOWN limitations
 above; CI and release qualification remain open.
+
+A subsequent natural Hia service invocation started at 05:17 UTC and by
+05:26 UTC had exited successfully. Its selected `hiaimediaen` ticket was
+`COMPLETED`, with native status `COMPLETED_VALIDATED`; no active or UNKNOWN
+coordinator tickets were present at that observation. This is a normal-cycle
+observation, not a hung-source or ambiguous-writer isolation test.
