@@ -169,6 +169,10 @@ class PostgresFencePrototype(unittest.TestCase):
         from lease_admission_sql_check import check_lease_admission_sql
         check_lease_admission_sql(self)
 
+    def test_candidate_memory_admission_raw_sql(self):
+        from candidate_memory_admission_sql_check import check_candidate_memory_admission_sql
+        check_candidate_memory_admission_sql(self)
+
     def test_per_attempt_cursor_fence(self):
         from attempt_fence_experiment_checks import check_attempt_fence
         check_attempt_fence(self)

@@ -91,9 +91,11 @@ subject to a real grant audit. The candidate lease policy now also locks the
 visible admission by its exact job. A disposable minimal PostgreSQL test covers
 lease insert/update/delete races in READ COMMITTED and REPEATABLE READ and the
 admission-plus-lease create/release sequence. The full Prisma-schema race and
-ordered migration chain remain unverified. Candidate-memory and staged-observation
-policies still need separate locking and lock-order review; this change is not
-a complete workflow fence. Admission rows cannot be updated in place, so a
+ordered migration chain remain unverified. The candidate-memory policy now
+also locks the source admission while preserving the dedicated owner maintenance
+branch; its PostgreSQL tests and production grants remain separate gates.
+Staged-observation policies still need locking and lock-order review; this
+change is not a complete workflow fence. Admission rows cannot be updated in place, so a
 column-level UPDATE grant needed for row locking cannot rewrite their identity;
 the candidate also rejects table truncation;
 deletion and recreation still require per-attempt authority to be safe.

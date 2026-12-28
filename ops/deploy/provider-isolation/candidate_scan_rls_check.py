@@ -149,6 +149,28 @@ def check_candidate_scan_rls(case):
                     else: _insert_failure(cur, FAILURE_FORGED, BINDING_A, POLICY_A, JOB_A, 'fake-source')
                 cur.execute('ROLLBACK TO SAVEPOINT stale_insert')
             a.rollback()
+        # Candidate memory uses binding admission without a job column. Prove
+        # its own INSERT retains that admission, including provider matching.
+        with admin.cursor() as cur:
+            cur.execute("INSERT INTO source_scan_admissions(id,tenant_id,workspace_id,source_binding_id,provider_key,scan_job_id,acquired_at) VALUES (%s,%s,%s,%s,'fake-source',%s,now())", (ADMISSION_A, TENANT, WORKSPACE, BINDING_A, JOB_A))
+        _scope(a)
+        with a.cursor() as cur:
+            cur.execute('SAVEPOINT forged_candidate_provider')
+            with case.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                _insert_candidate(cur, CANDIDATE_FORGED, BINDING_A, 'other-source')
+            cur.execute('ROLLBACK TO SAVEPOINT forged_candidate_provider')
+            _insert_candidate(cur, CANDIDATE_A, BINDING_A, 'fake-source')
+        _race_revocation(case, admin, a, b, revoker, 'candidate_memory')
+        case.termination.check()
+        _scope(a)
+        with a.cursor() as cur:
+            cur.execute("UPDATE source_candidate_memory SET reason_code='late' WHERE id=%s", (CANDIDATE_A,))
+            case.assertEqual(cur.rowcount, 0)
+            cur.execute('SAVEPOINT stale_candidate_insert')
+            with case.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                _insert_candidate(cur, CANDIDATE_FORGED, BINDING_A, 'fake-source')
+            cur.execute('ROLLBACK TO SAVEPOINT stale_candidate_insert')
+        a.rollback()
         check_cursor_generations(case, admin, b, database, _scope,
                                  (TENANT, WORKSPACE, BINDING_A, BINDING_B, JOB_A, JOB_B, ADMISSION_B))
     finally:
@@ -187,6 +209,9 @@ FAILURE_FORGED = '10000000-0000-4000-8000-000000000016'
 LEASE_A = '10000000-0000-4000-8000-000000000017'
 LEASE_B = '10000000-0000-4000-8000-000000000018'
 LEASE_STALE = '10000000-0000-4000-8000-000000000019'
+CANDIDATE_A = '10000000-0000-4000-8000-000000000020'
+CANDIDATE_B = '10000000-0000-4000-8000-000000000021'
+CANDIDATE_FORGED = '10000000-0000-4000-8000-000000000022'
 
 
 def _scope(connection):
@@ -236,6 +261,8 @@ def _race_revocation(case, admin, a, b, revoker, kind):
                 _insert_failure(cur, FAILURE_B, BINDING_B, POLICY_B, JOB_B, 'fake-source')
             elif kind == 'lease':
                 _insert_lease(cur, LEASE_B, JOB_B)
+            elif kind == 'candidate_memory':
+                _insert_candidate(cur, CANDIDATE_B, BINDING_B, 'fake-source')
             else:
                 raise AssertionError('Unknown synthetic revocation phase')
         b.commit()
@@ -273,6 +300,12 @@ def _insert_failure(cur, entry, binding, policy, job, provider):
     cur.execute("INSERT INTO scan_failure_queue_entries(id,tenant_id,workspace_id,scan_job_id,interest_id,source_binding_id,scan_policy_id,provider_key,source_query,correlation_id,causation_id,attempt_number,retry_budget,failure_reason,status) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'{}','synthetic','synthetic',1,0,'synthetic','DEAD_LETTERED') RETURNING id::text",
                 (entry, TENANT, WORKSPACE, job, INTEREST, binding, policy, provider))
     if cur.fetchall() != [(entry,)]: raise AssertionError('Synthetic scan failure was not inserted')
+
+
+def _insert_candidate(cur, entry, binding, provider):
+    cur.execute("INSERT INTO source_candidate_memory(id,tenant_id,workspace_id,interest_id,source_binding_id,provider_key,provider_item_id,scope_fingerprint,fingerprint,policy_version,decision,reason_code,expires_at,first_seen_at,last_seen_at,updated_at) VALUES (%s,%s,%s,%s,%s,%s,%s,'fixture','fixture','fixture','processed','already_processed',now()+interval '1 hour',now(),now(),now()) RETURNING id::text",
+                (entry, TENANT, WORKSPACE, INTEREST, binding, provider, entry))
+    if cur.fetchall() != [(entry,)]: raise AssertionError('Synthetic candidate memory was not inserted')
 
 
 def _seed(cur):

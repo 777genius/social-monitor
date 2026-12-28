@@ -415,14 +415,16 @@ ALTER TABLE "source_candidate_memory" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "maintenance_owner_access" ON "source_candidate_memory"
   TO "social_monitor_public_schema_owner" USING (true) WITH CHECK (true);
 CREATE POLICY "source_scope" ON "source_candidate_memory" AS RESTRICTIVE
-  USING (current_user='social_monitor_public_schema_owner' OR EXISTS (
+  USING (CASE WHEN current_user='social_monitor_public_schema_owner' THEN true ELSE
+    public.source_active_admission_matches("tenant_id","workspace_id","source_binding_id",NULL) AND EXISTS (
     SELECT 1 FROM "source_scan_admissions" a WHERE a."tenant_id"="source_candidate_memory"."tenant_id"
       AND a."workspace_id"="source_candidate_memory"."workspace_id"
-      AND a."source_binding_id"="source_candidate_memory"."source_binding_id" AND a."provider_key"="source_candidate_memory"."provider_key"))
-  WITH CHECK (current_user='social_monitor_public_schema_owner' OR EXISTS (
+      AND a."source_binding_id"="source_candidate_memory"."source_binding_id" AND a."provider_key"="source_candidate_memory"."provider_key") END)
+  WITH CHECK (CASE WHEN current_user='social_monitor_public_schema_owner' THEN true ELSE
+    public.source_active_admission_matches("tenant_id","workspace_id","source_binding_id",NULL) AND EXISTS (
     SELECT 1 FROM "source_scan_admissions" a WHERE a."tenant_id"="source_candidate_memory"."tenant_id"
       AND a."workspace_id"="source_candidate_memory"."workspace_id"
-      AND a."source_binding_id"="source_candidate_memory"."source_binding_id" AND a."provider_key"="source_candidate_memory"."provider_key"));
+      AND a."source_binding_id"="source_candidate_memory"."source_binding_id" AND a."provider_key"="source_candidate_memory"."provider_key") END);
 
 -- No source role receives EXECUTE. A separately provisioned maintenance
 -- principal may only remove bounded expired rows and cannot read payloads.
