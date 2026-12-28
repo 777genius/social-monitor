@@ -105,8 +105,12 @@ replay with added or missing observations. Database triggers prevent inserts aft
 the batch is sealed, serialize sealing with concurrent inserts for that batch,
 and check the declared count. Sealing requires READ COMMITTED so that a stale
 repeatable-read snapshot cannot hide a concurrent committed insert. The seal does not prove that the provider returned complete data or that a direct
-writer supplied an accurate digest before sealing: the future materializer must
-verify the actual batch before using it. No cursor or conversation-unit completeness is captured. Both SQL functions use a test-cluster superuser owner and are unsuitable
+writer supplied an accurate digest before sealing. An experimental reader now
+loads a repeatable-read snapshot and checks the seal, count, digest, row identity,
+timestamp and sanitized payload before returning observations. It runs only in
+the disposable test under an existing source role; a separately authorized
+materializer and its production privileges are not implemented. No cursor or
+conversation-unit completeness is captured. Both SQL functions use a test-cluster superuser owner and are unsuitable
 for production deployment.
 
 `postgres-materializer-prototype.sql` adds a **test-only** materialization

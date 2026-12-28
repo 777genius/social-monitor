@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto';
 import { withPrismaWriteRetry } from '@social-monitor/platform-persistence';
 import type { IdGenerator } from '@social-monitor/shared-kernel';
 
 import type { SourceObservationInboxEntry, SourceObservationInboxPort, StageSourceObservationsCommand } from '../../../ports';
+import { observationBatchDigest, stableObservationJson } from './source-observation-batch-integrity';
 
 type InboxKey = Pick<StageSourceObservationsCommand, 'tenantId' | 'workspaceId' | 'sourceBindingId' | 'scanJobId' | 'providerKey'>;
 type InboxRow = InboxKey & { readonly id: string; readonly externalId: string; readonly observedAt: Date;
@@ -31,7 +31,7 @@ export class PrismaSourceObservationInbox implements SourceObservationInboxPort 
     for (const entry of command.observations) {
       if (!entry.externalId.trim()) throw new Error('Invalid source observation identity');
       const previous = byId.get(entry.externalId);
-      if (previous !== undefined && stableJson(previous) !== stableJson(entry)) throw new Error('Conflicting source observation replay');
+      if (previous !== undefined && stableObservationJson(previous) !== stableObservationJson(entry)) throw new Error('Conflicting source observation replay');
       byId.set(entry.externalId, entry);
     }
     const key: InboxKey = { tenantId: command.tenantId, workspaceId: command.workspaceId,
@@ -40,8 +40,7 @@ export class PrismaSourceObservationInbox implements SourceObservationInboxPort 
     if (typeof client.$transaction !== 'function') throw new Error('Source observation inbox requires a transaction');
     const rows: InboxRow[] = [...byId].map(([externalId, payload]) => ({ ...key, id: this.ids.generate(),
       externalId, observedAt: command.observedAt, payload }));
-    const payloadDigest = createHash('sha256').update(stableJson([...byId.entries()]
-      .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))).digest('hex');
+    const payloadDigest = observationBatchDigest([...byId.entries()]);
     const batch: BatchRow = { ...key, id: this.ids.generate(), observedAt: command.observedAt,
       itemCount: byId.size, payloadDigest };
     await withPrismaWriteRetry(() => client.$transaction!(async (transaction) => {
@@ -60,7 +59,7 @@ export class PrismaSourceObservationInbox implements SourceObservationInboxPort 
       if (persisted.length !== byId.size || persisted.some((record) => {
         const expected = byId.get(record.externalId);
         return expected === undefined || record.observedAt.getTime() !== command.observedAt.getTime() ||
-          stableJson(record.payload) !== stableJson(expected);
+          stableObservationJson(record.payload) !== stableObservationJson(expected);
       })) throw new Error('Conflicting source observation replay');
       if (created.count === 1) {
         const sealed = await transaction.sourceObservationBatch.updateMany({ where: { ...key, sealed: false }, data: { sealed: true } });
@@ -69,15 +68,3 @@ export class PrismaSourceObservationInbox implements SourceObservationInboxPort 
     }, { isolationLevel: 'ReadCommitted' }));
   }
 }
-
-const stableJson = (value: unknown): string => JSON.stringify(canonical(value));
-const canonical = (value: unknown): unknown => {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (Array.isArray(value)) return value.map(canonical);
-  if (typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype) {
-    return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-      .map(([key, nested]) => [key, canonical(nested)]));
-  }
-  throw new Error('Invalid source observation payload');
-};

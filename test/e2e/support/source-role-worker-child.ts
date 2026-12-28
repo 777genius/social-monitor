@@ -4,6 +4,7 @@ import { Client } from 'pg';
 import { CryptoIdGenerator, tenantId, workspaceId } from '@social-monitor/shared-kernel';
 import { runWithTenantDatabaseAccess } from '@social-monitor/platform-persistence';
 import { PrismaSourceObservationInbox } from '../../../libs/ingestion/adapters/persistence/prisma/prisma-source-observation-inbox';
+import { PrismaSourceObservationBatchReader } from '../../../libs/ingestion/adapters/persistence/prisma/prisma-source-observation-batch-reader';
 import { stageSourceObservations } from '../../../libs/ingestion/features/execute-scan/stage-source-observations';
 
 import { ArticleContentSourceItemEnrichmentAdapter } from '../../../apps/ingestion-worker/src/article-content-enrichment.module';
@@ -80,7 +81,9 @@ const run = async (): Promise<void> => {
       try { await runWithTenantDatabaseAccess(scope, () => stageSourceObservations(inbox, { ...command, items: [{
         externalId: 'synthetic', canonicalUrl: 'https://example.test/', title: '', body: '', publishedAt: new Date('2026-12-01T00:00:00Z'),
       }] })); } catch { changedRejected = true; }
-      process.send!({ kind: 'empty-staged', changedRejected });
+      const verified = await runWithTenantDatabaseAccess(scope, () => new PrismaSourceObservationBatchReader(
+        moduleRef.get<unknown>(INGESTION_WORKER_PRISMA_CLIENT)).read(command));
+      process.send!({ kind: 'empty-staged', changedRejected, verifiedCount: verified.length });
       return;
     }
     if (fixture.mode === 'stage') {
@@ -107,7 +110,8 @@ const run = async (): Promise<void> => {
       try { await runWithTenantDatabaseAccess(scope, () => stageSourceObservations(inbox, { ...command, items: [
         item, { ...item, externalId: 'must-not-append' },
       ] })); } catch { supersetRejected = true; }
-      process.send!({ kind: 'staged', mismatchRejected, subsetRejected, supersetRejected });
+      const verified = await runWithTenantDatabaseAccess(scope, () => new PrismaSourceObservationBatchReader(client).read(command));
+      process.send!({ kind: 'staged', mismatchRejected, subsetRejected, supersetRejected, verifiedCount: verified.length });
       return;
     }
     if (fixture.mode === 'hold-after-projection') {

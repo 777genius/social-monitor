@@ -6,7 +6,7 @@ import { checkObservationSealRace } from './source-observation-seal-race';
 
 type Source = { binding: string; policy: string; role: 'source_worker_fixture_a' | 'source_worker_fixture_b' };
 type Fixture = { tenant: string; workspace: string; interest: string; a: Source; b: Source };
-type Message = { kind: 'held' | 'projected-and-held' | 'rejected' | 'succeeded' | 'staged' | 'empty-staged'; leaseHeld?: boolean; fetched?: number; projected?: number; mismatchRejected?: boolean; subsetRejected?: boolean; supersetRejected?: boolean; changedRejected?: boolean };
+type Message = { kind: 'held' | 'projected-and-held' | 'rejected' | 'succeeded' | 'staged' | 'empty-staged'; leaseHeld?: boolean; fetched?: number; projected?: number; mismatchRejected?: boolean; subsetRejected?: boolean; supersetRejected?: boolean; changedRejected?: boolean; verifiedCount?: number };
 
 /** Caller has already established that admin is connected to its private synthetic cluster. */
 export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: string, fixture: Fixture): Promise<void> => {
@@ -144,7 +144,7 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
         [randomUUID(), fixture.tenant, fixture.workspace, fixture.a.binding, a.job, 'fake-source',
           'same-synthetic-item', new Date('2026-12-01T00:00:01Z'), { title: 'A uncommitted' }]);
         const stager = start(fixture.b, 'stage', b.job);
-        expect(await stager.receive()).toEqual({ kind: 'staged', mismatchRejected: true, subsetRejected: true, supersetRejected: true });
+        expect(await stager.receive()).toEqual({ kind: 'staged', mismatchRejected: true, subsetRejected: true, supersetRejected: true, verifiedCount: 1 });
         expect(await stager.exited).toBe(0);
         const persisted = await admin.query('SELECT source_binding_id,external_id,payload FROM source_observation_inbox '
           + 'WHERE tenant_id=$1 AND scan_job_id=$2', [fixture.tenant, b.job]);
@@ -185,7 +185,7 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
       await checkObservationSealRace(admin, databaseUrl, { tenant: fixture.tenant, workspace: fixture.workspace,
         binding: fixture.a.binding, job: a.job, role: fixture.a.role });
       const empty = start(fixture.a, 'stage-empty', a.job);
-      expect(await empty.receive()).toEqual({ kind: 'empty-staged', changedRejected: true });
+      expect(await empty.receive()).toEqual({ kind: 'empty-staged', changedRejected: true, verifiedCount: 0 });
       expect(await empty.exited).toBe(0);
       expect((await admin.query('SELECT item_count FROM source_observation_batches WHERE scan_job_id=$1', [a.job])).rows)
         .toEqual([{ item_count: 0 }]);
