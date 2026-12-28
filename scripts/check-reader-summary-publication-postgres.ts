@@ -42,6 +42,7 @@ import { assertReaderSummaryWeeklyDailyCertificationBackfillPostgresContract } f
 import { assertReaderSummaryWeeklyCertificationSealPostgresContract } from "./lib/reader-summary-weekly-certification-seal-postgres-contract";
 import { assertReaderSummaryWeeklyAtomicPublicationPostgresContract } from "./lib/reader-summary-weekly-atomic-publication-postgres-contract";
 import { assertReaderSummaryWeeklyProjectionPostgresContract } from "./lib/reader-summary-weekly-projection-postgres-contract";
+import { seedVerifiedGitHubScanFixture } from "./lib/reader-summary-weekly-publication-fixture-scan-seed";
 import { assertReaderSummaryWeeklyReviewManifestPostgresContract } from "./lib/reader-summary-weekly-review-manifest-postgres-contract";
 import {
   assertReaderSummaryWeeklyProductionPostgresContract,
@@ -373,6 +374,7 @@ export const runReaderSummaryPublicationPostgresContract = async (
               concurrentRuntimeClient: second,
               runtimeClient: first,
               runtimeRole,
+              seedScan: (scan) => seedVerifiedGitHubScanFixture(first, { adminDatabaseUrl, databaseName }, scan),
             });
           }
           return;

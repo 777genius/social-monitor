@@ -49,9 +49,10 @@ several distinct authorities:
 | Source worker | Write its own attempt and terminal outcome under its active source admission; it must not acquire any control-plane authority. |
 
 The PostgreSQL 18 weekly-publication CI failure is one concrete example: its
-fixture inserts a completed scan through the tenant runtime without an admission
-or matching policy. The candidate denies that write. Seeding that fixture with
-a privileged test-only connection would not restore production behavior: the
+fixture used to insert a completed scan through the tenant runtime without an
+admission or matching policy. The candidate denies that write. The fixture now
+uses a separate, bounded test-only connection to seed a matching policy and job;
+publication still runs as runtime. This does not restore production behavior: the
 weekly publication owner reads historical jobs, and production recovery locks
 and joins historical jobs and attempts after their admissions have ended. The
 recovery connection principal comes from its configured database URL; it must

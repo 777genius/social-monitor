@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
+import type { VerifiedGitHubScanFixture } from "./reader-summary-weekly-publication-fixture-scan-seed";
 
 import { buildReaderSummaryGitHubProjectionCollectionTelemetry } from "../../libs/summary/domain/policies/reader-summary-github-projection-audit";
 
@@ -9,6 +10,7 @@ type FixtureParams = {
   readonly workspaceId: string;
   readonly startedAt: string;
   readonly endedAt: string;
+  readonly seedScan?: (fixture: VerifiedGitHubScanFixture) => Promise<void>;
 };
 
 type FixtureAuthority = {
@@ -67,24 +69,26 @@ export const createVerifiedReaderSummaryGitHubFixtureAuthority = async (
     [sourceBindingId, params.tenantId, params.workspaceId, interestId,
       sourceCatalogEntryId, params.startedAt],
   );
-  await params.client.query(
-    `INSERT INTO scan_jobs (
-       id, tenant_id, workspace_id, source_binding_id, scan_policy_id,
-       status, idempotency_key, requested_at, completed_at, execution_metadata,
-       created_at, updated_at
-     ) VALUES (
-       $1, $2, $3, $4, $5, 'SUCCEEDED', $6, $7, $8, $9::jsonb, $7, $8
-     )`,
-    [scanJobId, params.tenantId, params.workspaceId, sourceBindingId,
-      randomUUID(), `publication-github-scan:${scanJobId}`, fetchStartedAt,
-      observedAt, JSON.stringify({
-        providerKey: "github-trending-page",
-        status: "succeeded",
-        acceptedItemCount: 10,
-        targetPublishedWindowStartedAt: params.startedAt,
-        targetPublishedWindowEndedAt: params.endedAt,
-      })],
-  );
+  const scanPolicyId = randomUUID();
+  const scanFixture: VerifiedGitHubScanFixture = {
+    tenantId: params.tenantId, workspaceId: params.workspaceId, sourceBindingId, scanJobId,
+    scanPolicyId, requestedAt: fetchStartedAt, completedAt: observedAt,
+    executionMetadata: { providerKey: "github-trending-page", status: "succeeded", acceptedItemCount: 10,
+      targetPublishedWindowStartedAt: params.startedAt, targetPublishedWindowEndedAt: params.endedAt },
+  };
+  if (params.seedScan) {
+    await params.seedScan(scanFixture);
+  } else {
+    await params.client.query(
+      `INSERT INTO scan_jobs (
+         id, tenant_id, workspace_id, source_binding_id, scan_policy_id,
+         status, idempotency_key, requested_at, completed_at, execution_metadata,
+         created_at, updated_at
+       ) VALUES ($1,$2,$3,$4,$5,'SUCCEEDED',$6,$7,$8,$9::jsonb,$7,$8)`,
+      [scanJobId, params.tenantId, params.workspaceId, sourceBindingId, scanPolicyId,
+        `publication-github-scan:${scanJobId}`, fetchStartedAt, observedAt, JSON.stringify(scanFixture.executionMetadata)],
+    );
+  }
   const bindings: Readonly<Record<string, unknown>>[] = [];
   const citations: Readonly<Record<string, unknown>>[] = [];
   const selectedPosts: Readonly<Record<string, unknown>>[] = [];

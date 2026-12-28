@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { assertReaderSummaryWeeklyGatewayPostgresContract } from "./reader-summary-weekly-gateway-postgres-contract";
 
 import type { PoolClient } from "pg";
+import type { VerifiedGitHubScanFixture } from "./reader-summary-weekly-publication-fixture-scan-seed";
 
 import {
   buildReaderSummaryWeeklyReviewManifestPersistencePayload,
@@ -79,6 +80,7 @@ type ManifestContractParams = Readonly<{
   concurrentRuntimeClient: PoolClient;
   runtimeClient: PoolClient;
   runtimeRole: string;
+  seedScan: (fixture: VerifiedGitHubScanFixture) => Promise<void>;
 }>;
 
 type MutablePayload = Record<string, unknown>;
@@ -108,7 +110,7 @@ export const assertReaderSummaryWeeklyReviewManifestPostgresContract = async (
   params: ManifestContractParams,
 ): Promise<void> => {
   await assertCatalogContract(params);
-  const authority = await createHistoricalAuthority(params.runtimeClient);
+  const authority = await createHistoricalAuthority(params.runtimeClient, params.seedScan);
   const candidate = evolutionCandidate(authority);
   const validSelection = evolutionSelection(candidate);
   const manifest = createManifest(authority, [validSelection]);
@@ -520,6 +522,7 @@ COMMIT;`;
 
 const createHistoricalAuthority = async (
   client: PoolClient,
+  seedScan: (fixture: VerifiedGitHubScanFixture) => Promise<void>,
 ): Promise<ReaderSummaryWeeklyReviewAuthority> => {
   for (const date of historicalWeekDates) {
     const fixture = await createReaderSummaryPublicationRunningFixture(
@@ -532,6 +535,7 @@ const createHistoricalAuthority = async (
             ? "historical_unavailable"
             : "verified",
       },
+      seedScan,
     );
     const outcome = await publish(client, readerSummaryPublicationDbOwnedRequest(fixture));
     assert(outcome === "published", `historical fixture ${date} must publish`);
