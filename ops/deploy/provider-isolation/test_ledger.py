@@ -5,7 +5,9 @@ import multiprocessing
 import os
 from pathlib import Path
 import tempfile
+import threading
 import unittest
+from unittest.mock import patch
 import uuid
 
 from ledger import Authority, Refused, Scope, SourceAttemptLedger
@@ -152,6 +154,39 @@ class IsolationLedgerTests(unittest.TestCase):
             pass
         with self.assertRaisesRegex(Refused, 'ledger-existing-uninitialized'):
             SourceAttemptLedger(self.root, owner_uid=os.geteuid())
+
+    def test_concurrent_open_rejects_ledger_before_first_initialization_commits(self):
+        root = self.root / 'first-open'
+        root.mkdir(mode=0o700)
+        created = threading.Event()
+        resume = threading.Event()
+        real_open = os.open
+
+        def pause_creator(path, flags, *args):
+            fd = real_open(path, flags, *args)
+            if str(path) == str(root / 'source-attempts.sqlite') and flags & os.O_EXCL:
+                created.set()
+                if not resume.wait(30):
+                    os.close(fd)
+                    raise RuntimeError('synthetic first-open barrier timed out')
+            return fd
+
+        def initialize():
+            ledger = SourceAttemptLedger(root, owner_uid=os.geteuid())
+            try:
+                return ledger.all_validated()
+            finally:
+                ledger.close()
+
+        with patch('ledger.os.open', side_effect=pause_creator), ThreadPoolExecutor(max_workers=1) as pool:
+            first = pool.submit(initialize)
+            try:
+                self.assertTrue(created.wait(10))
+                with self.assertRaisesRegex(Refused, 'ledger-existing-uninitialized'):
+                    SourceAttemptLedger(root, owner_uid=os.geteuid())
+            finally:
+                resume.set()
+            self.assertEqual(first.result(timeout=10), [])
 
     def test_same_scope_race_has_one_durable_intent(self):
         def claim(_):

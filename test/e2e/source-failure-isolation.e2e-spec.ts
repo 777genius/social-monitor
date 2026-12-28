@@ -275,6 +275,7 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       let releaseOld!: () => void;
       let markOldStarted!: () => void;
       let markNewStarted!: () => void;
+      let oldReleased = false, newStartedWhileHeld = false;
       const oldStarted = new Promise<void>((resolve) => { markOldStarted = resolve; });
       const newStarted = new Promise<void>((resolve) => { markNewStarted = resolve; });
       const holdOld = new Promise<void>((resolve) => { releaseOld = resolve; });
@@ -285,13 +286,17 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
           await holdOld;
           return { items: [], warnings: [], nextCursor: 'race-old-cursor' };
         }
-        if (input.scanJobId === newJob) markNewStarted();
+        if (input.scanJobId === newJob) {
+          newStartedWhileHeld = !oldReleased;
+          markNewStarted();
+        }
         return { items: [], warnings: [], nextCursor: input.scanJobId === newJob || input.scanJobId === retryJob
           ? 'race-new-cursor' : 'independent-cursor' };
       });
       const older = handler.handle(command(laterBinding, oldJob, laterPolicy)).then(
         () => ({ status: 'succeeded' as const }), (error: unknown) => ({ status: 'rejected' as const, error }),
       );
+      let newer: Promise<{ status: 'succeeded' } | { status: 'rejected'; error: unknown }> | undefined;
       try {
         const oldStart = await Promise.race([oldStarted.then(() => 'started' as const), older]);
         if (oldStart !== 'started') {
@@ -299,21 +304,30 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
             { cause: oldStart.status === 'rejected' ? oldStart.error : undefined });
         }
         await handler.handle(command(healthyBinding, independentJob, healthyPolicy));
-        const newer = handler.handle(command(laterBinding, newJob, laterPolicy)).then(
-          () => ({ status: 'succeeded' as const }), () => ({ status: 'rejected' as const }),
+        newer = handler.handle(command(laterBinding, newJob, laterPolicy)).then(
+          () => ({ status: 'succeeded' as const }), (error: unknown) => ({ status: 'rejected' as const, error }),
         );
         const overlap = await Promise.race([
           newStarted.then(() => 'started' as const), newer.then(() => 'settled' as const),
           new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 500)),
         ]);
-        if (overlap === 'started') await newer;
+        // Never wait for the second scan while deliberately holding the first:
+        // a broken fence may have admitted it and then blocked on its writes.
+        oldReleased = true;
         releaseOld();
-        await older;
-        if ((await newer).status === 'rejected') {
+        expect((await older).status).toBe('succeeded');
+        const newerResult = await newer;
+        expect(overlap).not.toBe('started');
+        expect(newStartedWhileHeld).toBe(false);
+        if (newerResult.status === 'rejected') {
+          expect(newerResult.error).toMatchObject({ message: 'Scan job is already leased' });
           await handler.handle(command(laterBinding, retryJob, laterPolicy));
         }
       } finally {
+        oldReleased = true;
         releaseOld();
+        await older;
+        if (newer !== undefined) await newer;
       }
       const raceCursors = await client.query(
         'SELECT source_binding_id,cursor_payload FROM cursor_checkpoints WHERE tenant_id=$1 AND source_binding_id IN ($2,$3)',
