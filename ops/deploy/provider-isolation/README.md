@@ -208,6 +208,20 @@ lossless production content revisions, real deduplication, retry classification,
 cursor recovery, role provisioning, privileges and retention remain unresolved.
 The synthetic materializer role and superuser-owned functions are not deployable.
 
+## Scan cursor admission
+
+A worker scan supplies its durable source admission when saving its cursor. The
+Prisma writer locks that exact admission in the same statement as the cursor
+upsert, and fails if the source, job, provider or admission does not match. In a
+disposable PostgreSQL test, revoking A's admission makes its waiting cursor write
+fail while B writes independently. A second test pauses a real scoped worker
+at cursor persistence, removes its synthetic admission, and verifies that the
+worker cannot advance its cursor while another source succeeds. The admission intentionally does not expire and requires
+separate verified recovery. Untagged legacy/maintenance writes still bypass this
+application-level guard, and source-item, feed and other writes are not fenced
+by it. Old writers, process authority, grants and production cutover therefore
+remain unresolved; do not treat this as a complete writer fence.
+
 ## Retry claim acquisition and renewal
 
 Retry acquisition uses one atomic `FOR UPDATE SKIP LOCKED` statement, with a

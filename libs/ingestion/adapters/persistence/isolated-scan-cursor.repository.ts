@@ -23,7 +23,9 @@ export class IsolatedScanCursorRepository implements ScanCursorRepositoryPort {
     if (typeof command.cursor !== "string" || !Number.isFinite(command.committedAt?.getTime())) {
       throw new Error("Invalid isolated scan cursor value");
     }
-    this.cursor = { ...command, committedAt: new Date(command.committedAt) };
+    const { scan, ...record } = command;
+    void scan;
+    this.cursor = { ...record, committedAt: new Date(command.committedAt) };
   }
 
   async findBySourceBinding(query: FindScanCursorQuery): Promise<ScanCursorRecord | null> {

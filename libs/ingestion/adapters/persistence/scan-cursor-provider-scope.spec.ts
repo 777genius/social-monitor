@@ -10,6 +10,25 @@ describe('scan cursor provider scope', () => {
     expect(cursorFromPrisma({ id: 'id', tenantId: 'tenant', workspaceId: 'workspace', sourceBindingId: 'binding',
       providerKey: null, cursorPayload: { cursor: 'synthetic-legacy' }, updatedAt: new Date() })).toBeNull();
   });
+  it('fails closed when a worker cursor has no valid admission', async () => {
+    const delegate = { upsert: jest.fn(), findFirst: jest.fn() };
+    const queryRaw = jest.fn(async () => []);
+    const prisma = new PrismaScanCursorRepository({ cursorCheckpoint: delegate, $queryRaw: queryRaw } as unknown as PrismaIngestionClient,
+      { generate: () => 'fixture' });
+    const scope = { tenantId: tenantId('tenant'), workspaceId: workspaceId('workspace'), sourceBindingId: 'binding',
+      providerKey: 'fake-source', cursor: 'synthetic', committedAt: new Date() };
+    await expect(prisma.save({ ...scope, scan: { scanJobId: 'job' } })).rejects.toThrow('Scan cursor admission unavailable');
+    expect(queryRaw).not.toHaveBeenCalled();
+    await expect(prisma.save({ ...scope, scan: { scanJobId: 'job', admissionId: 'stale' } }))
+      .rejects.toThrow('Scan cursor admission unavailable');
+    expect(delegate.upsert).not.toHaveBeenCalled();
+  });
+  it('does not return the transient scan admission from memory', async () => {
+    const memory = new InMemoryScanCursorRepository();
+    const scope = { tenantId: tenantId('tenant'), workspaceId: workspaceId('workspace'), sourceBindingId: 'binding', providerKey: 'fake-source' };
+    await memory.save({ ...scope, cursor: 'synthetic', committedAt: new Date(), scan: { scanJobId: 'job', admissionId: 'admission' } });
+    expect(await memory.findBySourceBinding(scope)).not.toHaveProperty('scan');
+  });
   it.each([undefined, '', ' provider '])('rejects invalid provider identity before persistence: %j', async (providerKey) => {
     const delegate = { findFirst: jest.fn(), upsert: jest.fn() };
     const prisma = new PrismaScanCursorRepository({ cursorCheckpoint: delegate } as unknown as PrismaIngestionClient,

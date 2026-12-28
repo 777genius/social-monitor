@@ -5,7 +5,9 @@ export class InMemoryScanCursorRepository implements ScanCursorRepositoryPort {
   private readonly cursors = new Map<string, ScanCursorRecord>();
 
   async save(command: SaveScanCursorCommand): Promise<void> {
-    this.cursors.set(this.key(command), command);
+    const { scan, ...record } = command;
+    void scan;
+    this.cursors.set(this.key(record), record);
   }
 
   async findBySourceBinding(query: FindScanCursorQuery): Promise<ScanCursorRecord | null> {

@@ -218,6 +218,7 @@ export async function collectAndProjectScan(
       providerKey: sourceBinding.providerKey,
       cursor: fetched.nextCursor,
       committedAt: deps.clock.now(),
+      scan: { scanJobId: lease.scanJobId, admissionId: lease.sourceAdmissionId },
     });
   }
   const candidateMemoryWriteWarning =

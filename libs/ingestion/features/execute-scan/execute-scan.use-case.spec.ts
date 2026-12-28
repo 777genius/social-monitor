@@ -101,6 +101,7 @@ describe("ExecuteScanUseCase", () => {
       expect.objectContaining({
         sourceBindingId: "source-binding-1",
         cursor: "cursor-after-scan",
+        scan: expect.objectContaining({ scanJobId: "scan-job-1" }),
         committedAt: new Date("2026-06-05T12:00:00.000Z"),
       }),
     ]);

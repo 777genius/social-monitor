@@ -6,7 +6,7 @@ import { tenantId, workspaceId } from '@social-monitor/shared-kernel';
 
 import { ArticleContentSourceItemEnrichmentAdapter } from '../../apps/ingestion-worker/src/article-content-enrichment.module';
 import { IngestionWorkerModule } from '../../apps/ingestion-worker/src/ingestion-worker.module';
-import { INGESTION_FEED_PROJECTION, INGESTION_SCAN_FAILURE_QUEUE, INGESTION_SCAN_LEASE, INGESTION_WORKER_PRISMA_CLIENT } from '../../apps/ingestion-worker/src/ingestion-worker-provider-tokens';
+import { INGESTION_FEED_PROJECTION, INGESTION_SCAN_CURSOR_REPOSITORY, INGESTION_SCAN_FAILURE_QUEUE, INGESTION_SCAN_LEASE, INGESTION_WORKER_PRISMA_CLIENT } from '../../apps/ingestion-worker/src/ingestion-worker-provider-tokens';
 import { InMemoryFeedItemReadRepository } from '../../libs/feed/adapters/persistence/in-memory-feed-item-read.repository';
 import { InMemoryScanAttemptRepository } from '../../libs/ingestion/adapters/persistence/in-memory-scan-attempt.repository';
 import { InMemoryScanCursorRepository } from '../../libs/ingestion/adapters/persistence/in-memory-scan-cursor.repository';
@@ -22,7 +22,8 @@ import { checkRetryRenewalIsolation } from './support/retry-renewal-isolation';
 import { checkRetryClaimIsolation } from './support/retry-claim-isolation';
 import { checkExpiredRetryLock } from './support/retry-expired-lock-isolation';
 import { checkRetryPreflightIsolation } from './support/retry-preflight-isolation';
-import type { ScanFailureQueuePort, ScanRetryQueuePort } from '../../libs/ingestion/ports';
+import { checkCursorAdmissionIsolation } from './support/cursor-admission-isolation';
+import type { ScanCursorRepositoryPort, ScanFailureQueuePort, ScanRetryQueuePort } from '../../libs/ingestion/ports';
 import { checkScopedWorkerProcesses } from './support/source-role-worker-race';
 import type { PrismaSourceCandidateMemoryClient } from '../../libs/ingestion/adapters/persistence/prisma/prisma-ingestion-client';
 
@@ -298,6 +299,9 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
         { provider_key: 'provider-a', cursor_payload: { cursor: 'provider-a-3' } },
         { provider_key: 'provider-b', cursor_payload: { cursor: 'provider-b-2' } },
       ]));
+      await checkCursorAdmissionIsolation(client, moduleRef.get<ScanLeasePort>(INGESTION_SCAN_LEASE),
+        moduleRef.get<ScanCursorRepositoryPort>(INGESTION_SCAN_CURSOR_REPOSITORY),
+        { tenant, workspace, a: healthyBinding, b: cursorBinding });
       // If the ordinary job lease disappears, release must roll back rather
       // than silently delete the still-authoritative source admission.
       const sourceScope = { tenantId: tenantId(tenant), workspaceId: workspaceId(workspace) };
@@ -348,5 +352,5 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       }
       await client.end();
     }
-  }, 75_000);
+  }, 80_000);
 });

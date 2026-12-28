@@ -9,7 +9,7 @@ import type { StagedProjectionProgress } from '../../../apps/ingestion-worker/sr
 
 type Source = { binding: string; policy: string; role: 'source_worker_fixture_a' | 'source_worker_fixture_b' };
 type Fixture = { tenant: string; workspace: string; interest: string; a: Source; b: Source };
-type Message = { kind: 'held' | 'projected-and-held' | 'rejected' | 'succeeded' | 'staged' | 'empty-staged' | 'read-staged' | 'worker-staged' | 'projected-stage' | 'project-stage-failed' | 'progress' | 'progress-failed'; leaseHeld?: boolean; fetched?: number; projected?: number; mismatchRejected?: boolean; subsetRejected?: boolean; supersetRejected?: boolean; contextRejected?: boolean; evidenceRejected?: boolean; changedRejected?: boolean; verifiedCount?: number; feedItemId?: string; lockTimeout?: boolean; before?: StagedProjectionProgress; after?: StagedProjectionProgress; progress?: StagedProjectionProgress; cursorRecovered?: boolean };
+type Message = { kind: 'held' | 'cursor-held' | 'projected-and-held' | 'rejected' | 'succeeded' | 'staged' | 'empty-staged' | 'read-staged' | 'worker-staged' | 'projected-stage' | 'project-stage-failed' | 'progress' | 'progress-failed'; leaseHeld?: boolean; fetched?: number; projected?: number; mismatchRejected?: boolean; subsetRejected?: boolean; supersetRejected?: boolean; contextRejected?: boolean; evidenceRejected?: boolean; changedRejected?: boolean; verifiedCount?: number; feedItemId?: string; lockTimeout?: boolean; before?: StagedProjectionProgress; after?: StagedProjectionProgress; progress?: StagedProjectionProgress; cursorRecovered?: boolean };
 
 /** Caller has already established that admin is connected to its private synthetic cluster. */
 export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: string, fixture: Fixture): Promise<void> => {
@@ -43,7 +43,7 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     await admin.query('UPDATE source_scan_role_scopes SET active=true WHERE role_name=$1', [projector]);
   }
   const children: ChildProcess[] = [];
-  const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' | 'project-conflict' | 'project-progress', existingJob?: string) => {
+  const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'hold-before-cursor' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' | 'project-conflict' | 'project-progress', existingJob?: string) => {
     const job = existingJob ?? randomUUID();
     const child = spawn(process.execPath, ['-r', 'ts-node/register', '-r', 'tsconfig-paths/register',
       'test/e2e/support/source-role-worker-child.ts'], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], env: {
@@ -458,6 +458,25 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     stagedA.child.send('resume');
     expect(await stagedA.receive()).toMatchObject({ kind: 'succeeded', fetched: 2 });
     expect(await stagedA.exited).toBe(0);
+
+    // Simulate an unsafe revocation while a real scoped worker is paused at
+    // cursor persistence. The old writer must not advance its checkpoint.
+    const priorGuarded = await admin.query('SELECT updated_at FROM cursor_checkpoints '
+      + "WHERE tenant_id=$1 AND source_binding_id=$2 AND provider_key='fake-source'", [fixture.tenant, fixture.a.binding]);
+    const guarded = start(fixture.a, 'hold-before-cursor');
+    expect(await guarded.receive()).toEqual({ kind: 'cursor-held' });
+    await admin.query('DELETE FROM source_scan_admissions WHERE tenant_id=$1 AND source_binding_id=$2 AND scan_job_id=$3',
+      [fixture.tenant, fixture.a.binding, guarded.job]);
+    const otherDuringRevocation = start(fixture.b, 'run');
+    expect(await otherDuringRevocation.receive()).toMatchObject({ kind: 'succeeded', fetched: 1 });
+    expect(await otherDuringRevocation.exited).toBe(0);
+    guarded.child.send('resume');
+    expect(await guarded.receive()).toEqual({ kind: 'rejected', leaseHeld: false });
+    expect(await guarded.exited).toBe(0);
+    expect((await admin.query('SELECT updated_at FROM cursor_checkpoints '
+      + "WHERE tenant_id=$1 AND source_binding_id=$2 AND provider_key='fake-source'", [fixture.tenant, fixture.a.binding])).rows)
+      .toEqual(priorGuarded.rows);
+    await admin.query('DELETE FROM scan_leases WHERE tenant_id=$1 AND scan_job_id=$2', [fixture.tenant, guarded.job]);
 
     // Kill A after real source and feed writes commit but before its cursor is
     // advanced. Preserve its admission; it is not safe to infer no effects.

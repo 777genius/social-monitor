@@ -13,13 +13,13 @@ import { ExperimentalStagedItemProjector } from '../../../apps/ingestion-worker/
 import { ExperimentalStagedCursorReader } from '../../../apps/ingestion-worker/src/adapters/feed/experimental-staged-cursor-reader';
 import { AesGcmStagedCursorProtector } from '../../../libs/ingestion/adapters/security/aes-gcm-staged-cursor-protector';
 import { ExperimentalStagedProjectionProgress } from '../../../apps/ingestion-worker/src/adapters/feed/experimental-staged-projection-progress';
-import { INGESTION_EXPERIMENTAL_SOURCE_OBSERVATION_INBOX, INGESTION_FEED_PROJECTION, INGESTION_WORKER_PRISMA_CLIENT } from '../../../apps/ingestion-worker/src/ingestion-worker-provider-tokens';
+import { INGESTION_EXPERIMENTAL_SOURCE_OBSERVATION_INBOX, INGESTION_FEED_PROJECTION, INGESTION_SCAN_CURSOR_REPOSITORY, INGESTION_WORKER_PRISMA_CLIENT } from '../../../apps/ingestion-worker/src/ingestion-worker-provider-tokens';
 import { RegistrySourceFetcherAdapter } from '../../../libs/ingestion/adapters/source/registry-source-fetcher.adapter';
 import { ExecuteScanCommandHandler } from '../../../libs/ingestion/interfaces/queue/execute-scan-command.handler';
-import { SourceFetchError, noopSourceItemEnrichment, type FeedProjectionPort, type SourceFetcherPort, type SourceObservationInboxPort } from '../../../libs/ingestion/ports';
+import { SourceFetchError, noopSourceItemEnrichment, type FeedProjectionPort, type ScanCursorRepositoryPort, type SourceFetcherPort, type SourceObservationInboxPort } from '../../../libs/ingestion/ports';
 
 type Fixture = { tenant: string; workspace: string; interest: string; binding: string; policy: string; job: string;
-  role: 'source_worker_fixture_a' | 'source_worker_fixture_b' | 'source_projector_fixture_a' | 'source_projector_fixture_b'; mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' | 'project-conflict' | 'project-progress' };
+  role: 'source_worker_fixture_a' | 'source_worker_fixture_b' | 'source_projector_fixture_a' | 'source_projector_fixture_b'; mode: 'hold' | 'hold-after-projection' | 'hold-before-cursor' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' | 'project-conflict' | 'project-progress' };
 const run = async (): Promise<void> => {
   const input = process.env.SOURCE_ISOLATION_TEST_DATABASE_URL;
   const root = process.env.SOURCE_ISOLATION_TEST_PG_ROOT;
@@ -30,7 +30,7 @@ const run = async (): Promise<void> => {
   if (Object.keys(fixture).sort().join(',') !== 'binding,interest,job,mode,policy,role,tenant,workspace' ||
       ![fixture.tenant, fixture.workspace, fixture.interest, fixture.binding, fixture.policy, fixture.job].every((v) => uuid.test(v)) ||
       !['source_worker_fixture_a', 'source_worker_fixture_b', 'source_projector_fixture_a', 'source_projector_fixture_b'].includes(fixture.role) ||
-      !['hold', 'hold-after-projection', 'run', 'fail', 'stage', 'stage-empty', 'read-staged', 'stage-run', 'project-shared', 'project-independent', 'project-conflict', 'project-progress'].includes(fixture.mode)) throw new Error('Invalid synthetic worker scope');
+      !['hold', 'hold-after-projection', 'hold-before-cursor', 'run', 'fail', 'stage', 'stage-empty', 'read-staged', 'stage-run', 'project-shared', 'project-independent', 'project-conflict', 'project-progress'].includes(fixture.mode)) throw new Error('Invalid synthetic worker scope');
   if (fixture.mode.startsWith('project-') !== fixture.role.startsWith('source_projector_')) {
     throw new Error('Invalid synthetic worker purpose');
   }
@@ -185,6 +185,17 @@ const run = async (): Promise<void> => {
       catch { evidenceRejected = true; }
       process.send!({ kind: 'staged', mismatchRejected, subsetRejected, supersetRejected, contextRejected, evidenceRejected, verifiedCount: verified.length });
       return;
+    }
+    if (fixture.mode === 'hold-before-cursor') {
+      const cursors = moduleRef.get<ScanCursorRepositoryPort>(INGESTION_SCAN_CURSOR_REPOSITORY);
+      const original = cursors.save.bind(cursors);
+      cursors.save = async (command) => {
+        process.send!({ kind: 'cursor-held' });
+        await new Promise<void>((resolve) => {
+          process.on('message', (message: unknown) => { if (message === 'resume') resolve(); });
+        });
+        return original(command);
+      };
     }
     if (fixture.mode === 'hold-after-projection') {
       const projection = moduleRef.get<FeedProjectionPort>(INGESTION_FEED_PROJECTION);

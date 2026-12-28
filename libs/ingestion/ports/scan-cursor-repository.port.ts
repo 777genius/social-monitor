@@ -7,6 +7,8 @@ export type SaveScanCursorCommand = {
   readonly providerKey: string;
   readonly cursor: string;
   readonly committedAt: Date;
+  /** Present on worker scans; durable writers must verify this admission at commit. */
+  readonly scan?: { readonly scanJobId: string; readonly admissionId?: string };
 };
 
 export type FindScanCursorQuery = {
@@ -16,7 +18,7 @@ export type FindScanCursorQuery = {
   readonly providerKey: string;
 };
 
-export type ScanCursorRecord = SaveScanCursorCommand;
+export type ScanCursorRecord = Omit<SaveScanCursorCommand, 'scan'>;
 
 export interface ScanCursorRepositoryPort {
   save(command: SaveScanCursorCommand): Promise<void>;
