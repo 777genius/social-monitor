@@ -193,8 +193,18 @@ describe("quality gate lifecycle and Telegram native inventory", () => {
     "npm run check:collection-outage-lifecycle",
   ])("rejects omission of mandatory quality command %s", (omitted) => {
     const command = expectedQualityCommand.split(" && ").filter((part) => part !== omitted).join(" && ");
-    expect(checkLifecycleInventory({ ...packageScripts, "check:code-quality": command }))
-      .toEqual([expect.stringContaining("mandatory native containment and Telegram native checks")]);
+    const expected = [expect.stringContaining("mandatory native containment and Telegram native checks")];
+    if (omitted === "npm run check:collection-outage-lifecycle") {
+      expected.unshift(expect.stringContaining("run collection outage isolation"));
+    }
+    expect(checkLifecycleInventory({ ...packageScripts, "check:code-quality": command })).toEqual(expected);
+  });
+  it("requires source isolation checks even if lifecycle entries are absent", () => {
+    const scripts = { ...packageScripts };
+    delete scripts["check:production-deploy-lifecycle"];
+    delete scripts["check:production-deploy-lifecycle:serial"];
+    scripts["check:code-quality"] = scripts["check:code-quality"].replace(" && npm run check:collection-outage-lifecycle", "");
+    expect(checkLifecycleInventory(scripts)).toContainEqual(expect.stringContaining("run collection outage isolation"));
   });
   it("rejects replacing the reader-posts readiness test while preserving command count", () => {
     const serial = packageScripts["check:production-deploy-lifecycle:serial"].replace(

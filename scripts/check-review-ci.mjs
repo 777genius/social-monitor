@@ -284,6 +284,9 @@ if (packageJson.scripts?.["check:telegram-channel-native"] !== telegramNativeCom
     packageJson.scripts?.["check:collection-outage-lifecycle"] !== collectionOutageCommand) {
   violations.push("package.json: retain Telegram native commands and mandatory collector coordination scratch checks");
 }
+if (!(packageJson.scripts?.["check:code-quality"] ?? "").split(" && ").includes("npm run check:collection-outage-lifecycle")) {
+  violations.push("package.json: run collection outage isolation in the quality gate");
+}
 if (lifecycleUsesRunner || preservedLifecycleSerial !== undefined) {
   const typedCheck = "tsc --project ops/ci/tsconfig.production-lifecycle.json && " +
     "node --experimental-strip-types --test --test-name-pattern='actual registry' ops/ci/production-lifecycle-runner.test.mts && " +
