@@ -262,6 +262,14 @@ identities can still block or modify each other; retention
 can affect the whole workspace even under a valid source admission. Physical
 fencing, reconciliation, production roles and rollout remain open.
 
+The uninstalled migration additionally restricts scan jobs and policies to a
+source's admitted scope, with job-to-policy binding and admission row locks.
+An explicit owner exception supports controlled recovery; ordinary scheduler,
+API and retry authorities are not yet designed. A disposable PostgreSQL test
+for cross-source access and revocation is included but has not yet run. The
+policies must not be deployed until that test and production grants, owner
+membership, scheduling and recovery have been independently verified.
+
 ## Retry claim acquisition and renewal
 
 Retry acquisition uses one atomic `FOR UPDATE SKIP LOCKED` statement, with a

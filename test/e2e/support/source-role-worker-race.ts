@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { checkScanJobAdmissionIsolation } from './scan-job-admission-isolation';
 import { Client } from 'pg';
 import { checkCandidateRetentionIsolation } from './source-candidate-retention-check';
 import { checkObservationSealRace } from './source-observation-seal-race';
@@ -16,11 +17,12 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
   for (const source of [fixture.a, fixture.b]) {
     await admin.query(`CREATE ROLE ${source.role} LOGIN NOINHERIT NOBYPASSRLS`);
     await admin.query(`GRANT USAGE ON SCHEMA public TO ${source.role}`);
-    // Only admission and lease have source RLS in this test. Other table grants
-    // intentionally demonstrate integration, not full source confinement.
+    // Broad grants intentionally test the candidate restrictive policies; they
+    // are not a production least-privilege grant set.
     await admin.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO ${source.role}`);
     await admin.query(`REVOKE ALL ON source_scan_role_scopes FROM ${source.role}`);
     await admin.query(`GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid,text) TO ${source.role}`);
+    await admin.query(`GRANT EXECUTE ON FUNCTION public.source_active_admission_matches(uuid,uuid,uuid,uuid) TO ${source.role}`);
     await admin.query(`GRANT EXECUTE ON FUNCTION public.source_projection_scope_matches(uuid,uuid,uuid,text) TO ${source.role}`);
     await admin.query(`GRANT EXECUTE ON FUNCTION public.source_observation_generation_matches(uuid,uuid,uuid,text,uuid,uuid,uuid) TO ${source.role}`);
     await admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key) '
@@ -322,6 +324,7 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     const final = await admin.query('SELECT source_binding_id FROM cursor_checkpoints '
       + "WHERE tenant_id=$1 AND source_binding_id IN ($2,$3) AND provider_key='fake-source'", [fixture.tenant, fixture.a.binding, fixture.b.binding]);
     expect(final.rows).toEqual(expect.arrayContaining([{ source_binding_id: fixture.a.binding }, { source_binding_id: fixture.b.binding }]));
+    await checkScanJobAdmissionIsolation(admin, databaseUrl, fixture);
 
     // Exercise staging from the actual worker scan, rather than calling the
     // staging adapter directly. Both bindings observe the same provider ID.

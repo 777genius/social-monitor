@@ -281,6 +281,53 @@ CREATE POLICY "source_scope" ON "scan_failure_queue_entries" AS RESTRICTIVE
     WHERE a."tenant_id"="scan_failure_queue_entries"."tenant_id" AND a."workspace_id"="scan_failure_queue_entries"."workspace_id"
       AND a."source_binding_id"="scan_failure_queue_entries"."source_binding_id" AND a."scan_job_id"="scan_failure_queue_entries"."scan_job_id"
       AND a."provider_key"="scan_failure_queue_entries"."provider_key"));
+
+-- Source workers must not change another binding's schedule or job outcome.
+-- The invoker sees only admissions allowed by the existing tenant and source
+-- policies. The row lock survives until the protected statement's transaction
+-- ends; absence or revocation is not treated as permission to finish a job.
+CREATE FUNCTION public."source_active_admission_matches"(
+  p_tenant UUID, p_workspace UUID, p_binding UUID, p_job UUID)
+RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog AS $$
+BEGIN
+  PERFORM 1 FROM public.source_scan_admissions a
+    WHERE a.tenant_id=p_tenant AND a.workspace_id=p_workspace AND a.source_binding_id=p_binding
+      AND (p_job IS NULL OR a.scan_job_id=p_job) FOR SHARE OF a;
+  RETURN FOUND;
+END;
+$$;
+REVOKE ALL ON FUNCTION public."source_active_admission_matches"(UUID,UUID,UUID,UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public."source_active_admission_matches"(UUID,UUID,UUID,UUID)
+  TO "social_monitor_public_schema_owner";
+
+-- The owner exception is reserved for audited SECURITY DEFINER recovery and
+-- migration operations. No source role may inherit or assume that owner.
+-- Unmapped schedulers and API roles fail closed until distinct authorities exist.
+ALTER TABLE "scan_policies" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "scan_policies" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "maintenance_owner_access" ON "scan_policies"
+  TO "social_monitor_public_schema_owner" USING (true) WITH CHECK (true);
+CREATE POLICY "source_scope" ON "scan_policies" AS RESTRICTIVE
+  USING (CASE WHEN current_user='social_monitor_public_schema_owner' THEN true ELSE
+    public.source_active_admission_matches("tenant_id","workspace_id","source_binding_id",NULL) END)
+  WITH CHECK (CASE WHEN current_user='social_monitor_public_schema_owner' THEN true ELSE
+    public.source_active_admission_matches("tenant_id","workspace_id","source_binding_id",NULL) END);
+
+ALTER TABLE "scan_jobs" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "scan_jobs" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "maintenance_owner_access" ON "scan_jobs"
+  TO "social_monitor_public_schema_owner" USING (true) WITH CHECK (true);
+CREATE POLICY "source_scope" ON "scan_jobs" AS RESTRICTIVE
+  USING (CASE WHEN current_user='social_monitor_public_schema_owner' THEN true ELSE (
+    public.source_active_admission_matches("tenant_id","workspace_id","source_binding_id","id") AND
+    EXISTS (SELECT 1 FROM public.scan_policies p WHERE p.id="scan_jobs".scan_policy_id
+      AND p.tenant_id="scan_jobs".tenant_id AND p.workspace_id="scan_jobs".workspace_id
+      AND p.source_binding_id="scan_jobs".source_binding_id FOR SHARE OF p)) END)
+  WITH CHECK (CASE WHEN current_user='social_monitor_public_schema_owner' THEN true ELSE (
+    public.source_active_admission_matches("tenant_id","workspace_id","source_binding_id","id") AND
+    EXISTS (SELECT 1 FROM public.scan_policies p WHERE p.id="scan_jobs".scan_policy_id
+      AND p.tenant_id="scan_jobs".tenant_id AND p.workspace_id="scan_jobs".workspace_id
+      AND p.source_binding_id="scan_jobs".source_binding_id FOR SHARE OF p)) END);
 -- Candidate memory belongs to the binding. The owner exception exists solely
 -- for tightly controlled SECURITY DEFINER maintenance and trusted migrations;
 -- scoped worker roles must never inherit or SET ROLE to the schema owner.
