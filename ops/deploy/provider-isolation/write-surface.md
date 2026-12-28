@@ -94,8 +94,13 @@ admission-plus-lease create/release sequence. The full Prisma-schema race and
 ordered migration chain remain unverified. The candidate-memory policy now
 also locks the source admission while preserving the dedicated owner maintenance
 branch; its PostgreSQL tests and production grants remain separate gates.
-Staged-observation policies still need locking and lock-order review; this
-change is not a complete workflow fence. Admission rows cannot be updated in place, so a
+Staged-observation policies still need locking and lock-order review. A private
+PostgreSQL regression experiment now reproduces raw batch and inbox inserts
+committing after admission revocation, while another source progresses. It
+records the current flaw and must be inverted when the fence is implemented;
+it is not a successful isolation test. Inbox insertion already locks the batch
+in a BEFORE trigger, so blindly adding an admission lock to its RLS check can
+invert lock order. This change is not a complete workflow fence. Admission rows cannot be updated in place, so a
 column-level UPDATE grant needed for row locking cannot rewrite their identity;
 the candidate also rejects table truncation;
 deletion and recreation still require per-attempt authority to be safe.
