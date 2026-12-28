@@ -84,6 +84,14 @@ SQL. Process closure or a database-enforced attempt-specific credential is
 therefore required before admitting a successor; this policy alone is not a
 late-writer fence.
 
+The acquisition plan has an explicitly opt-in experimental initial concurrency
+of two, with per-binding and per-provider lanes. A synthetic acquisition test
+proves that a healthy source can persist while another fetch is held; the default
+production path remains sequential. This does not isolate a blocked event loop,
+shared feed/canonical rows, a saturated pool, the native lock or a hung final
+report. Do not enable it until the real concurrent write paths and process and
+credential fencing have been verified on a disposable stack.
+
 The candidate role's authorization must cover inserts, updates, deletes,
 upserts and all indirect effects. In particular, prove how an already-committed
 source item shared by two bindings remains readable and correctly deduplicated

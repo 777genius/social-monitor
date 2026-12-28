@@ -94,3 +94,74 @@ it("continues scheduled acquisition when a provider cannot initialize", async ()
     jest.restoreAllMocks();
   }
 });
+
+it("persists an independent source while another initial fetch is held", async () => {
+  const db = new AcquisitionDatabaseFixture();
+  const now = new Date("2026-09-04T12:00:00.000Z");
+  const scope = { tenantId: "11111111-1111-4111-8111-111111111111",
+    workspaceId: "22222222-2222-4222-8222-222222222222",
+    interestId: "33333333-3333-4333-8333-333333333333", interestQuery: "synthetic" };
+  const held: CleanRealDaySourceBindingTarget = { ...scope, providerKey: "reddit",
+    sourceBindingId: "44444444-4444-4444-8444-444444444444", scanPolicyId: "55555555-5555-4555-8555-555555555555",
+    config: { mode: "search", limit: 1 }, sourceQuery: { mode: "search", query: "synthetic" } };
+  const healthy: CleanRealDaySourceBindingTarget = { ...held, providerKey: "hacker-news",
+    sourceBindingId: "66666666-6666-4666-8666-666666666666", scanPolicyId: "77777777-7777-4777-8777-777777777777" };
+  let releaseHeld!: () => void, markHealthyCursor!: () => void;
+  const hold = new Promise<void>((resolve) => { releaseHeld = resolve; });
+  const healthyCursor = new Promise<void>((resolve) => { markHealthyCursor = resolve; });
+  let holding = false;
+  let timer: NodeJS.Timeout | undefined;
+  jest.spyOn(SystemClock.prototype, "now").mockReturnValue(now);
+  jest.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Synthetic test must not use HTTP"));
+  jest.spyOn(HttpReadabilityArticleContentExtractor.prototype, "extract").mockRejectedValue(new Error("No HTTP"));
+  const cursorTable = db.tables.cursorCheckpoint!;
+  const createCursor = cursorTable.create.bind(cursorTable);
+  jest.spyOn(cursorTable, "create").mockImplementation(async (args) => {
+    const row = await createCursor(args);
+    if (args.data?.sourceBindingId === healthy.sourceBindingId) markHealthyCursor();
+    return row;
+  });
+  jest.spyOn(RegistrySourceFetcherAdapter.prototype, "fetch").mockImplementation(async (command) => {
+    if (command.sourceBindingId === held.sourceBindingId) {
+      holding = true;
+      await hold;
+      holding = false;
+      throw new SourceFetchError({ providerKey: "reddit", kind: "rate_limited",
+        retryable: true, message: "synthetic held source failure" });
+    }
+    if (command.sourceBindingId !== healthy.sourceBindingId) throw new Error("Unexpected synthetic binding");
+    return { items: [{ externalId: "synthetic-parallel-hn", canonicalUrl: "https://example.test/synthetic-parallel-hn",
+      title: "Synthetic", body: "Synthetic", publishedAt: now }], nextCursor: "synthetic-parallel-cursor", warnings: [] };
+  });
+  const pending = executeCleanRealDayProviderAcquisition({ targets: [held, healthy], connection: db.connection,
+    durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader, requestedUtcDay: "2026-09-04",
+    targetWindowEndedAt: new Date("2026-09-05T00:00:00Z"), runStartedAt: now, waitForXReadiness: false,
+    parallelInitialSources: true });
+  // Attach a rejection handler immediately, and always drain the real operation.
+  const settled = pending.then((value) => ({ value }), (error: unknown) => ({ error }));
+  try {
+    const observed = await Promise.race([
+      healthyCursor.then(() => "cursor" as const),
+      settled.then(() => "settled" as const),
+      new Promise<"timeout">((resolve) => { timer = setTimeout(() => resolve("timeout"), 5_000); }),
+    ]);
+    expect(observed).toBe("cursor");
+    expect(holding).toBe(true);
+    expect(db.rows("sourceItem")).toEqual([expect.objectContaining({ sourceBindingId: healthy.sourceBindingId })]);
+    expect(db.rows("feedItem")).toEqual([expect.objectContaining({ sourceBindingId: healthy.sourceBindingId })]);
+    expect(db.rows("cursorCheckpoint")).toEqual([expect.objectContaining({ sourceBindingId: healthy.sourceBindingId,
+      providerKey: "hacker-news", cursorPayload: { cursor: "synthetic-parallel-cursor" } })]);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    releaseHeld();
+    await settled;
+    jest.restoreAllMocks();
+  }
+  const completed = await settled;
+  if ("error" in completed) throw completed.error;
+  expect(completed.value).toEqual(expect.arrayContaining([
+    expect.objectContaining({ providerKey: "reddit", status: "failed" }),
+    expect.objectContaining({ providerKey: "hacker-news", status: "succeeded" }),
+  ]));
+}, 15_000);

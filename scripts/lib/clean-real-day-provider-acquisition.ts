@@ -111,6 +111,8 @@ type AcquisitionPlanParams = {
   readonly waitForXReadiness: boolean;
   readonly scheduledXRetryDeadline?: number;
   readonly singleAttempt?: boolean;
+  /** Experimental: callers must separately establish write and process isolation. */
+  readonly parallelInitialSources?: boolean;
 };
 
 export const runCleanRealDayProviderAcquisitionPlan = async (
@@ -118,6 +120,11 @@ export const runCleanRealDayProviderAcquisitionPlan = async (
 ): Promise<CleanRealDayCollectionReport["scans"]> => {
   const outcomes = await runTargetedProviderCollection({
     targets: params.targets,
+    initialConcurrency: params.parallelInitialSources ? 2 : 1,
+    initialLaneKeys: (target) => [
+      JSON.stringify(['binding', target.tenantId.toLowerCase(), target.workspaceId.toLowerCase(), target.sourceBindingId.toLowerCase()]),
+      JSON.stringify(['provider', target.providerKey]),
+    ],
     retryBudget: params.singleAttempt ? 0 : 2,
     collect: (target) =>
       shouldReuseDurableSnapshot(target, params.closedRequestedUtcDay)
@@ -181,6 +188,8 @@ export const executeCleanRealDayProviderAcquisition = async (params: {
   readonly scheduledXRetryDeadline?: number;
   readonly scanExecution?: CollectionScanExecution;
   readonly xMissingOnly?: boolean;
+  /** Experimental only; production process and write isolation remain unproven. */
+  readonly parallelInitialSources?: boolean;
 }): Promise<CleanRealDayCollectionReport["scans"]> => {
   const closedRequestedUtcDay = requestedUtcDayIsClosed(
     params.runStartedAt,
@@ -215,6 +224,7 @@ export const executeCleanRealDayProviderAcquisition = async (params: {
     waitForXReadiness: params.waitForXReadiness,
     scheduledXRetryDeadline: params.scheduledXRetryDeadline,
     singleAttempt: params.xMissingOnly,
+    parallelInitialSources: params.parallelInitialSources,
     collectLive: (target) => {
       if (liveRuntime === undefined) {
         throw new Error("Live provider acquisition runtime is unavailable");

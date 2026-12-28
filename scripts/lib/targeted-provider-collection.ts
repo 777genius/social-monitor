@@ -26,6 +26,9 @@ export const runTargetedProviderCollection = async <TTarget, TResult>(params: {
     target: TTarget,
     attemptNumber: number,
   ) => Promise<TResult>;
+  /** Opt-in only: callers must define every resource lane that cannot overlap. */
+  readonly initialConcurrency?: number;
+  readonly initialLaneKeys?: (target: TTarget) => readonly string[];
   readonly retryDisposition: (
     result: TResult,
   ) => ProviderCollectionRetryDisposition;
@@ -47,6 +50,8 @@ export const runTargetedProviderCollection = async <TTarget, TResult>(params: {
     params.targets,
     params.collect,
     params.retryPlanKey,
+    params.initialConcurrency,
+    params.initialLaneKeys,
   );
 
   for (let retry = 0; retry < params.retryBudget; retry += 1) {
@@ -173,24 +178,48 @@ const initialRound = async <TTarget, TResult>(
         readonly attemptNumber: number;
       }) => string | undefined)
     | undefined,
+  concurrency = 1,
+  laneKeys?: (target: TTarget) => readonly string[],
 ): Promise<MutableOutcome<TTarget, TResult>[]> => {
-  const outcomes: MutableOutcome<TTarget, TResult>[] = [];
-  for (const target of targets) {
-    const result = await collect(target, 1);
-    const initialPlanKey = retryPlanKey?.({
-      target,
-      attemptNumber: 1,
-    });
-    outcomes.push({
-      target,
-      attempts: [result],
-      observedRetryPlanKeys: new Set(
-        initialPlanKey === undefined ? [] : [initialPlanKey],
-      ),
-      result,
-      latestAttempt: result,
-    });
+  if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 4 ||
+      (concurrency > 1 && laneKeys === undefined)) {
+    throw new Error('Invalid initial source concurrency or lane configuration');
   }
-
-  return outcomes;
+  const pending = targets.map((target, index) => {
+    const keys = laneKeys?.(target) ?? ['sequential'];
+    if (!Array.isArray(keys) || keys.length === 0 || keys.some((key) =>
+      typeof key !== 'string' || key.length === 0 || key.trim() !== key)) {
+      throw new Error('Invalid initial source lane');
+    }
+    return { target, index, keys: [...new Set(keys)] };
+  });
+  const outcomes: Array<MutableOutcome<TTarget, TResult> | undefined> = new Array(targets.length).fill(undefined);
+  const active = new Set<Promise<void>>(), occupied = new Set<string>();
+  let failure: { error: unknown } | undefined;
+  while (pending.length > 0 || active.size > 0) {
+    while (failure === undefined && active.size < concurrency) {
+      const index = pending.findIndex(({ keys }) => keys.every((key) => !occupied.has(key)));
+      if (index < 0) break;
+      const next = pending.splice(index, 1)[0]!;
+      for (const key of next.keys) occupied.add(key);
+      const operation = Promise.resolve().then(async () => {
+        const result = await collect(next.target, 1);
+        const initialPlanKey = retryPlanKey?.({ target: next.target, attemptNumber: 1 });
+        outcomes[next.index] = { target: next.target, attempts: [result],
+          observedRetryPlanKeys: new Set(initialPlanKey === undefined ? [] : [initialPlanKey]),
+          result, latestAttempt: result };
+      }).catch((error: unknown) => { failure ??= { error }; }).finally(() => {
+        for (const key of next.keys) occupied.delete(key);
+        active.delete(operation);
+      });
+      active.add(operation);
+    }
+    if (active.size === 0) break;
+    await Promise.race(active);
+  }
+  if (failure !== undefined) throw failure.error;
+  return outcomes.map((outcome) => {
+    if (outcome === undefined) throw new Error('Initial source outcome unavailable');
+    return outcome;
+  });
 };
