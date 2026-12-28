@@ -14,6 +14,16 @@ import type { SourceCursorRoleRouter } from './source-cursor-role-router';
 
 type Fixture = Readonly<{ tenant: string; workspace: string; interest: string }>;
 
+export const syntheticHackerNewsFetch = (requests: string[], unexpected: string[]) =>
+  async (input: string | URL | Request): Promise<Response> => {
+    const address = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    requests.push(address);
+    if (address === 'https://hacker-news.firebaseio.com/v0/topstories.json') return new Response(JSON.stringify([7312345]), { status: 200 });
+    if (address === 'https://hacker-news.firebaseio.com/v0/item/7312345.json') return new Response(JSON.stringify({ id: 7312345, type: 'story', title: 'Synthetic HN observation', by: 'synthetic', time: Math.floor(Date.now() / 1000), text: 'Synthetic fixture', score: 2, descendants: 0 }), { status: 200 });
+    unexpected.push(address);
+    throw new Error('Unexpected synthetic network request');
+  };
+
 /** Runs inside the existing verified disposable-cluster harness. Cursor uses
  * scoped synthetic roles; other Prisma operations use the fixture connection. */
 export async function checkProviderInitPostgresAcquisition(
@@ -85,14 +95,7 @@ export async function checkProviderInitPostgresAcquisition(
     constructorSpy = jest.spyOn(RedditRefreshTokenProvider, 'fromEnvironment');
     extractorSpy = jest.spyOn(HttpReadabilityArticleContentExtractor.prototype, 'extract')
       .mockRejectedValue(new Error('No synthetic article HTTP'));
-    globalThis.fetch = jest.fn(async (input: string | URL | Request) => {
-      const address = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      requests.push(address);
-      if (address === 'https://hacker-news.firebaseio.com/v0/topstories.json') return new Response(JSON.stringify([7312345]), { status: 200 });
-      if (address === 'https://hacker-news.firebaseio.com/v0/item/7312345.json') return new Response(JSON.stringify({ id: 7312345, type: 'story', title: 'Synthetic HN observation', by: 'synthetic', time: Math.floor(Date.now() / 1000), text: 'Synthetic fixture', score: 2, descendants: 0 }), { status: 200 });
-      unexpected.push(address);
-      throw new Error('Unexpected synthetic network request');
-    }) as typeof fetch;
+    globalThis.fetch = syntheticHackerNewsFetch(requests, unexpected) as typeof fetch;
     const reporter = new ProductionCollectionScanJobReporter(new PrismaScanJobRepository(connection), new CryptoIdGenerator(), new SystemClock());
     const target = (source: typeof reddit | typeof hn): CleanRealDaySourceBindingTarget => ({
       tenantId: fixture.tenant, workspaceId: fixture.workspace, interestId: fixture.interest, interestQuery: 'synthetic',

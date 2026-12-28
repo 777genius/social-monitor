@@ -29,7 +29,7 @@ import { checkSourceCursorGenerationAdapter } from './support/source-cursor-gene
 import { SourceCursorRoleRouter } from './support/source-cursor-role-router';
 import { checkParallelSourcePostgresAcquisition } from './support/parallel-source-postgres-acquisition';
 import { checkFeedLockTimeoutPostgresAcquisition } from './support/feed-lock-timeout-postgres-acquisition';
-import { checkProviderInitPostgresAcquisition } from './support/provider-init-postgres-acquisition';
+import { checkProviderInitPostgresAcquisition, syntheticHackerNewsFetch } from './support/provider-init-postgres-acquisition';
 import type { PrismaIngestionWorkerConnection } from '../../apps/ingestion-worker/src/adapters/persistence/prisma-ingestion-worker-connection';
 import { checkSourceAdmissionArticle } from './support/source-admission-article-isolation';
 import { checkFeedAdmissionIsolation } from './support/feed-admission-isolation';
@@ -70,6 +70,25 @@ afterEach(() => {
 });
 
 describe('source failure isolation through the ingestion worker (e2e)', () => {
+  it('uses a complete offline Hacker News fixture for the PostgreSQL acquisition scenario', async () => {
+    const previousFetch = globalThis.fetch;
+    const requests: string[] = [], unexpected: string[] = [];
+    globalThis.fetch = syntheticHackerNewsFetch(requests, unexpected) as typeof fetch;
+    try {
+      const provider = await buildProviderRegistry(new SystemClock(), true).getProvider('hacker-news');
+      if (!provider) throw new Error('Synthetic Hacker News provider unavailable');
+      const context = { tenantId: tenantId(deterministicTestUuid('tenant-hn-fixture')),
+        workspaceId: workspaceId(deterministicTestUuid('workspace-hn-fixture')),
+        sourceBindingId: 'hn-binding', scanJobId: 'hn-job', correlationId: 'hn-fixture' };
+      const result = await provider.scan(provider.planScan({ mode: 'listing', query: 'top' }, context), context);
+      expect(result.items).toHaveLength(1);
+      expect(result.items[0]).toMatchObject({ externalId: 'hn:7312345', title: 'Synthetic HN observation' });
+      expect(result.nextCursor).toEqual(expect.any(String));
+      expect(requests).toHaveLength(2);
+      expect(unexpected).toEqual([]);
+    } finally { globalThis.fetch = previousFetch; }
+  });
+
   it('records invalid Reddit initialization and still ingests a later source', async () => {
     const previous = process.env.REDDIT_REFRESH_TOKEN_URL;
     process.env.REDDIT_REFRESH_TOKEN_URL = 'http://example.invalid/synthetic-private-path';
