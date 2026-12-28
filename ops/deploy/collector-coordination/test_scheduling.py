@@ -52,6 +52,15 @@ class SchedulingTests(support.LedgerFixture, unittest.TestCase):
         claim = self.queue.claim(extra_owner, tldr.source, NOW + 4, NATIVE, 1, 'b'*64)
         self.assertEqual(claim['id'], tldr.identity)
 
+    def test_malformed_pending_source_still_refuses_claim(self):
+        hia = self.tick('hiaimediaen', '6' * 32)
+        other = self.tick('tldrtech', '5' * 32)
+        self.queue.db.execute("UPDATE tickets SET source='invalid-source' WHERE id=?", (other.identity,))
+        owner = dict(OWNER, unit='social-monitor-telegram-channel.service')
+        with self.assertRaisesRegex(Refusal, 'queue-source-shape'):
+            self.queue.claim(owner, hia.source, NOW + 1, NATIVE, 1, 'b'*64)
+        self.assertEqual(self.queue.get(hia.identity)['state'], 'QUEUED')
+
     def test_main_is_reserved_without_changing_telegram_cursor(self):
         main = self.tick()
         self.tick('tldrtech', '2' * 32)

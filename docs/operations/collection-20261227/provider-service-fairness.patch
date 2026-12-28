@@ -1,9 +1,9 @@
 --- a/usr/local/lib/social-monitor/collector-coordination/ledger.py
 +++ b/usr/local/lib/social-monitor/collector-coordination/ledger.py
-@@ -137,11 +137,21 @@
-                 return None
-             reason = None
-             if source != 'main':
+@@ -9 +9 @@
+-from policy import Tick, canonical, need, next_source, sha, validate_owner
++from policy import SOURCES, Tick, canonical, need, next_source, sha, validate_owner
+@@ -140,5 +140,17 @@
 -                # Telegram callers share a phase allowance. Request-unfit
 -                # tickets cannot own a turn, including an unfit oldest head.
 -                ready = [r[0] for r in self.db.execute("SELECT DISTINCT source FROM tickets WHERE state='QUEUED' AND source!='main' AND deadline>=?",
@@ -15,80 +15,43 @@
 +                # The two extra channels share one service and retain their
 +                # own cursor; a hia invocation cannot reset their fairness.
 +                group = allowed[owner['unit']]
-+                ready = [r[0] for r in self.db.execute(
++                pending = [r[0] for r in self.db.execute(
 +                    "SELECT DISTINCT source FROM tickets WHERE state='QUEUED' AND deadline>=?",
-+                    (now+required_seconds,)) if r[0] in group]
++                    (now+required_seconds,))]
++                need(set(pending) <= set(SOURCES), 'queue-source-shape')
++                ready = [candidate for candidate in pending if candidate in group]
 +                cursor_key = ('last-telegram-hia-source' if source == 'hiaimediaen'
 +                              else 'last-telegram-extra-source')
 +                previous = self.db.execute('SELECT value FROM metadata WHERE key=?', (cursor_key,)).fetchone()
 +                if previous is None:
 +                    previous = self.db.execute("SELECT value FROM metadata WHERE key='last-telegram-source'").fetchone()
 +                    if previous is not None and previous[0] not in group:previous = None
-                 if next_source(ready, previous[0] if previous else None) != source:reason = 'fairness-turn'
-             if now + required_seconds > owner['deadline']:reason = 'executor-deadline'
-             if elapsed_budget is not None and not elapsed_budget.fits(required_seconds):reason = 'executor-deadline'
-@@ -153,7 +163,8 @@
-             claim = sha({'ticket': row['id'], 'owner': owner})
-             self.db.execute("UPDATE tickets SET state='CLAIMED',owner=?,claim=?,reason=NULL WHERE id=?", (canonical(owner), claim, row['id']))
-             if source != 'main':
+@@ -156 +168,2 @@
 -                self.db.execute("INSERT INTO metadata(key,value) VALUES('last-telegram-source',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (source,))
 +                self.db.execute('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
 +                                (cursor_key, source))
-             self._event(row['id'], 'CLAIMED', now, {'claim': claim})
-             return self.get(row['id'])
- 
 --- a/usr/local/lib/social-monitor/collector-coordination/coordinator-hook.sh
 +++ b/usr/local/lib/social-monitor/collector-coordination/coordinator-hook.sh
-@@ -9,7 +9,7 @@
- 6fb4a9dab7d249f7c31f2e78d16710de54a714a5d4ab586a7f76efd31d75fa03 /usr/local/lib/social-monitor/collector-coordination/closure.py
- 85bf0a1448325b11ae42eef92d281f225852a686146e5c3b301109e38fac1e15 /usr/local/lib/social-monitor/collector-coordination/coordinator.py
- e571495f929c7861c6af4f58cb0dabda63d523123bc96164ae9caf033bcd9b8e /usr/local/lib/social-monitor/collector-coordination/executor.py
+@@ -12 +12 @@
 -768dd33814dba60de6872f64ccd55f354ec94e9032f6a3340dce7b4b24fc0335 /usr/local/lib/social-monitor/collector-coordination/ledger.py
-+7a2864f0a33bcd37cbe796442e997c690f5089923ca6a44bef01310a2bc40c92 /usr/local/lib/social-monitor/collector-coordination/ledger.py
- 3e594b6900d89d5cf30e230210fb5dcff47018c40d4891c9676be8e9b1a62260 /usr/local/lib/social-monitor/collector-coordination/policy.py
- 89af8a480201b62c03fd1c29715b03f0b013317b6f470b50a91e714356a1ebb0 /usr/local/lib/social-monitor/collector-coordination/records.py
- 91f720d4b3ef95cefe2cd8373bc460376a51cb1d77c37b87042d3879f2bd9f2e /usr/local/lib/social-monitor/collector-coordination/terminal_evidence.py
++f429312241d00be2cefe431cb1f69ec9f978e6dc03351e89f48da1ec11f7847b /usr/local/lib/social-monitor/collector-coordination/ledger.py
 --- a/usr/local/sbin/social-monitor-posts-once
 +++ b/usr/local/sbin/social-monitor-posts-once
-@@ -705,7 +705,7 @@
- if [[ $mode == current-slot || $mode == telegram-channel ]]; then
-   coordination_hook=/usr/local/lib/social-monitor/collector-coordination/coordinator-hook.sh
-   [[ -f $coordination_hook && ! -L $coordination_hook && $(stat -c '%u:%g:%a:%h' "$coordination_hook") == 0:0:644:1 &&
+@@ -708 +708 @@
 -     $(sha256sum "$coordination_hook" | cut -d' ' -f1) == ac21fb24cd8b264ce40b02d7948f423ccb4d38c615d582994169367c75ec249f ]] || exit 78
-+     $(sha256sum "$coordination_hook" | cut -d' ' -f1) == 81f0391b047387b308f4b855bf0df83aa36cbbeff507e838791ece775bdb16af ]] || exit 78
-   source "$coordination_hook" || exit 78
-   coordination_source=main
-   [[ $mode != telegram-channel ]] || coordination_source=$telegram_channel
++     $(sha256sum "$coordination_hook" | cut -d' ' -f1) == 93dd07a21c5c70387d329bb69de6b7066869eaaec8a04c192cb1fad57b81a1a7 ]] || exit 78
 --- a/var/lib/platform/social-monitor/tg-extra/run-channels.sh
 +++ b/var/lib/platform/social-monitor/tg-extra/run-channels.sh
-@@ -4,7 +4,7 @@
- result=0
-   coordination_hook=/usr/local/lib/social-monitor/collector-coordination/coordinator-hook.sh
-   [[ -f $coordination_hook && ! -L $coordination_hook && $(stat -c '%u:%g:%a:%h' "$coordination_hook") == 0:0:644:1 &&
+@@ -7 +7 @@
 -     $(sha256sum "$coordination_hook" | cut -d' ' -f1) == ac21fb24cd8b264ce40b02d7948f423ccb4d38c615d582994169367c75ec249f ]] || exit 78
-+     $(sha256sum "$coordination_hook" | cut -d' ' -f1) == 81f0391b047387b308f4b855bf0df83aa36cbbeff507e838791ece775bdb16af ]] || exit 78
-   source "$coordination_hook" || exit 78
- coordination_command enqueue-extra >/dev/null || exit 78
- for channel in machinelearningresearchnews tldrtech; do
++     $(sha256sum "$coordination_hook" | cut -d' ' -f1) == 93dd07a21c5c70387d329bb69de6b7066869eaaec8a04c192cb1fad57b81a1a7 ]] || exit 78
 --- a/usr/local/lib/social-monitor/current-source-guard/physical_operator_epoch.py
 +++ b/usr/local/lib/social-monitor/current-source-guard/physical_operator_epoch.py
-@@ -107,7 +107,7 @@
-     LIB / 'installed_frontier_policy.py': '51580ab128fa1a13ecc1fc02a07fc46b315287eb6f855c6c4bdc33ac3d55b37e',
-     FENCE: 'a1c49b8fe3e3daf4de49be4ca9d8dcae6beaa3f202b87a03343680f25960b8f2',
-     CONTAINED: '5dc1dcceaeafad0622c4ed72154eb80bbc9f70177c73a9d1698c9e33aeb63758',
+@@ -110 +110 @@
 -    ROUTER: 'e126a0f3066bae9b7ee95d803e3b2d39b32ee9c973f47594d96aff2451c9af61', Path('/usr/local/lib/social-monitor/x-late-window/mode.sh'): '8098214a90d9c9a180e19fbe1c8655d12a2fd66f797d2d08621aba9b37eac508', Path('/usr/local/lib/social-monitor/x-late-window/ledger_admission.py'): '2da46f30afefde21d3e2d933a550819863dd6db3d62eef2a82345b1958fe64b0', Path('/usr/local/lib/social-monitor/x-late-window/compose.disabled.yml'): '70537a413615a9167289571c8307d1661b77430f3859922b9011ac14a967168c', Path('/usr/local/lib/social-monitor/x-late-window/collection-entrypoint.sh'): 'ccb160bd4d8f020cfb53ac87ac5afcfb5d0d990e914d0caa8962f8370d3e0e92',
-+    ROUTER: 'f7c2dcfe4850f7056ed05c33c760565021fcdb7955b598e3ea03002560f7a00c', Path('/usr/local/lib/social-monitor/x-late-window/mode.sh'): '8098214a90d9c9a180e19fbe1c8655d12a2fd66f797d2d08621aba9b37eac508', Path('/usr/local/lib/social-monitor/x-late-window/ledger_admission.py'): '2da46f30afefde21d3e2d933a550819863dd6db3d62eef2a82345b1958fe64b0', Path('/usr/local/lib/social-monitor/x-late-window/compose.disabled.yml'): '70537a413615a9167289571c8307d1661b77430f3859922b9011ac14a967168c', Path('/usr/local/lib/social-monitor/x-late-window/collection-entrypoint.sh'): 'ccb160bd4d8f020cfb53ac87ac5afcfb5d0d990e914d0caa8962f8370d3e0e92',
-     Path('/usr/local/sbin/social-monitor-posts-rss-import.sh'): '30e4502328581f1ef28cb46ec3a0cfd6e934dc33b13da4dfa33fec786abb166f',
-     Path('/usr/local/sbin/social-monitor-posts-hn-archive-import.sh'): '396e3291e717dfba169f110310cc6630ac2fa7ecd6f30f8ccfabbac780bbb501',
-     Path('/usr/local/lib/social-monitor/current-source-guard/hn-archive-feed-key-derive.cjs'): 'ef5068dddcb63e44b423fd8026d436993c275b981c90c79ef835abb7739d6bff',
++    ROUTER: '52877564ae27b32a253f842e6afc7d70c13e70740f06f09ee69550bb7eb73b1b', Path('/usr/local/lib/social-monitor/x-late-window/mode.sh'): '8098214a90d9c9a180e19fbe1c8655d12a2fd66f797d2d08621aba9b37eac508', Path('/usr/local/lib/social-monitor/x-late-window/ledger_admission.py'): '2da46f30afefde21d3e2d933a550819863dd6db3d62eef2a82345b1958fe64b0', Path('/usr/local/lib/social-monitor/x-late-window/compose.disabled.yml'): '70537a413615a9167289571c8307d1661b77430f3859922b9011ac14a967168c', Path('/usr/local/lib/social-monitor/x-late-window/collection-entrypoint.sh'): 'ccb160bd4d8f020cfb53ac87ac5afcfb5d0d990e914d0caa8962f8370d3e0e92',
 --- a/usr/local/sbin/social-monitor-posts-current-authority-stage
 +++ b/usr/local/sbin/social-monitor-posts-current-authority-stage
-@@ -65,7 +65,7 @@
-     'render_guard': 'bbff4c1516e1f9dcb3382bbb65fa0a442e1958b56da383cabf8715c9a8508fab',
-     'verify_guard': 'fcd48a94b2cd4bd74de295333cf26a65b0963d410b1fc5d8394d6c70ec5560ab',
-     'current_authority_mechanism': 'a6f84ae39cc84a457444a9252aabc2e7c1fc77d06b8c13f27056cdde6290501a',
+@@ -68 +68 @@
 -    'physical_operator_epoch': '2c32f8025c2f9c9100abe6e92902c7ef048c3c8247e762ea7e85cca5e8ba18c0',
-+    'physical_operator_epoch': '8aab152f1ae0a46bb6f85d0d79d9473b77756aec2c793851998137f9294f14f1',
-     'generation_authority_handoff': '790dd0ba71d2617158a4f6d7af24b19ad7656137b869b051781fbb16c0324357',
-     'retained_capture_contract': '1a06b2272c560686cb9aa4a72b89022b693c93f1474931ab7e832e0a60003770',
-     'retained_capture_files': 'acf494f9e9eeea8e8ab4dd2a543d7301adb71803c63c63215a67c26a6f2422c0',
++    'physical_operator_epoch': 'a4f2e94c7d1a6d6ba23de341b0dab8af0330ee318652ecb5daad1726508cde79',

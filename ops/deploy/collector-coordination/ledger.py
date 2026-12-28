@@ -6,7 +6,7 @@ from pathlib import Path
 import sqlite3
 import stat
 
-from policy import Tick, canonical, need, next_source, sha, validate_owner
+from policy import SOURCES, Tick, canonical, need, next_source, sha, validate_owner
 
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS tickets (
@@ -143,9 +143,11 @@ class Ledger:
                 # The two extra channels share one service and retain their
                 # own cursor; a hia invocation cannot reset their fairness.
                 group = allowed[owner['unit']]
-                ready = [r[0] for r in self.db.execute(
+                pending = [r[0] for r in self.db.execute(
                     "SELECT DISTINCT source FROM tickets WHERE state='QUEUED' AND deadline>=?",
-                    (now+required_seconds,)) if r[0] in group]
+                    (now+required_seconds,))]
+                need(set(pending) <= set(SOURCES), 'queue-source-shape')
+                ready = [candidate for candidate in pending if candidate in group]
                 cursor_key = ('last-telegram-hia-source' if source == 'hiaimediaen'
                               else 'last-telegram-extra-source')
                 previous = self.db.execute('SELECT value FROM metadata WHERE key=?', (cursor_key,)).fetchone()
