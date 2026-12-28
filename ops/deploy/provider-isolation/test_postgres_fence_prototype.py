@@ -28,10 +28,10 @@ class PostgresFencePrototype(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         if psycopg2 is None or os.geteuid() == 0:
-            raise unittest.SkipTest('requires psycopg2 and an unprivileged operating-system user')
-        tools = {name: shutil.which(name) for name in ('initdb', 'pg_ctl', 'createdb')}
+            raise RuntimeError('enabled PostgreSQL test requires psycopg2 and an unprivileged OS user')
+        tools = {name: shutil.which(name) for name in ('initdb', 'pg_ctl')}
         if any(value is None for value in tools.values()):
-            raise unittest.SkipTest('PostgreSQL server binaries are unavailable')
+            raise RuntimeError('enabled PostgreSQL test requires PostgreSQL server binaries')
         cls.tools = tools
         cls.tmp = tempfile.TemporaryDirectory(prefix='TEST-source-fence-pg-', dir='/tmp')
         cls.root = Path(cls.tmp.name)
@@ -46,13 +46,23 @@ class PostgresFencePrototype(unittest.TestCase):
             cls.run_tool('pg_ctl', '-D', str(cls.data), '-l', str(cls.root / 'postgres.log'),
                          '-o', f'-h 127.0.0.1 -p {cls.port} -k {cls.root}', 'start')
             cls.started = True
-            cls.run_tool('createdb', '-h', '127.0.0.1', '-p', str(cls.port), 'test_source_fence')
+            bootstrap = cls.connect(cls.user, 'postgres')
+            try:
+                bootstrap.autocommit = True
+                with bootstrap.cursor() as cur:
+                    cur.execute("SELECT current_setting('data_directory'), current_database()")
+                    data, name = cur.fetchone()
+                    if Path(data).resolve() != cls.data.resolve() or name != 'postgres':
+                        raise RuntimeError('disposable bootstrap cluster identity mismatch')
+                    cur.execute('CREATE DATABASE test_source_fence')
+            finally:
+                bootstrap.close()
             db = cls.connect(cls.user)
             try:
                 with db.cursor() as cur:
-                    cur.execute("SELECT current_setting('data_directory'), current_database()")
-                    data, name = cur.fetchone()
-                    if Path(data).resolve() != cls.data.resolve() or name != 'test_source_fence':
+                    cur.execute("SELECT current_setting('data_directory'), current_database(), current_setting('server_version_num')::int")
+                    data, name, version = cur.fetchone()
+                    if Path(data).resolve() != cls.data.resolve() or name != 'test_source_fence' or version < 170000:
                         raise RuntimeError('disposable cluster identity mismatch')
                     cur.execute((HERE / 'postgres-fence-prototype.sql').read_text())
                 db.commit()
@@ -68,8 +78,8 @@ class PostgresFencePrototype(unittest.TestCase):
                        stderr=subprocess.PIPE, text=True, timeout=30)
 
     @classmethod
-    def connect(cls, user):
-        return psycopg2.connect(host='127.0.0.1', port=cls.port, dbname='test_source_fence', user=user,
+    def connect(cls, user, dbname='test_source_fence'):
+        return psycopg2.connect(host='127.0.0.1', port=cls.port, dbname=dbname, user=user,
                                 connect_timeout=5)
 
     @classmethod
@@ -77,8 +87,11 @@ class PostgresFencePrototype(unittest.TestCase):
         try:
             if cls.started:
                 cls.run_tool('pg_ctl', '-D', str(cls.data), '-m', 'immediate', 'stop')
-        finally:
-            cls.tmp.cleanup()
+        except BaseException:
+            # Do not remove a cluster directory if the server may still run.
+            cls.tmp._finalizer.detach()
+            raise
+        cls.tmp.cleanup()
 
     @classmethod
     def tearDownClass(cls):

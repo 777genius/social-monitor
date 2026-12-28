@@ -38,8 +38,9 @@ python3 -B -m unittest discover -s ops/deploy/provider-isolation -p 'test_*.py'
 experiment on a synthetic table, not a migration or a production guard. With
 `SOURCE_FENCE_PG_TEST=1`, the test creates its own temporary PostgreSQL cluster,
 two unprivileged LOGIN roles and one isolated database, and stops the cluster
-afterwards. It requires `psycopg2`, PostgreSQL server tools on `PATH`, and an
-unprivileged OS account. It does not connect to a configured project database.
+afterwards. It requires `psycopg2`, PostgreSQL 17 or later server tools on
+`PATH`, and an unprivileged OS account. An explicitly enabled run fails if its
+requirements are missing. It does not connect to a configured project database.
 
 The synthetic RLS policy maps the authenticated `session_user` role OID to an
 exact scope in an inaccessible authority table. Each accepted write retains a
