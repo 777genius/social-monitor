@@ -224,8 +224,10 @@ exhausted connections or permanently malformed entries. It does not fence
 writes already performed by a worker after its retry claim expires; deployment
 and production grants are not verified.
 
-Retry claims are renewed with a bounded pool of two operations and at most one
-in-flight renewal per source binding. In a disposable PostgreSQL test, a row
+Before starting a claimed retry, the worker revalidates ownership; a failed
+check skips the handler and leaves the entry recoverable. Retry claims are
+renewed with a bounded pool of two operations and at most one in-flight
+renewal per source binding. In a disposable PostgreSQL test, a row
 lock blocks source A's renewal while source B renews and releases its claim,
 and a stale claim token cannot alter B after it is reclaimed. This reduces coupling but is
 not a general isolation guarantee: the queue tick still waits for stuck work,

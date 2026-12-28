@@ -122,7 +122,7 @@ export class ScanQueueDrainLoop implements OnModuleInit, OnModuleDestroy {
     try {
       await runSourceScopedDeliveries(deliveries, this.options.concurrency ?? 1, async (delivery) => {
         const { command } = delivery;
-        if (this.shuttingDown || !retryBatch.owns(delivery)) {
+        if (this.shuttingDown || !(await retryBatch.prepare(delivery)) || this.shuttingDown) {
           await batch.nack(delivery, { requeue: true });
           requeued += 1;
           return;

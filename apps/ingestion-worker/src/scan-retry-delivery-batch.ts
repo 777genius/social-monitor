@@ -62,6 +62,36 @@ export class ScanRetryDeliveryBatch {
     return !this.lost.has(delivery);
   }
 
+  /** Revalidate a claimed retry immediately before handing it to the handler. */
+  async prepare(delivery: QueueCommandDelivery): Promise<boolean> {
+    if (!this.deliveries.includes(delivery)) return true;
+    while (!this.stopping && this.pending.has(delivery) && !this.lost.has(delivery)) {
+      const current = this.renewals.get(delivery);
+      if (current !== undefined) {
+        await current;
+        return !this.stopping && this.pending.has(delivery) && !this.lost.has(delivery);
+      }
+      const retry = this.pending.get(delivery)!;
+      const source = retrySourceKey(retry);
+      const sameSource = [...this.renewals].find(([entry]) => {
+        const owner = this.pending.get(entry);
+        return owner !== undefined && retrySourceKey(owner) === source;
+      });
+      if (sameSource !== undefined) {
+        await sameSource[1];
+        continue;
+      }
+      if (this.renewals.size >= MAX_CONCURRENT_RENEWALS) {
+        await Promise.race(this.renewals.values());
+        continue;
+      }
+      this.renewalQueue.delete(delivery);
+      await this.startRenewal(delivery, retry);
+      return !this.stopping && this.pending.has(delivery) && !this.lost.has(delivery);
+    }
+    return false;
+  }
+
   async stopRenewal(): Promise<void> {
     if (this.timer !== undefined) clearInterval(this.timer);
     this.stopping = true;
@@ -97,26 +127,30 @@ export class ScanRetryDeliveryBatch {
       this.renewalQueue.delete(delivery);
       const retry = this.pending.get(delivery);
       if (retry === undefined || this.lost.has(delivery)) continue;
-      const source = retrySourceKey(retry);
-      this.renewingSources.add(source);
-      const renewal = Promise.resolve().then(() => retry.renew(this.clock.now())).then((owned) => {
-        if (!owned && this.pending.has(delivery)) this.lost.add(delivery);
-      }).catch((error: unknown) => {
-        if (!this.pending.has(delivery)) return;
-        // Stop starting work whose ownership cannot be established; expiry is the recovery path.
-        this.lost.add(delivery);
-        this.logger.error('scan retry claim renewal failed', {
-          commandId: delivery.command.commandId,
-          error: error instanceof Error ? error.message : 'Unknown retry renewal failure',
-          worker: 'ingestion-worker',
-        });
-      }).finally(() => {
-        this.renewals.delete(delivery);
-        this.renewingSources.delete(source);
-        this.pumpRenewals();
-      });
-      this.renewals.set(delivery, renewal);
+      void this.startRenewal(delivery, retry);
     }
+  }
+
+  private startRenewal(delivery: QueueCommandDelivery, retry: ScanRetryDelivery): Promise<void> {
+    const source = retrySourceKey(retry);
+    this.renewingSources.add(source);
+    const renewal = Promise.resolve().then(() => retry.renew(this.clock.now())).then((owned) => {
+      if (!owned && this.pending.has(delivery)) this.lost.add(delivery);
+    }).catch((error: unknown) => {
+      if (!this.pending.has(delivery)) return;
+      this.lost.add(delivery);
+      this.logger.error('scan retry claim renewal failed', {
+        commandId: delivery.command.commandId,
+        error: error instanceof Error ? error.message : 'Unknown retry renewal failure',
+        worker: 'ingestion-worker',
+      });
+    }).finally(() => {
+      this.renewals.delete(delivery);
+      this.renewingSources.delete(source);
+      this.pumpRenewals();
+    });
+    this.renewals.set(delivery, renewal);
+    return renewal;
   }
 }
 

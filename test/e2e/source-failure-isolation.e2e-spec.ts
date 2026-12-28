@@ -21,6 +21,7 @@ import { checkCandidateMemoryRefreshRace } from './support/candidate-memory-refr
 import { checkRetryRenewalIsolation } from './support/retry-renewal-isolation';
 import { checkRetryClaimIsolation } from './support/retry-claim-isolation';
 import { checkExpiredRetryLock } from './support/retry-expired-lock-isolation';
+import { checkRetryPreflightIsolation } from './support/retry-preflight-isolation';
 import type { ScanFailureQueuePort, ScanRetryQueuePort } from '../../libs/ingestion/ports';
 import { checkScopedWorkerProcesses } from './support/source-role-worker-race';
 import type { PrismaSourceCandidateMemoryClient } from '../../libs/ingestion/adapters/persistence/prisma/prisma-ingestion-client';
@@ -311,6 +312,9 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       const stillHeld = await client.query('SELECT source_binding_id FROM source_scan_admissions WHERE tenant_id=$1 AND source_binding_id=$2',
         [tenant, healthyBinding]);
       expect(stillHeld.rows).toEqual([{ source_binding_id: healthyBinding }]);
+      await checkRetryPreflightIsolation(client, moduleRef.get<ScanFailureQueuePort & ScanRetryQueuePort>(INGESTION_SCAN_FAILURE_QUEUE),
+        handler, { tenant, workspace, interest, stale: { binding: failedBinding, policy: failedPolicy },
+          healthy: { binding: cursorBinding, policy: cursorPolicy } });
       await checkRetryClaimIsolation(client, moduleRef.get<ScanFailureQueuePort & ScanRetryQueuePort>(INGESTION_SCAN_FAILURE_QUEUE),
         { tenant, workspace, interest, a: { binding: failedBinding, policy: failedPolicy },
           b: { binding: healthyBinding, policy: healthyPolicy } });

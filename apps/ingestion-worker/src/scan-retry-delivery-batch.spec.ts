@@ -77,6 +77,48 @@ describe('scan retry delivery batch', () => {
     await cleanup;
   });
 
+  it('checks a retry before execution and refuses an expired claim without waiting for the timer', async () => {
+    const claim = retry();
+    jest.mocked(claim.renew).mockResolvedValue(false);
+    const batch = new ScanRetryDeliveryBatch([claim], clock, logger);
+    expect(await batch.prepare(batch.deliveries[0]!)).toBe(false);
+    expect(claim.renew).toHaveBeenCalledTimes(1);
+    await batch.releaseUnsettled();
+  });
+
+  it('checks a different source while one preflight is blocked and serializes checks for the same source', async () => {
+    const stuck = retry(), sameSource = retry();
+    const healthy = { ...retry(), command: { ...retry().command, sourceBindingId: 'other-binding' } };
+    let release!: (value: boolean) => void;
+    jest.mocked(stuck.renew).mockImplementation(() => new Promise<boolean>((resolve) => { release = resolve; }));
+    const batch = new ScanRetryDeliveryBatch([stuck, sameSource, healthy], clock, logger);
+    const blocked = batch.prepare(batch.deliveries[0]!);
+    const sibling = batch.prepare(batch.deliveries[1]!);
+    try {
+      expect(await batch.prepare(batch.deliveries[2]!)).toBe(true);
+      expect(sameSource.renew).not.toHaveBeenCalled();
+    } finally {
+      release(true);
+      await blocked;
+      await sibling;
+      await batch.releaseUnsettled();
+    }
+    expect(sameSource.renew).toHaveBeenCalledTimes(1);
+  });
+
+  it('reuses an in-flight periodic renewal for the same claim', async () => {
+    const claim = retry();
+    let release!: (value: boolean) => void;
+    jest.mocked(claim.renew).mockImplementation(() => new Promise<boolean>((resolve) => { release = resolve; }));
+    const batch = new ScanRetryDeliveryBatch([claim], clock, logger);
+    await jest.advanceTimersByTimeAsync(60_000);
+    const prepared = batch.prepare(batch.deliveries[0]!);
+    expect(claim.renew).toHaveBeenCalledTimes(1);
+    release(true);
+    expect(await prepared).toBe(true);
+    await batch.releaseUnsettled();
+  });
+
   it('prevents starting a retry after ownership was lost', async () => {
     const claim = retry();
     jest.mocked(claim.renew).mockResolvedValue(false);

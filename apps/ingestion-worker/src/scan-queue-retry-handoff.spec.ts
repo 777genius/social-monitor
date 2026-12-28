@@ -23,12 +23,12 @@ const retryDelivery = (): ScanRetryDelivery => ({
   ack: jest.fn(async () => undefined), nack: jest.fn(async () => undefined), renew: jest.fn(async () => true),
 });
 
-const fixture = () => {
+const fixture = (concurrency = 1) => {
   const queue = { drain: jest.fn(async () => [] as readonly QueueCommandDelivery[]) };
   const retries = { claimRetries: jest.fn(async () => [] as readonly ScanRetryDelivery[]) };
   const handler = { handle: jest.fn(async () => undefined) };
   const loop = Reflect.construct(ScanQueueDrainLoop, [queue, handler, retries,
-    { enabled: true, runOnStart: false, intervalMs: 10, limit: 3 },
+    { enabled: true, runOnStart: false, intervalMs: 10, limit: 3, concurrency },
     new InMemoryMetricsRecorder(), new FixedClock(new Date('2026-10-30T12:00:00Z')),
   ]) as ScanQueueDrainLoop;
   return { queue, retries, handler, loop };
@@ -111,6 +111,43 @@ describe('scan broker and retry claim handoff', () => {
     expect(context.handler.handle).toHaveBeenCalledTimes(1);
     expect(retry.nack).toHaveBeenCalledWith({ requeue: true });
     expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('does not start a retry if shutdown begins during its ownership check', async () => {
+    const context = fixture();
+    const retry = retryDelivery();
+    let release!: (owned: boolean) => void;
+    jest.mocked(retry.renew).mockImplementation(() => new Promise<boolean>((resolve) => { release = resolve; }));
+    context.retries.claimRetries.mockResolvedValueOnce([retry]);
+    await context.loop.onModuleInit();
+    await jest.advanceTimersByTimeAsync(10);
+    const stopping = context.loop.onModuleDestroy();
+    release(true);
+    await stopping;
+    expect(context.handler.handle).not.toHaveBeenCalled();
+    expect(retry.nack).toHaveBeenCalledWith({ requeue: true });
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('processes another source while a retry ownership check is stalled', async () => {
+    const context = fixture(2);
+    const stuck = retryDelivery();
+    const healthy = { ...retryDelivery(), command: { ...retryDelivery().command,
+      scanJobId: 'other-scan', sourceBindingId: 'other-binding' } };
+    let release!: (owned: boolean) => void;
+    jest.mocked(stuck.renew).mockImplementation(() => new Promise<boolean>((resolve) => { release = resolve; }));
+    context.retries.claimRetries.mockResolvedValueOnce([stuck, healthy]);
+    await context.loop.onModuleInit();
+    try {
+      await jest.advanceTimersByTimeAsync(10);
+      expect(context.handler.handle).toHaveBeenCalledTimes(1);
+      expect(context.handler.handle).toHaveBeenCalledWith(expect.objectContaining({ payload: expect.objectContaining({ scanJobId: 'other-scan' }) }));
+      expect(healthy.ack).toHaveBeenCalledTimes(1);
+      expect(stuck.ack).not.toHaveBeenCalled();
+    } finally {
+      release(true);
+      await context.loop.onModuleDestroy();
+    }
   });
 
   it('requeues a broker delivery after lease contention without losing it', async () => {
