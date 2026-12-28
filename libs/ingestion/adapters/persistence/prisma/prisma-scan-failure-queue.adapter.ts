@@ -58,19 +58,19 @@ export class PrismaScanFailureQueueAdapter implements ScanFailureQueuePort, Scan
     return runWithSystemDatabaseAccess(
       'cross-tenant scan retry queue claim',
       async () => {
-        const claimedUntil = new Date(params.now.getTime() + params.visibilityTimeoutSeconds * 1000);
         type Claimed = PrismaScanFailureQueueEntryRecord & { readonly claimToken: string };
         const records = await withPrismaWriteRetry(() => this.prisma.$queryRaw<readonly Claimed[]>`
           WITH eligible AS (
             SELECT "id" FROM public."scan_failure_queue_entries"
             WHERE "status" = 'RETRY_ENQUEUED'
-              AND ("claimed_until" IS NULL OR "claimed_until" <= ${params.now})
+              AND ("claimed_until" IS NULL OR "claimed_until" <= clock_timestamp())
             ORDER BY "created_at", "id"
             LIMIT ${params.limit}
             FOR UPDATE SKIP LOCKED
           )
           UPDATE public."scan_failure_queue_entries" AS entry
-          SET "claim_token" = gen_random_uuid(), "claimed_until" = ${claimedUntil}
+          SET "claim_token" = gen_random_uuid(),
+              "claimed_until" = clock_timestamp() + ${params.visibilityTimeoutSeconds} * INTERVAL '1 second'
           FROM eligible WHERE entry."id" = eligible."id"
           RETURNING entry."id", entry."tenant_id" AS "tenantId", entry."workspace_id" AS "workspaceId",
             entry."scan_job_id" AS "scanJobId", entry."interest_id" AS "interestId",

@@ -215,9 +215,14 @@ fresh database-generated token per row. A locked row no longer blocks another
 available retry in the tested PostgreSQL scenario. An invalid source query is
 counted without logging its payload and remains claimed until expiry while
 healthy rows are returned. Concurrent acquisition and stale-token behavior are
-also checked on disposable databases. This does not isolate table-level locks,
-exhausted connections, permanently malformed entries or an inaccurate caller
-clock, and deployment and production grants are not verified.
+also checked on disposable databases. PostgreSQL time governs acquisition and
+expiry; renewal, acknowledgement and rejection check expiry after obtaining
+the row lock. E2E holds a row lock until the claim expires and verifies all
+three stale operations leave it recoverable. A caller clock ahead of PostgreSQL
+can conservatively reject renewal. This does not isolate table-level locks,
+exhausted connections or permanently malformed entries. It does not fence
+writes already performed by a worker after its retry claim expires; deployment
+and production grants are not verified.
 
 Retry claims are renewed with a bounded pool of two operations and at most one
 in-flight renewal per source binding. In a disposable PostgreSQL test, a row

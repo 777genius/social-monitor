@@ -54,17 +54,41 @@ PrismaIngestionClient['scanFailureQueueEntry'] => ({
 });
 
 /** In-memory ownership fixture; PostgreSQL locking is verified separately. */
-export function createScanRetryClaimFixture(records: PrismaScanFailureQueueEntryRecord[]): PrismaIngestionClient['$queryRaw'] {
-  return async <T>(_query: TemplateStringsArray, ...values: unknown[]): Promise<T> => {
-    const [now, limit, claimedUntil] = values as [Date, number, Date];
-    const eligible = records.filter((record) => record.status === 'RETRY_ENQUEUED' &&
-      (record.claimedUntil == null || record.claimedUntil <= now))
-      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id)).slice(0, limit);
-    const claimed = eligible.map((record) => {
-      const next = { ...record, claimToken: randomUUID(), claimedUntil };
-      records[records.indexOf(record)] = next;
-      return next;
-    });
-    return claimed as T;
+export function createScanRetryClaimFixture(records: PrismaScanFailureQueueEntryRecord[], time: { now: Date }): PrismaIngestionClient['$queryRaw'] {
+  return async <T>(query: TemplateStringsArray, ...values: unknown[]): Promise<T> => {
+    const sql = query.join('?');
+    if (sql.includes('WITH eligible AS')) {
+      const [limit, ttl] = values as [number, number];
+      const eligible = records.filter((record) => record.status === 'RETRY_ENQUEUED' &&
+        (record.claimedUntil == null || record.claimedUntil <= time.now))
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id)).slice(0, limit);
+      const claimed = eligible.map((record) => {
+        const next = { ...record, claimToken: randomUUID(), claimedUntil: new Date(time.now.getTime() + ttl * 1000) };
+        records[records.indexOf(record)] = next;
+        return next;
+      });
+      return claimed as T;
+    }
+    const [id, tenant, workspace, token] = values as [string, string, string, string];
+    const index = records.findIndex((record) => record.id === id && record.tenantId === tenant &&
+      record.workspaceId === workspace && record.claimToken === token && record.status === 'RETRY_ENQUEUED');
+    if (index < 0) return [] as T;
+    const record = records[index]!;
+    if (sql.includes('INTERVAL')) {
+      const [, , , , ttl, requestedAt] = values as [string, string, string, string, number, Date];
+      const effectiveTime = Math.max(time.now.getTime(), requestedAt.getTime());
+      time.now = new Date(effectiveTime);
+      if (record.claimedUntil == null || record.claimedUntil.getTime() <= effectiveTime) return [] as T;
+      records[index] = { ...record, claimedUntil: new Date(effectiveTime + ttl * 1000) };
+    } else {
+      if (record.claimedUntil == null || record.claimedUntil <= time.now) return [] as T;
+      if (sql.includes('DELETE FROM')) records.splice(index, 1);
+      else {
+        const requeue = values[4] as boolean;
+        records[index] = { ...record, claimToken: null, claimedUntil: null,
+          status: requeue ? 'RETRY_ENQUEUED' : 'DEAD_LETTERED' };
+      }
+    }
+    return [{ id }] as T;
   };
 }

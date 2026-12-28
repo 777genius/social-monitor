@@ -20,6 +20,7 @@ import { checkSourceAdmissionTenantRls } from './support/source-admission-rls-ch
 import { checkCandidateMemoryRefreshRace } from './support/candidate-memory-refresh-race';
 import { checkRetryRenewalIsolation } from './support/retry-renewal-isolation';
 import { checkRetryClaimIsolation } from './support/retry-claim-isolation';
+import { checkExpiredRetryLock } from './support/retry-expired-lock-isolation';
 import type { ScanFailureQueuePort, ScanRetryQueuePort } from '../../libs/ingestion/ports';
 import { checkScopedWorkerProcesses } from './support/source-role-worker-race';
 import type { PrismaSourceCandidateMemoryClient } from '../../libs/ingestion/adapters/persistence/prisma/prisma-ingestion-client';
@@ -313,6 +314,8 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       await checkRetryClaimIsolation(client, moduleRef.get<ScanFailureQueuePort & ScanRetryQueuePort>(INGESTION_SCAN_FAILURE_QUEUE),
         { tenant, workspace, interest, a: { binding: failedBinding, policy: failedPolicy },
           b: { binding: healthyBinding, policy: healthyPolicy } });
+      await checkExpiredRetryLock(client, moduleRef.get<ScanFailureQueuePort & ScanRetryQueuePort>(INGESTION_SCAN_FAILURE_QUEUE),
+        { tenant, workspace, interest, binding: failedBinding, policy: failedPolicy });
       await checkRetryRenewalIsolation(client, moduleRef.get<ScanFailureQueuePort & ScanRetryQueuePort>(INGESTION_SCAN_FAILURE_QUEUE),
         { tenant, workspace, interest, a: { binding: failedBinding, policy: failedPolicy },
           b: { binding: healthyBinding, policy: healthyPolicy } });
@@ -341,5 +344,5 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       }
       await client.end();
     }
-  }, 60_000);
+  }, 75_000);
 });

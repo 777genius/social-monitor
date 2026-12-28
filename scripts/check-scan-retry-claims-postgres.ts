@@ -115,6 +115,7 @@ async function main(): Promise<void> {
 
     // A replacement adapter models restart; ownership lives in PostgreSQL, not process memory.
     const restarted = new PrismaScanFailureQueueAdapter(connection, new InMemoryMetricsRecorder(), ids);
+    await schemaPool.query("UPDATE scan_failure_queue_entries SET claimed_until=clock_timestamp()-interval '1 second' WHERE scan_job_id=$1", [command.scanJobId]);
     const recovered = (await restarted.claimRetries(claimAt(540_000)))[0]!;
     assert(recovered, 'Expired claim must become available after restart');
     assert.equal(await oldOwner.renew(new Date(540_001)), false);

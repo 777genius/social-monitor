@@ -30,6 +30,7 @@ export interface ScanFailureQueuePort {
 export interface ScanRetryQueuePort {
   claimRetries(params: {
     readonly limit: number;
+    /** Time for in-memory implementations; durable stores use their authoritative clock. */
     readonly now: Date;
     readonly visibilityTimeoutSeconds: number;
   }): Promise<readonly ScanRetryDelivery[]>;
@@ -39,7 +40,7 @@ export interface ScanRetryQueuePort {
  * An operation from a released or replaced generation must not change the new owner. */
 export type ScanRetryDelivery = {
   readonly command: RetryScanCommand;
-  /** False means ownership expired or another consumer owns this entry. */
+  /** False means ownership expired or another consumer owns this entry. Durable stores use their own clock. */
   renew(now: Date): Promise<boolean>;
   ack(): Promise<void>;
   nack(params: { readonly requeue: boolean }): Promise<void>;

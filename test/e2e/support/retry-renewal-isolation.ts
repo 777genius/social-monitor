@@ -46,8 +46,8 @@ export async function checkRetryRenewalIsolation(client: Client, queue: ScanFail
     const deadline = new Promise<never>((_, reject) => { timeout = setTimeout(() => reject(new Error('Healthy retry renewal stalled')), 4_000); });
     expect(await Promise.race([secondRenewed, deadline])).toBe(true);
     expect(firstFinished).toBe(false);
-    const result = await client.query('SELECT claimed_until FROM scan_failure_queue_entries WHERE scan_job_id=$1', [bJob]);
-    expect(result.rows[0].claimed_until.getTime()).toBe(now.getTime() + 360_000);
+    const result = await client.query("SELECT claimed_until > clock_timestamp() + interval '290 seconds' AS renewed FROM scan_failure_queue_entries WHERE scan_job_id=$1", [bJob]);
+    expect(result.rows).toEqual([{ renewed: true }]);
     cleanup = batch.releaseUnsettled();
     await Promise.race([secondReleased, deadline]);
     const released = await client.query('SELECT claimed_until FROM scan_failure_queue_entries WHERE scan_job_id=$1', [bJob]);

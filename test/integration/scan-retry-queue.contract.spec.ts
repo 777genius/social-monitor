@@ -19,17 +19,23 @@ const command: RetryScanCommand = {
   attemptNumber: 1, nextAttemptNumber: 2, retryBudget: 3, failureReason: 'Provider unavailable',
 };
 type Queue = ScanRetryQueuePort & ScanFailureInspectionPort & ScanFailureQueuePort;
+const fixtureTimes = new WeakMap<Queue, { now: Date }>();
 const factories: Record<string, () => Queue> = {
   'in-memory': () => new InMemoryScanFailureQueueAdapter(new InMemoryMetricsRecorder()),
   prisma: () => {
     const records: PrismaScanFailureQueueEntryRecord[] = [];
     const scanFailureQueueEntry = createScanFailureQueueFixture(records, new FixedClock(new Date(0)));
-    return new PrismaScanFailureQueueAdapter({ scanFailureQueueEntry, $queryRaw: createScanRetryClaimFixture(records) }, new InMemoryMetricsRecorder(), new CryptoIdGenerator());
+    const time = { now: new Date(0) };
+    const queue = new PrismaScanFailureQueueAdapter({ scanFailureQueueEntry, $queryRaw: createScanRetryClaimFixture(records, time) }, new InMemoryMetricsRecorder(), new CryptoIdGenerator());
+    fixtureTimes.set(queue, time);
+    return queue;
   },
 };
-const claim = (queue: ScanRetryQueuePort, milliseconds = 0) => queue.claimRetries({
-  now: new Date(milliseconds), limit: 5, visibilityTimeoutSeconds: 300,
-});
+const claim = (queue: Queue, milliseconds = 0) => {
+  const time = fixtureTimes.get(queue);
+  if (time !== undefined) time.now = new Date(milliseconds);
+  return queue.claimRetries({ now: new Date(milliseconds), limit: 5, visibilityTimeoutSeconds: 300 });
+};
 
 describe.each(Object.entries(factories))('%s acknowledged scan retry contract', (_, create) => {
   it('keeps a claimed row durable and unavailable until acknowledged', async () => {
