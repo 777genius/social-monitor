@@ -14,7 +14,7 @@ afterEach(() => {
 
 const suffix = "0123456789abcdef0123";
 const database = `reader_summary_publication_test_${suffix}`;
-const context = { databaseName: database, adminDatabaseUrl: `postgresql://social_monitor_publication_admin_${suffix}:synthetic@127.0.0.1:5432/${database}` };
+const context = { databaseName: database, adminDatabaseUrl: `postgresql://social_monitor_publication_admin_${suffix}:password@127.0.0.1:5432/${database}` };
 const fixture: VerifiedGitHubScanFixture = {
   ...readerSummaryPublicationFixtureScope, sourceBindingId: "synthetic-binding", scanJobId: "synthetic-job",
   scanPolicyId: "synthetic-policy", requestedAt: "2026-07-25T12:00:00.000Z", completedAt: "2026-07-25T12:05:00.000Z",
