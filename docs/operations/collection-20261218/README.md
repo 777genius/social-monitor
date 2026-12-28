@@ -60,7 +60,9 @@ its private `/tmp/TEST-source-isolation-pg.*` cluster root. The test validates
 the database name, port, directory custody and server data directory before it
 inserts uniquely scoped synthetic rows. Without both variables this case is
 explicitly skipped. It passed locally on PostgreSQL 17 using an empty database
-initialized from the Prisma schema. That setup does not install production
+initialized from the Prisma schema. It also injects a projection failure after
+source-item writes and checks that the next source writes and advances while
+the partial source's cursor remains unchanged. That setup does not install production
 RLS or prove production migration history, role fencing or hung-process isolation.
 
 The separate `provider-reconciliation-cascade.patch` includes the native policy

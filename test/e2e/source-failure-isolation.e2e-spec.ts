@@ -6,13 +6,14 @@ import { tenantId, workspaceId } from '@social-monitor/shared-kernel';
 
 import { ArticleContentSourceItemEnrichmentAdapter } from '../../apps/ingestion-worker/src/article-content-enrichment.module';
 import { IngestionWorkerModule } from '../../apps/ingestion-worker/src/ingestion-worker.module';
+import { INGESTION_FEED_PROJECTION } from '../../apps/ingestion-worker/src/ingestion-worker-provider-tokens';
 import { InMemoryFeedItemReadRepository } from '../../libs/feed/adapters/persistence/in-memory-feed-item-read.repository';
 import { InMemoryScanAttemptRepository } from '../../libs/ingestion/adapters/persistence/in-memory-scan-attempt.repository';
 import { InMemoryScanCursorRepository } from '../../libs/ingestion/adapters/persistence/in-memory-scan-cursor.repository';
 import { InMemorySourceItemRepository } from '../../libs/ingestion/adapters/persistence/in-memory-source-item.repository';
 import { RegistrySourceFetcherAdapter } from '../../libs/ingestion/adapters/source/registry-source-fetcher.adapter';
 import { ExecuteScanCommandHandler } from '../../libs/ingestion/interfaces/queue/execute-scan-command.handler';
-import { SourceFetchError, noopSourceItemEnrichment, type FetchSourceItemsCommand, type SourceFetcherPort } from '../../libs/ingestion/ports';
+import { SourceFetchError, noopSourceItemEnrichment, type FeedProjectionPort, type FetchSourceItemsCommand, type SourceFetcherPort } from '../../libs/ingestion/ports';
 import { deterministicTestUuid } from './support/deterministic-test-uuid';
 
 class OneUnavailableSource implements SourceFetcherPort {
@@ -113,13 +114,17 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       const failedBinding = randomUUID(), healthyBinding = randomUUID();
       const failedJob = randomUUID(), healthyJob = randomUUID();
       const failedPolicy = randomUUID(), healthyPolicy = randomUUID(), catalog = randomUUID();
+      const partialBinding = randomUUID(), laterBinding = randomUUID();
+      const partialJob = randomUUID(), laterJob = randomUUID();
+      const partialPolicy = randomUUID(), laterPolicy = randomUUID();
       await client.query('INSERT INTO tenants(id,slug,name,updated_at) VALUES ($1,$2,$3,now())', [tenant, `test-${tenant}`, 'Synthetic tenant']);
       await client.query('INSERT INTO workspaces(id,tenant_id,slug,name,updated_at) VALUES ($1,$2,$3,$4,now())', [workspace, tenant, 'test-workspace', 'Synthetic workspace']);
       await client.query('INSERT INTO interests(id,tenant_id,workspace_id,name,query,updated_at) VALUES ($1,$2,$3,$4,$5,now())',
         [interest, tenant, workspace, 'Synthetic interest', 'synthetic query']);
       await client.query('INSERT INTO source_catalog_entries(id,provider_key,display_name,acquisition_mode,readiness,updated_at) VALUES ($1,$2,$3,$4,$5,now())',
         [catalog, `fake-${catalog}`, 'Synthetic source', 'fixture', 'test']);
-      for (const [binding, policy] of [[failedBinding, failedPolicy], [healthyBinding, healthyPolicy]]) {
+      for (const [binding, policy] of [[failedBinding, failedPolicy], [healthyBinding, healthyPolicy],
+        [partialBinding, partialPolicy], [laterBinding, laterPolicy]]) {
         await client.query('INSERT INTO source_bindings(id,tenant_id,workspace_id,interest_id,source_catalog_entry_id,capability_profile_version,status,config,updated_at) VALUES ($1,$2,$3,$4,$5,1,$6,$7,now())',
           [binding, tenant, workspace, interest, catalog, 'ENABLED', {}]);
         await client.query('INSERT INTO scan_policies(id,tenant_id,workspace_id,source_binding_id,interval_seconds,freshness_seconds,retry_budget,next_run_at,updated_at) VALUES ($1,$2,$3,$4,3600,3600,0,now(),now())',
@@ -153,6 +158,35 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       expect(cursors.rows).toEqual([{ source_binding_id: healthyBinding }]);
       const counts = await client.query('SELECT (SELECT count(*)::int FROM source_items WHERE tenant_id=$1) AS source, (SELECT count(*)::int FROM feed_items WHERE tenant_id=$1) AS feed', [tenant]);
       expect(counts.rows).toEqual([{ source: 2, feed: 2 }]);
+
+      // Force a failure after source-item writes but before feed projection;
+      // the following source must still persist and advance its own cursor.
+      const projection = moduleRef.get<FeedProjectionPort>(INGESTION_FEED_PROJECTION);
+      const project = projection.project.bind(projection);
+      jest.spyOn(projection, 'project').mockImplementation(async (input) => {
+        if (input.sourceBindingId === partialBinding) throw new Error('synthetic projection failure');
+        return project(input);
+      });
+      await expect(handler.handle(command(partialBinding, partialJob, partialPolicy)))
+        .rejects.toThrow('synthetic projection failure');
+      await expect(handler.handle(command(laterBinding, laterJob, laterPolicy)))
+        .resolves.toMatchObject({ fetched: 2, inserted: 2, projected: 2 });
+      const partialAttempt = await client.query('SELECT status FROM scan_attempts WHERE scan_job_id=$1', [partialJob]);
+      expect(partialAttempt.rows).toEqual([{ status: 'FAILED' }]);
+      const effects = await client.query(
+        'SELECT source_binding_id,count(*)::int AS n FROM source_items WHERE tenant_id=$1 GROUP BY source_binding_id', [tenant]);
+      expect(effects.rows).toEqual(expect.arrayContaining([
+        { source_binding_id: partialBinding, n: 2 }, { source_binding_id: laterBinding, n: 2 },
+      ]));
+      const projected = await client.query(
+        'SELECT source_binding_id,count(*)::int AS n FROM feed_items WHERE tenant_id=$1 GROUP BY source_binding_id', [tenant]);
+      expect(projected.rows).toEqual(expect.arrayContaining([{ source_binding_id: laterBinding, n: 2 }]));
+      expect(projected.rows).not.toEqual(expect.arrayContaining([expect.objectContaining({ source_binding_id: partialBinding })]));
+      const finalCursors = await client.query('SELECT source_binding_id FROM cursor_checkpoints WHERE tenant_id=$1', [tenant]);
+      expect(finalCursors.rows).toEqual(expect.arrayContaining([
+        { source_binding_id: healthyBinding }, { source_binding_id: laterBinding },
+      ]));
+      expect(finalCursors.rows).not.toEqual(expect.arrayContaining([{ source_binding_id: partialBinding }]));
     } finally {
       if (moduleRef) await moduleRef.close();
       for (const [name, value] of Object.entries(savedEnvironment)) {
