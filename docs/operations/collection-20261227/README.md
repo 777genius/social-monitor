@@ -36,3 +36,18 @@ restorable database backup, verify the full pin closure, and have a tested
 rollback and interrupted-install recovery procedure. Observe subsequent natural
 service invocations and their source-specific outcomes. A successful synthetic
 test or timer activation alone is not evidence of collection.
+
+On 2026-12-28 the six-file candidate was installed under the native lock after
+an encrypted differential backup (`20261228-042028F_20261228-051424D`) and a
+consistent SQLite queue snapshot. The installer retained six verified rollback
+preimages and its committed marker; all postimage hashes and native admission
+were independently checked afterwards. There were no active or UNKNOWN tickets
+at that check. The first install attempt refused before mutation because its
+`oneshot` systemd start job was visible to native admission; a read-only probe
+identified the manager-job boundary, and the successful attempt used a simple
+service once its start job cleared. The native guard was not changed.
+
+A scheduled Hia invocation was deferred during the backup at native admission;
+the exact cause of that refusal was not established. No natural post-install
+source outcome has yet been verified. The candidate still has the shared-writer
+and UNKNOWN limitations above, and CI and release qualification remain open.
