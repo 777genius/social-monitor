@@ -83,6 +83,19 @@ a new admission is issued, that process can use the new admission through raw
 SQL. Process closure or a database-enforced attempt-specific credential is
 therefore required before admitting a successor; this policy alone is not a
 late-writer fence.
+The candidate attempt and failure-queue policies also take the existing
+invoker admission lock for their exact binding and job, including raw writes;
+the failure queue additionally checks the provider. Source roles need the
+minimum admission privileges required by PostgreSQL row locking, which remain
+subject to a real grant audit. Lease, candidate-memory and staged-observation
+policies still need separate locking and lock-order review; this change is not
+a complete workflow fence. Admission rows cannot be updated in place, so a
+column-level UPDATE grant needed for row locking cannot rewrite their identity;
+the candidate also rejects table truncation;
+deletion and recreation still require per-attempt authority to be safe.
+Raw insert, update and delete races for both workflow tables passed on a
+disposable minimal PostgreSQL schema. The corresponding full Prisma-schema
+race is included in the contained Linux CI test and has not yet been verified.
 
 The acquisition plan has an explicitly opt-in experimental initial concurrency
 of two, with per-binding and per-provider lanes. A synthetic acquisition test

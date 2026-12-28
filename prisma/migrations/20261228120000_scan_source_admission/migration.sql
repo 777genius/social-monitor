@@ -218,6 +218,20 @@ CREATE UNIQUE INDEX "source_scan_admission_scope_key"
   ON "source_scan_admissions" ("tenant_id", "workspace_id", "source_binding_id");
 CREATE UNIQUE INDEX "source_scan_admission_job_key"
   ON "source_scan_admissions" ("tenant_id", "workspace_id", "scan_job_id");
+-- PostgreSQL row locks require an UPDATE privilege. An admission is never
+-- updated in place; requiring deletion and a new identity prevents that
+-- lock privilege from becoming permission to rewrite its scope or job.
+CREATE FUNCTION public."source_scan_admission_immutable"()
+RETURNS TRIGGER LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+  RAISE EXCEPTION 'source admission identity is immutable' USING ERRCODE='23514';
+END;
+$$;
+REVOKE ALL ON FUNCTION public."source_scan_admission_immutable"() FROM PUBLIC;
+CREATE TRIGGER source_scan_admission_immutable BEFORE UPDATE ON "source_scan_admissions"
+  FOR EACH ROW EXECUTE FUNCTION public."source_scan_admission_immutable"();
+CREATE TRIGGER source_scan_admission_no_truncate BEFORE TRUNCATE ON "source_scan_admissions"
+  FOR EACH STATEMENT EXECUTE FUNCTION public."source_scan_admission_immutable"();
 ALTER TABLE "source_scan_admissions" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "source_scan_admissions" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "tenant_isolation" ON "source_scan_admissions"
@@ -226,6 +240,24 @@ CREATE POLICY "tenant_isolation" ON "source_scan_admissions"
 CREATE POLICY "source_scope" ON "source_scan_admissions" AS RESTRICTIVE
   USING (public.source_scan_scope_matches("tenant_id", "workspace_id", "source_binding_id", "provider_key"))
   WITH CHECK (public.source_scan_scope_matches("tenant_id", "workspace_id", "source_binding_id", "provider_key"));
+
+-- Source workers must not mutate another binding's admitted workflow.
+-- The invoker sees only admissions allowed by the existing tenant and source
+-- policies. The row lock survives until the protected statement's transaction
+-- ends; absence or revocation is not treated as permission to finish a job.
+CREATE FUNCTION public."source_active_admission_matches"(
+  p_tenant UUID, p_workspace UUID, p_binding UUID, p_job UUID)
+RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog AS $$
+BEGIN
+  PERFORM 1 FROM public.source_scan_admissions a
+    WHERE a.tenant_id=p_tenant AND a.workspace_id=p_workspace AND a.source_binding_id=p_binding
+      AND (p_job IS NULL OR a.scan_job_id=p_job) FOR SHARE OF a;
+  RETURN FOUND;
+END;
+$$;
+REVOKE ALL ON FUNCTION public."source_active_admission_matches"(UUID,UUID,UUID,UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public."source_active_admission_matches"(UUID,UUID,UUID,UUID)
+  TO "social_monitor_public_schema_owner";
 
 -- A job lease is usable only through its own source admission. The caller must
 -- insert admission first and delete the job lease before deleting admission.
@@ -320,42 +352,20 @@ CREATE POLICY "source_scope" ON "cursor_checkpoints" AS RESTRICTIVE
 ALTER TABLE "scan_attempts" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "scan_attempts" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "source_scope" ON "scan_attempts" AS RESTRICTIVE
-  USING (EXISTS (SELECT 1 FROM "source_scan_admissions" a
-    WHERE a."tenant_id"="scan_attempts"."tenant_id" AND a."workspace_id"="scan_attempts"."workspace_id"
-      AND a."source_binding_id"="scan_attempts"."source_binding_id" AND a."scan_job_id"="scan_attempts"."scan_job_id"))
-  WITH CHECK (EXISTS (SELECT 1 FROM "source_scan_admissions" a
-    WHERE a."tenant_id"="scan_attempts"."tenant_id" AND a."workspace_id"="scan_attempts"."workspace_id"
-      AND a."source_binding_id"="scan_attempts"."source_binding_id" AND a."scan_job_id"="scan_attempts"."scan_job_id"));
+  USING (public.source_active_admission_matches("tenant_id","workspace_id","source_binding_id","scan_job_id"))
+  WITH CHECK (public.source_active_admission_matches("tenant_id","workspace_id","source_binding_id","scan_job_id"));
 
 ALTER TABLE "scan_failure_queue_entries" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "scan_failure_queue_entries" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "source_scope" ON "scan_failure_queue_entries" AS RESTRICTIVE
-  USING (EXISTS (SELECT 1 FROM "source_scan_admissions" a
+  USING (public.source_active_admission_matches("tenant_id","workspace_id","source_binding_id","scan_job_id") AND EXISTS (SELECT 1 FROM "source_scan_admissions" a
     WHERE a."tenant_id"="scan_failure_queue_entries"."tenant_id" AND a."workspace_id"="scan_failure_queue_entries"."workspace_id"
       AND a."source_binding_id"="scan_failure_queue_entries"."source_binding_id" AND a."scan_job_id"="scan_failure_queue_entries"."scan_job_id"
       AND a."provider_key"="scan_failure_queue_entries"."provider_key"))
-  WITH CHECK (EXISTS (SELECT 1 FROM "source_scan_admissions" a
+  WITH CHECK (public.source_active_admission_matches("tenant_id","workspace_id","source_binding_id","scan_job_id") AND EXISTS (SELECT 1 FROM "source_scan_admissions" a
     WHERE a."tenant_id"="scan_failure_queue_entries"."tenant_id" AND a."workspace_id"="scan_failure_queue_entries"."workspace_id"
       AND a."source_binding_id"="scan_failure_queue_entries"."source_binding_id" AND a."scan_job_id"="scan_failure_queue_entries"."scan_job_id"
       AND a."provider_key"="scan_failure_queue_entries"."provider_key"));
-
--- Source workers must not change another binding's schedule or job outcome.
--- The invoker sees only admissions allowed by the existing tenant and source
--- policies. The row lock survives until the protected statement's transaction
--- ends; absence or revocation is not treated as permission to finish a job.
-CREATE FUNCTION public."source_active_admission_matches"(
-  p_tenant UUID, p_workspace UUID, p_binding UUID, p_job UUID)
-RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog AS $$
-BEGIN
-  PERFORM 1 FROM public.source_scan_admissions a
-    WHERE a.tenant_id=p_tenant AND a.workspace_id=p_workspace AND a.source_binding_id=p_binding
-      AND (p_job IS NULL OR a.scan_job_id=p_job) FOR SHARE OF a;
-  RETURN FOUND;
-END;
-$$;
-REVOKE ALL ON FUNCTION public."source_active_admission_matches"(UUID,UUID,UUID,UUID) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public."source_active_admission_matches"(UUID,UUID,UUID,UUID)
-  TO "social_monitor_public_schema_owner";
 
 -- The owner exception is reserved for audited SECURITY DEFINER recovery and
 -- migration operations. No source role may inherit or assume that owner.

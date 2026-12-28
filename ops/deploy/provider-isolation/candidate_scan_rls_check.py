@@ -100,6 +100,34 @@ def check_candidate_scan_rls(case):
             cur.execute('SELECT id FROM scan_policies WHERE id=%s', (POLICY_A,))
             case.assertEqual(cur.fetchall(), [])
         a.rollback()
+        for kind in ('attempt', 'failure'):
+            with admin.cursor() as cur:
+                cur.execute("INSERT INTO source_scan_admissions(id,tenant_id,workspace_id,source_binding_id,provider_key,scan_job_id,acquired_at) VALUES (%s,%s,%s,%s,'fake-source',%s,now())", (ADMISSION_A, TENANT, WORKSPACE, BINDING_A, JOB_A))
+            _scope(a)
+            with a.cursor() as cur:
+                if kind == 'attempt':
+                    _insert_attempt(cur, BINDING_A, JOB_A)
+                else:
+                    cur.execute('SAVEPOINT forged_provider')
+                    with case.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                        _insert_failure(cur, FAILURE_FORGED, BINDING_A, POLICY_A, JOB_A, 'other-source')
+                    cur.execute('ROLLBACK TO SAVEPOINT forged_provider')
+                    _insert_failure(cur, FAILURE_A, BINDING_A, POLICY_A, JOB_A, 'fake-source')
+            _race_revocation(case, admin, a, b, revoker, kind)
+            case.termination.check()
+            _scope(a)
+            with a.cursor() as cur:
+                if kind == 'attempt':
+                    cur.execute("UPDATE scan_attempts SET failure_reason='late' WHERE scan_job_id=%s", (JOB_A,))
+                else:
+                    cur.execute("UPDATE scan_failure_queue_entries SET failure_reason='late' WHERE id=%s", (FAILURE_A,))
+                case.assertEqual(cur.rowcount, 0)
+                cur.execute('SAVEPOINT stale_insert')
+                with case.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                    if kind == 'attempt': _insert_attempt(cur, BINDING_A, JOB_A)
+                    else: _insert_failure(cur, FAILURE_FORGED, BINDING_A, POLICY_A, JOB_A, 'fake-source')
+                cur.execute('ROLLBACK TO SAVEPOINT stale_insert')
+            a.rollback()
         check_cursor_generations(case, admin, b, database, _scope,
                                  (TENANT, WORKSPACE, BINDING_A, BINDING_B, JOB_A, JOB_B, ADMISSION_B))
     finally:
@@ -132,6 +160,9 @@ JOB_B = '10000000-0000-4000-8000-000000000010'
 ADMISSION_A = '10000000-0000-4000-8000-000000000011'
 ADMISSION_B = '10000000-0000-4000-8000-000000000012'
 PROFILE = '10000000-0000-4000-8000-000000000013'
+FAILURE_A = '10000000-0000-4000-8000-000000000014'
+FAILURE_B = '10000000-0000-4000-8000-000000000015'
+FAILURE_FORGED = '10000000-0000-4000-8000-000000000016'
 
 
 def _scope(connection):
@@ -172,9 +203,15 @@ def _race_revocation(case, admin, a, b, revoker, kind):
             if kind == 'policy':
                 cur.execute('UPDATE scan_policies SET freshness_seconds=freshness_seconds WHERE id=%s RETURNING id::text', (POLICY_B,))
                 case.assertEqual(cur.fetchall(), [(POLICY_B,)])
-            else:
+            elif kind == 'job':
                 cur.execute("UPDATE scan_jobs SET failure_reason='synthetic' WHERE id=%s RETURNING id::text", (JOB_B,))
                 case.assertEqual(cur.fetchall(), [(JOB_B,)])
+            elif kind == 'attempt':
+                _insert_attempt(cur, BINDING_B, JOB_B)
+            elif kind == 'failure':
+                _insert_failure(cur, FAILURE_B, BINDING_B, POLICY_B, JOB_B, 'fake-source')
+            else:
+                raise AssertionError('Unknown synthetic revocation phase')
         b.commit()
         a.commit()
         case.assertTrue(finished.wait(5))
@@ -191,6 +228,18 @@ def _race_revocation(case, admin, a, b, revoker, kind):
         except BaseException:
             type(case).custody.unproven = True
             raise
+
+
+def _insert_attempt(cur, binding, job):
+    cur.execute("INSERT INTO scan_attempts(scan_job_id,tenant_id,workspace_id,source_binding_id,status,started_at,updated_at) VALUES (%s,%s,%s,%s,'RUNNING',now(),now()) RETURNING scan_job_id::text",
+                (job, TENANT, WORKSPACE, binding))
+    if cur.fetchall() != [(job,)]: raise AssertionError('Synthetic scan attempt was not inserted')
+
+
+def _insert_failure(cur, entry, binding, policy, job, provider):
+    cur.execute("INSERT INTO scan_failure_queue_entries(id,tenant_id,workspace_id,scan_job_id,interest_id,source_binding_id,scan_policy_id,provider_key,source_query,correlation_id,causation_id,attempt_number,retry_budget,failure_reason,status) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'{}','synthetic','synthetic',1,0,'synthetic','DEAD_LETTERED') RETURNING id::text",
+                (entry, TENANT, WORKSPACE, job, INTEREST, binding, policy, provider))
+    if cur.fetchall() != [(entry,)]: raise AssertionError('Synthetic scan failure was not inserted')
 
 
 def _seed(cur):

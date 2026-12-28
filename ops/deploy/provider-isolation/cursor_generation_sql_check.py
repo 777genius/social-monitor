@@ -100,6 +100,7 @@ def _schema(admin):
         for role in (OLD, ROTATED, NEW, OTHER):
             cur.execute(f'GRANT USAGE ON SCHEMA public TO {role}; GRANT SELECT,INSERT,UPDATE ON cursor_checkpoints TO {role}; GRANT SELECT ON source_scan_admissions TO {role}')
             cur.execute(f'GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid,text), public.source_scan_cursor_generation(uuid,uuid,uuid,text,uuid,uuid), public.source_scan_cursor_generation_matches(uuid,uuid,uuid,text,uuid,uuid,uuid), public.source_scan_cursor_admission_matches(uuid,uuid,uuid,text) TO {role}')
+        cur.execute(f'GRANT UPDATE(id) ON source_scan_admissions TO {OLD}')
         cur.execute('''INSERT INTO source_catalog_entries(id,provider_key,acquisition_mode,readiness) VALUES (%s,'fake-source','test','ready');
           INSERT INTO capability_profiles(id,source_id,version,schema_version,config) VALUES (%s,%s,1,1,'{}')''', (CATALOG, PROFILE, CATALOG))
         for binding in (A, B):
@@ -153,10 +154,17 @@ def _upsert(cur, binding, admission, job, text):
 
 
 def _run(case, admin, old, rotated, new, other, editor):
+    with admin.cursor() as cur:
+        with case.assertRaises(psycopg2.errors.CheckViolation):
+            cur.execute('TRUNCATE source_scan_admissions')
     _scope(old)
     with old.cursor() as cur:
         cur.execute('SELECT id FROM cursor_checkpoints')
         case.assertEqual(cur.fetchall(), [])
+        cur.execute('SAVEPOINT immutable_admission')
+        with case.assertRaises(psycopg2.errors.CheckViolation):
+            cur.execute('UPDATE source_scan_admissions SET id=id WHERE id=%s', (ADMISSION_A,))
+        cur.execute('ROLLBACK TO SAVEPOINT immutable_admission')
         cur.execute('SAVEPOINT wrong_admission')
         with case.assertRaises(psycopg2.errors.InsufficientPrivilege):
             _insert(cur, A, ADMISSION_B, JOB_A, 'no-admission')

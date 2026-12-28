@@ -161,6 +161,10 @@ class PostgresFencePrototype(unittest.TestCase):
         from cursor_generation_sql_check import check_cursor_generation_sql
         check_cursor_generation_sql(self)
 
+    def test_workflow_admission_raw_sql(self):
+        from workflow_admission_sql_check import check_workflow_admission_sql
+        check_workflow_admission_sql(self)
+
     def test_per_attempt_cursor_fence(self):
         from attempt_fence_experiment_checks import check_attempt_fence
         check_attempt_fence(self)
