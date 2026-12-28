@@ -2,7 +2,8 @@ import { Test } from '@nestjs/testing';
 import { randomUUID } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
 import { Client } from 'pg';
-import { tenantId, workspaceId } from '@social-monitor/shared-kernel';
+import { SystemClock, tenantId, workspaceId } from '@social-monitor/shared-kernel';
+import { buildProviderRegistry } from '../../scripts/lib/clean-real-day-source-providers';
 
 import { ArticleContentSourceItemEnrichmentAdapter } from '../../apps/ingestion-worker/src/article-content-enrichment.module';
 import { IngestionWorkerModule } from '../../apps/ingestion-worker/src/ingestion-worker.module';
@@ -47,6 +48,43 @@ class OneUnavailableSource implements SourceFetcherPort {
 }
 
 describe('source failure isolation through the ingestion worker (e2e)', () => {
+  it('records invalid Reddit initialization and still ingests a later source', async () => {
+    const previous = process.env.REDDIT_REFRESH_TOKEN_URL;
+    process.env.REDDIT_REFRESH_TOKEN_URL = 'http://example.invalid/synthetic-private-path';
+    let moduleRef: Awaited<ReturnType<ReturnType<typeof Test.createTestingModule>['compile']>> | undefined;
+    try {
+      const registry = buildProviderRegistry(new SystemClock(), true);
+      const healthy = await registry.getProvider('hacker-news');
+      if (healthy === null) throw new Error('Synthetic healthy provider unavailable');
+      jest.spyOn(healthy, 'scan').mockResolvedValue({ items: [{ externalId: 'synthetic-hn-item',
+        canonicalUrl: 'https://example.test/hn-item', title: 'Synthetic', body: 'Synthetic',
+        publishedAt: new Date('2026-12-05T10:00:00.000Z') }], warnings: [], nextCursor: 'synthetic-next' });
+      moduleRef = await Test.createTestingModule({ imports: [IngestionWorkerModule] })
+        .overrideProvider(RegistrySourceFetcherAdapter).useValue(new RegistrySourceFetcherAdapter(registry)).compile();
+      await moduleRef.init();
+      const handler = moduleRef.get(ExecuteScanCommandHandler);
+      const attempts = moduleRef.get(InMemoryScanAttemptRepository);
+      const sourceItems = moduleRef.get(InMemorySourceItemRepository);
+      const scope = { tenantId: tenantId(deterministicTestUuid('tenant-init-failure')),
+        workspaceId: workspaceId(deterministicTestUuid('workspace-init-failure')) };
+      const command = (binding: string, providerKey: string) => ({ commandId: binding,
+        commandType: 'ingestion.scan.execute', schemaVersion: 1, correlationId: 'synthetic',
+        payload: { ...scope, scanJobId: `job-${binding}`, interestId: 'interest-fixture', sourceBindingId: binding,
+          scanPolicyId: `policy-${binding}`, providerKey, sourceQuery: { mode: 'search' as const, query: 'synthetic' }, retryBudget: 0 } });
+      await expect(handler.handle(command('failed-reddit', 'reddit'))).rejects.toThrow('Provider initialization failed');
+      await expect(handler.handle(command('healthy-hn', 'hacker-news'))).resolves.toMatchObject({ inserted: 1, projected: 1 });
+      expect((await attempts.findByScanJob({ ...scope, scanJobId: 'job-failed-reddit' }))?.toSnapshot())
+        .toMatchObject({ status: 'failed', terminalFailure: true });
+      expect((await attempts.findByScanJob({ ...scope, scanJobId: 'job-healthy-hn' }))?.toSnapshot())
+        .toMatchObject({ status: 'succeeded', inserted: 1, projected: 1 });
+      expect(sourceItems.all()).toHaveLength(1);
+    } finally {
+      await moduleRef?.close();
+      if (previous === undefined) delete process.env.REDDIT_REFRESH_TOKEN_URL;
+      else process.env.REDDIT_REFRESH_TOKEN_URL = previous;
+    }
+  });
+
   it('records a failed source while another source persists and advances independently', async () => {
     const moduleRef = await Test.createTestingModule({ imports: [IngestionWorkerModule] })
       .overrideProvider(RegistrySourceFetcherAdapter).useValue(new OneUnavailableSource()).compile();

@@ -297,6 +297,16 @@ fencing, shutdown and production pool sizing are not solved by this setting.
 Do not enable it in production until these are addressed and the actual broker,
 retry queue and production-equivalent database gates have been verified.
 
+## Provider initialization failures
+
+The collection composition constructs each provider when first requested. A
+constructor failure is recorded as an unclassified, non-retryable failure for
+that source without exposing constructor details. Nest composition also defers
+Reddit token client creation until that client is used. Synthetic tests cover a
+rejected Reddit OAuth URL, worker startup, the resulting failure metadata and a
+later successful source. This does not isolate a hanging provider or establish
+per-source process and database authority. These changes are not deployed.
+
 ## Unresolved worker cursor race
 
 The worker regression at `test/e2e/source-cursor-race.e2e-spec.ts` pauses one
