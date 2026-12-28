@@ -169,6 +169,7 @@ export async function collectAndProjectScan(
       sourceBindingId: sourceBinding.sourceBindingId,
       providerKey: sourceBinding.providerKey,
       observedAt: projectionObservedAt,
+      scan: { scanJobId: lease.scanJobId, admissionId: lease.sourceAdmissionId },
       conversationUnits: (fetched.conversationUnits ?? []).map(
         sanitizeFetchedConversationUnit,
       ),

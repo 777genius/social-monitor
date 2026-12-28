@@ -7,7 +7,7 @@ import { buildProviderRegistry } from '../../scripts/lib/clean-real-day-source-p
 
 import { ArticleContentSourceItemEnrichmentAdapter } from '../../apps/ingestion-worker/src/article-content-enrichment.module';
 import { IngestionWorkerModule } from '../../apps/ingestion-worker/src/ingestion-worker.module';
-import { INGESTION_FEED_PROJECTION, INGESTION_SCAN_CURSOR_REPOSITORY, INGESTION_SCAN_FAILURE_QUEUE, INGESTION_SCAN_LEASE, INGESTION_SOURCE_ENGAGEMENT_PROJECTION, INGESTION_WORKER_PRISMA_CLIENT } from '../../apps/ingestion-worker/src/ingestion-worker-provider-tokens';
+import { INGESTION_CONVERSATION_PROJECTION, INGESTION_FEED_PROJECTION, INGESTION_SCAN_CURSOR_REPOSITORY, INGESTION_SCAN_FAILURE_QUEUE, INGESTION_SCAN_LEASE, INGESTION_SOURCE_ENGAGEMENT_PROJECTION, INGESTION_WORKER_PRISMA_CLIENT } from '../../apps/ingestion-worker/src/ingestion-worker-provider-tokens';
 import { InMemoryFeedItemReadRepository } from '../../libs/feed/adapters/persistence/in-memory-feed-item-read.repository';
 import { InMemoryScanAttemptRepository } from '../../libs/ingestion/adapters/persistence/in-memory-scan-attempt.repository';
 import { InMemoryScanCursorRepository } from '../../libs/ingestion/adapters/persistence/in-memory-scan-cursor.repository';
@@ -27,7 +27,8 @@ import { checkCursorAdmissionIsolation } from './support/cursor-admission-isolat
 import { checkSourceAdmissionArticle } from './support/source-admission-article-isolation';
 import { checkFeedAdmissionIsolation } from './support/feed-admission-isolation';
 import { checkEngagementAdmissionIsolation } from './support/engagement-admission-isolation';
-import type { ScanCursorRepositoryPort, ScanFailureQueuePort, ScanRetryQueuePort, SourceEngagementProjectionPort } from '../../libs/ingestion/ports';
+import { checkConversationAdmissionIsolation } from './support/conversation-admission-isolation';
+import type { ConversationProjectionPort, ScanCursorRepositoryPort, ScanFailureQueuePort, ScanRetryQueuePort, SourceEngagementProjectionPort } from '../../libs/ingestion/ports';
 import { checkScopedWorkerProcesses } from './support/source-role-worker-race';
 import type { PrismaIngestionClient, PrismaSourceCandidateMemoryClient } from '../../libs/ingestion/adapters/persistence/prisma/prisma-ingestion-client';
 
@@ -351,6 +352,10 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       await checkEngagementAdmissionIsolation(client, moduleRef.get<PrismaIngestionClient>(INGESTION_WORKER_PRISMA_CLIENT),
         moduleRef.get<ScanLeasePort>(INGESTION_SCAN_LEASE), moduleRef.get<FeedProjectionPort>(INGESTION_FEED_PROJECTION),
         moduleRef.get<SourceEngagementProjectionPort>(INGESTION_SOURCE_ENGAGEMENT_PROJECTION),
+        { tenant, workspace, interest, a: healthyBinding, b: cursorBinding });
+      await checkConversationAdmissionIsolation(client, moduleRef.get<PrismaIngestionClient>(INGESTION_WORKER_PRISMA_CLIENT),
+        moduleRef.get<ScanLeasePort>(INGESTION_SCAN_LEASE), moduleRef.get<FeedProjectionPort>(INGESTION_FEED_PROJECTION),
+        moduleRef.get<ConversationProjectionPort>(INGESTION_CONVERSATION_PROJECTION),
         { tenant, workspace, interest, a: healthyBinding, b: cursorBinding });
       // If the ordinary job lease disappears, release must roll back rather
       // than silently delete the still-authoritative source admission.

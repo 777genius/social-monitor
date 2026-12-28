@@ -9,6 +9,7 @@ export type ProjectConversationUnitsCommand = {
   readonly interestId: string;
   readonly sourceBindingId: string;
   readonly providerKey: string;
+  readonly scan?: { readonly scanJobId: string; readonly admissionId?: string };
   readonly observedAt: Date;
   readonly conversationUnits: readonly FetchedConversationUnit[];
   readonly projectedFeedItems: readonly ProjectedFeedItemRef[];

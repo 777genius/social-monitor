@@ -296,6 +296,10 @@ jobs:
             [[ "$pg18_version" =~ ^$pg18_tool\ \(PostgreSQL\)\ 18\. ]]
             printf '%s\n' "$pg18_version"
           done
+          # One shard runs the source-isolation race on its own disposable cluster.
+          if [ "${{ matrix.shard }}" = 1 ]; then
+            PATH="/usr/lib/postgresql/18/bin:$PATH" timeout 600 python3 -B ops/deploy/provider-isolation/run-source-isolation-e2e.py
+          fi
 
       - name: List the complete unit inventory before sharding
         if: needs.security_contracts.outputs.tier == 'full'

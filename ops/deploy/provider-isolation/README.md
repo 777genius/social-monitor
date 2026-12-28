@@ -249,9 +249,16 @@ the admission in each metrics chunk and its separate retention transaction. A
 disposable PostgreSQL test checks that B updates its metrics while A's admission
 is blocked, and A cannot update after revocation. The test also compares A's
 existing engagement snapshot, observations and daily rollups before and after
-revocation while confirming new B records are persisted. Untagged writers,
-conversations and other metadata paths remain outside this guard. Shared feed
-and canonical source identities can still block or modify each other; retention
+revocation while confirming new B records are persisted. Tagged conversation
+projection also checks admission in each transaction that writes a unit and
+its baseline; unit tests exercise rejection and repeated checks. A disposable
+PostgreSQL race case is included but has not yet been run for this change.
+The draft workflow schedules the disposable PostgreSQL isolation runner on
+backend unit shard 1 for full, non-draft checks; workflow-contract tests reject
+omitting it. This workflow change has not yet run in CI.
+Untagged writers and other metadata paths
+remain outside this guard. Shared feed, conversation and canonical source
+identities can still block or modify each other; retention
 can affect the whole workspace even under a valid source admission. Physical
 fencing, reconciliation, production roles and rollout remain open.
 

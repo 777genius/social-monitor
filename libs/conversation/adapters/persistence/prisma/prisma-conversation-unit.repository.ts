@@ -23,6 +23,12 @@ import {
   conversationUnitFromPrisma,
 } from './prisma-conversation-records';
 
+type ScanConversationClient = PrismaConversationClient & {
+  readonly $queryRaw?: <T>(query: TemplateStringsArray, ...values: readonly unknown[]) => Promise<T>;
+  readonly $transaction?: <T>(operation: (transaction: ScanConversationClient) => Promise<T>,
+    options: { readonly isolationLevel: 'Serializable' }) => Promise<T>;
+};
+
 export class PrismaConversationUnitRepository
   implements ConversationUnitRepositoryPort, ConversationSignalBaselineRepositoryPort
 {
@@ -47,86 +53,109 @@ export class PrismaConversationUnitRepository
 
       if (
         snapshot.tenantId !== command.tenantId ||
-        snapshot.workspaceId !== command.workspaceId
+        snapshot.workspaceId !== command.workspaceId ||
+        (command.scan !== undefined && (snapshot.sourceBindingId !== command.scan.sourceBindingId ||
+          snapshot.providerKey !== command.scan.providerKey))
       ) {
+        if (command.scan !== undefined) throw new Error('Scan conversation scope mismatch');
         continue;
       }
 
       await withPrismaWriteRetry(async () => {
-        const record = await this.prisma.conversationUnit.upsert({
-          where: {
-            tenantId_providerKey_providerUnitId: {
-              tenantId: command.tenantId,
+        const write = async (client: PrismaConversationClient) => {
+          const record = await client.conversationUnit.upsert({
+            where: {
+              tenantId_providerKey_providerUnitId: {
+                tenantId: command.tenantId,
+                providerKey: snapshot.providerKey,
+                providerUnitId: snapshot.providerUnitId,
+              },
+            },
+            update: {
+              interestId: snapshot.interestId,
+              sourceBindingId: snapshot.sourceBindingId,
+              rootFeedItemId: snapshot.rootFeedItemId,
+              rootProviderItemId: snapshot.rootProviderItemId,
               providerKey: snapshot.providerKey,
               providerUnitId: snapshot.providerUnitId,
+              canonicalUrl: snapshot.canonicalUrl,
+              authorHandle: snapshot.authorHandle ?? null,
+              body: snapshot.body,
+              publishedAt: snapshot.publishedAt,
+              observedAt: snapshot.observedAt,
+              threadExternalId: snapshot.threadExternalId,
+              parentProviderUnitId: snapshot.parentProviderUnitId ?? null,
+              depth: snapshot.depth,
+              role: snapshot.role,
+              providerMetadata: snapshot.providerMetadata ?? null,
+              contentHash: contentHashForConversationUnit(snapshot),
+              schemaVersion: snapshot.schemaVersion,
             },
-          },
-          update: {
-            interestId: snapshot.interestId,
-            sourceBindingId: snapshot.sourceBindingId,
-            rootFeedItemId: snapshot.rootFeedItemId,
-            rootProviderItemId: snapshot.rootProviderItemId,
-            providerKey: snapshot.providerKey,
-            providerUnitId: snapshot.providerUnitId,
-            canonicalUrl: snapshot.canonicalUrl,
-            authorHandle: snapshot.authorHandle ?? null,
-            body: snapshot.body,
-            publishedAt: snapshot.publishedAt,
-            observedAt: snapshot.observedAt,
-            threadExternalId: snapshot.threadExternalId,
-            parentProviderUnitId: snapshot.parentProviderUnitId ?? null,
-            depth: snapshot.depth,
-            role: snapshot.role,
-            providerMetadata: snapshot.providerMetadata ?? null,
-            contentHash: contentHashForConversationUnit(snapshot),
-            schemaVersion: snapshot.schemaVersion,
-          },
-          create: {
-            id: snapshot.id,
-            tenantId: command.tenantId,
-            workspaceId: command.workspaceId,
-            interestId: snapshot.interestId,
-            sourceBindingId: snapshot.sourceBindingId,
-            rootFeedItemId: snapshot.rootFeedItemId,
-            rootProviderItemId: snapshot.rootProviderItemId,
-            providerKey: snapshot.providerKey,
-            providerUnitId: snapshot.providerUnitId,
-            canonicalUrl: snapshot.canonicalUrl,
-            authorHandle: snapshot.authorHandle ?? null,
-            body: snapshot.body,
-            publishedAt: snapshot.publishedAt,
-            observedAt: snapshot.observedAt,
-            threadExternalId: snapshot.threadExternalId,
-            parentProviderUnitId: snapshot.parentProviderUnitId ?? null,
-            depth: snapshot.depth,
-            role: snapshot.role,
-            providerMetadata: snapshot.providerMetadata ?? null,
-            contentHash: contentHashForConversationUnit(snapshot),
-            schemaVersion: snapshot.schemaVersion,
-          },
-        });
-        const savedUnit = conversationUnitFromPrisma(record);
-        const sample = conversationSignalBaselineSampleFromUnit(savedUnit);
+            create: {
+              id: snapshot.id,
+              tenantId: command.tenantId,
+              workspaceId: command.workspaceId,
+              interestId: snapshot.interestId,
+              sourceBindingId: snapshot.sourceBindingId,
+              rootFeedItemId: snapshot.rootFeedItemId,
+              rootProviderItemId: snapshot.rootProviderItemId,
+              providerKey: snapshot.providerKey,
+              providerUnitId: snapshot.providerUnitId,
+              canonicalUrl: snapshot.canonicalUrl,
+              authorHandle: snapshot.authorHandle ?? null,
+              body: snapshot.body,
+              publishedAt: snapshot.publishedAt,
+              observedAt: snapshot.observedAt,
+              threadExternalId: snapshot.threadExternalId,
+              parentProviderUnitId: snapshot.parentProviderUnitId ?? null,
+              depth: snapshot.depth,
+              role: snapshot.role,
+              providerMetadata: snapshot.providerMetadata ?? null,
+              contentHash: contentHashForConversationUnit(snapshot),
+              schemaVersion: snapshot.schemaVersion,
+            },
+          });
+          const savedUnit = conversationUnitFromPrisma(record);
+          const sample = conversationSignalBaselineSampleFromUnit(savedUnit);
 
-        if (sample !== undefined) {
-          await this.prisma.conversationSignalBaselineSample.upsert({
-            where: {
-              tenantId_workspaceId_conversationUnitId: {
+          if (sample !== undefined) {
+            await client.conversationSignalBaselineSample.upsert({
+              where: {
+                tenantId_workspaceId_conversationUnitId: {
+                  tenantId: command.tenantId,
+                  workspaceId: command.workspaceId,
+                  conversationUnitId: record.id,
+                },
+              },
+              update: baselineSampleWrite(sample),
+              create: {
+                id: this.ids.generate(),
                 tenantId: command.tenantId,
                 workspaceId: command.workspaceId,
                 conversationUnitId: record.id,
+                ...baselineSampleWrite(sample),
               },
-            },
-            update: baselineSampleWrite(sample),
-            create: {
-              id: this.ids.generate(),
-              tenantId: command.tenantId,
-              workspaceId: command.workspaceId,
-              conversationUnitId: record.id,
-              ...baselineSampleWrite(sample),
-            },
-          });
+            });
+          }
+        };
+        if (command.scan === undefined) return write(this.prisma);
+        const scan = command.scan;
+        const client = this.prisma as ScanConversationClient;
+        if (typeof client.$transaction !== 'function' || !scan.admissionId || !scan.scanJobId) {
+          throw new Error('Scan conversation requires an admitted transaction');
         }
+        return client.$transaction(async (transaction) => {
+          if (typeof transaction.$queryRaw !== 'function') throw new Error('Scan conversation admission unavailable');
+          const rows = await transaction.$queryRaw<readonly { id: string }[]>`
+            SELECT "id" FROM public."source_scan_admissions"
+            WHERE "id" = ${scan.admissionId}::uuid AND "tenant_id" = ${command.tenantId}::uuid
+              AND "workspace_id" = ${command.workspaceId}::uuid AND "source_binding_id" = ${scan.sourceBindingId}::uuid
+              AND "provider_key" = ${scan.providerKey} AND "scan_job_id" = ${scan.scanJobId}::uuid
+            FOR SHARE
+          `;
+          if (rows.length !== 1) throw new Error('Scan conversation admission unavailable');
+          await write(transaction);
+        }, { isolationLevel: 'Serializable' });
       });
 
       saved += 1;

@@ -68,6 +68,7 @@ for (const [regression, mutate] of [
     ['missing genuine PG18 installation', 'postgresql-18 postgresql-client-18'],
     ['missing psql verification', 'initdb pg_ctl postgres psql'],
     ['missing PG18 major verification', '[[ "$pg18_version" =~'],
+    ['missing source-isolation race', 'ops/deploy/provider-isolation/run-source-isolation-e2e.py'],
   ].map(([label, fragment]) => [label, (w) => {
     const step = prerequisites(w);
     assert.ok(step.run.includes(fragment), `missing mutation target: ${fragment}`);

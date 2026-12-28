@@ -79,6 +79,8 @@ export class ConversationUnitProjectionAdapter implements ConversationProjection
       tenantId: command.tenantId,
       workspaceId: command.workspaceId,
       units,
+      ...(command.scan === undefined ? {} : { scan: { ...command.scan,
+        sourceBindingId: command.sourceBindingId, providerKey: command.providerKey } }),
     });
 
     return {

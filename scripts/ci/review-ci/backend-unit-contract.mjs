@@ -112,6 +112,10 @@ const nativePg18 = [
   "  [[ \"$pg18_version\" =~ ^$pg18_tool\\ \\(PostgreSQL\\)\\ 18\\. ]]",
   "  printf '%s\\n' \"$pg18_version\"",
   "done",
+  "# One shard runs the source-isolation race on its own disposable cluster.",
+  `if [ "${shard}" = 1 ]; then`,
+  "  PATH=\"/usr/lib/postgresql/18/bin:$PATH\" timeout 600 python3 -B ops/deploy/provider-isolation/run-source-isolation-e2e.py",
+  "fi",
 ].join('\n');
 const coverageMetadataProof = [
   "set -euo pipefail",
