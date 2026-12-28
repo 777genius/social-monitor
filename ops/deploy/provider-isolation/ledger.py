@@ -114,9 +114,11 @@ class SourceAttemptLedger:
                  and not info.st_mode & 0o022, 'ledger-directory-custody')
         need(stat.S_IMODE(self.root.lstat().st_mode) == 0o700, 'ledger-directory-private')
         self.path = self.root / 'source-attempts.sqlite'
+        created = False
         try:
             fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             os.close(fd)
+            created = True
         except FileExistsError:
             pass
         before = self.path.lstat()
@@ -125,21 +127,28 @@ class SourceAttemptLedger:
         self.identity = (before.st_dev, before.st_ino)
         self.owner_uid = owner_uid
         self.db = sqlite3.connect(self.path, timeout=5, isolation_level=None)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute('PRAGMA synchronous=FULL')
-        self.db.execute('PRAGMA journal_mode=DELETE')
-        self.db.execute('PRAGMA trusted_schema=OFF')
-        with self.transaction():
-            version = self.db.execute('PRAGMA user_version').fetchone()[0]
-            need(version in (0, 1), 'ledger-version')
-            if version == 0:
-                self.db.execute(SCHEMA)
-                self.db.execute('PRAGMA user_version=1')
-        fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+            self.db.row_factory = sqlite3.Row
+            self.db.execute('PRAGMA synchronous=FULL')
+            self.db.execute('PRAGMA journal_mode=DELETE')
+            self.db.execute('PRAGMA trusted_schema=OFF')
+            with self.transaction():
+                version = self.db.execute('PRAGMA user_version').fetchone()[0]
+                need(version in (0, 1), 'ledger-version')
+                if version == 0:
+                    # An existing empty file may be a truncated ledger with
+                    # lost UNKNOWN attempts; never silently initialize it.
+                    need(created, 'ledger-existing-uninitialized')
+                    self.db.execute(SCHEMA)
+                    self.db.execute('PRAGMA user_version=1')
+            fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except BaseException:
+            self.db.close()
+            raise
 
     def close(self):
         self.db.close()

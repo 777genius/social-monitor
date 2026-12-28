@@ -26,6 +26,11 @@ a safe ledger migration and backup/restore protocol, crash recovery, and a
 non-overlapping cutover from the current shared writer. The SQLite file's
 private custody is necessary but does not replace those controls.
 
+An existing uninitialized or truncated ledger is rejected, even if an earlier
+initialization was interrupted: silently creating a new ledger could discard
+an unresolved attempt. Recovery requires a separately verified procedure; this
+check does not detect deletion or restoration of an older valid ledger.
+
 Run synthetic state-machine and process-race tests with:
 
 ```sh

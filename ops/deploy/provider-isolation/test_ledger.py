@@ -145,6 +145,14 @@ class IsolationLedgerTests(unittest.TestCase):
         with self.assertRaises(Refused):
             self.ledger.create_intent(uid(), later, self.auth_a, self.guard)
 
+    def test_existing_truncated_ledger_fails_closed_instead_of_losing_unknown(self):
+        self.unknown_a()
+        self.ledger.close()
+        with open(self.root / 'source-attempts.sqlite', 'wb'):
+            pass
+        with self.assertRaisesRegex(Refused, 'ledger-existing-uninitialized'):
+            SourceAttemptLedger(self.root, owner_uid=os.geteuid())
+
     def test_same_scope_race_has_one_durable_intent(self):
         def claim(_):
             ledger = SourceAttemptLedger(self.root, owner_uid=os.geteuid())
