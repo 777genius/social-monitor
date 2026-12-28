@@ -9,18 +9,21 @@ import tempfile
 import threading
 import time
 import unittest
+from urllib.parse import quote
 
 try:
     import psycopg2
 except ImportError:
     psycopg2 = None
 
-ENABLED = os.environ.get('SOURCE_FENCE_PG_TEST') == '1'
+FULL_SCHEMA = os.environ.get('SOURCE_FENCE_FULL_SCHEMA') == '1'
+ENABLED = os.environ.get('SOURCE_FENCE_PG_TEST') == '1' or FULL_SCHEMA
 TENANT = '10000000-0000-4000-8000-000000000001'
 WORKSPACE = '10000000-0000-4000-8000-000000000002'
 A = '10000000-0000-4000-8000-000000000003'
 B = '10000000-0000-4000-8000-000000000004'
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
 
 
 @unittest.skipUnless(ENABLED, 'set SOURCE_FENCE_PG_TEST=1 to run a disposable PostgreSQL cluster')
@@ -57,6 +60,15 @@ class PostgresFencePrototype(unittest.TestCase):
                     cur.execute('CREATE DATABASE test_source_fence')
             finally:
                 bootstrap.close()
+            if FULL_SCHEMA:
+                node = os.environ.get('SOURCE_FENCE_PRISMA_NODE')
+                prisma = REPO / 'node_modules/prisma/build/index.js'
+                if not node or not Path(node).is_file() or not prisma.is_file():
+                    raise RuntimeError('full schema test requires SOURCE_FENCE_PRISMA_NODE and installed dependencies')
+                env = os.environ.copy()
+                env['DATABASE_URL'] = f'postgresql://{quote(cls.user)}@127.0.0.1:{cls.port}/test_source_fence'
+                subprocess.run([node, str(prisma), 'db', 'push'], cwd=REPO, env=env,
+                               check=True, capture_output=True, text=True, timeout=90)
             db = cls.connect(cls.user)
             try:
                 with db.cursor() as cur:
@@ -194,6 +206,150 @@ class PostgresFencePrototype(unittest.TestCase):
                 revoker.join(timeout=12)
             for db in (admin, a, b, stale):
                 db.close()
+
+    @unittest.skipUnless(FULL_SCHEMA, 'set SOURCE_FENCE_FULL_SCHEMA=1 for the Prisma schema case')
+    def test_real_candidate_table_needs_restrictive_policy_with_tenant_rls(self):
+        admin = self.connect(self.user)
+        admin.autocommit = True
+        a = b = legacy = None
+        revoker = None
+        revoke_done = threading.Event()
+        revoke_errors = []
+        migration = (REPO / 'prisma/migrations/20260723153000_tenant_row_level_security/migration.sql').read_text()
+        start = migration.index('CREATE OR REPLACE FUNCTION public.social_monitor_rls_system_access()')
+        end = migration.index('DO $tenant_root_rls$')
+        try:
+            with admin.cursor() as cur:
+                cur.execute('CREATE ROLE social_monitor_tenant_system_runtime NOLOGIN')
+                cur.execute('CREATE ROLE source_fence_legacy LOGIN NOINHERIT NOBYPASSRLS')
+                cur.execute(migration[start:end])
+                cur.execute('ALTER TABLE public.source_candidate_memory ENABLE ROW LEVEL SECURITY')
+                cur.execute('ALTER TABLE public.source_candidate_memory FORCE ROW LEVEL SECURITY')
+                # This is the exact generic tenant policy expression generated
+                # for this table by the migration's tenant-workspace loop.
+                cur.execute('CREATE POLICY tenant_isolation ON public.source_candidate_memory '
+                            'USING (public.social_monitor_rls_workspace_match(tenant_id, workspace_id)) '
+                            'WITH CHECK (public.social_monitor_rls_workspace_match(tenant_id, workspace_id))')
+                cur.execute('GRANT SELECT, INSERT, UPDATE, DELETE ON public.source_candidate_memory '
+                            'TO source_fence_a, source_fence_b, source_fence_legacy')
+                cur.execute('CREATE POLICY candidate_scope ON public.source_candidate_memory '
+                            'TO source_fence_a, source_fence_b '
+                            'USING (source_fence_test.authorized(tenant_id, workspace_id, source_binding_id)) '
+                            'WITH CHECK (source_fence_test.authorized(tenant_id, workspace_id, source_binding_id))')
+            a, b, legacy = (self.connect(role) for role in
+                            ('source_fence_a', 'source_fence_b', 'source_fence_legacy'))
+            for db in (a, b, legacy):
+                db.autocommit = True
+                with db.cursor() as cur:
+                    cur.execute("SELECT set_config('social_monitor.tenant_id', %s, false), "
+                                "set_config('social_monitor.workspace_id', %s, false)", (TENANT, WORKSPACE))
+            insert = ('INSERT INTO public.source_candidate_memory '
+                      '(id,tenant_id,workspace_id,interest_id,source_binding_id,provider_key,provider_item_id,'
+                      'scope_fingerprint,fingerprint,policy_version,decision,reason_code,expires_at,first_seen_at,last_seen_at,updated_at) '
+                      "VALUES (%s,%s,%s,%s,%s,'synthetic','synthetic','synthetic','synthetic','synthetic',"
+                      "'processed','already_processed',now()+interval '1 day',now(),now(),now())")
+            interest = '10000000-0000-4000-8000-000000000005'
+            id_a = '20000000-0000-4000-8000-000000000001'
+            id_b = '20000000-0000-4000-8000-000000000002'
+            # Permissive policies combine with OR: this cross-binding insert
+            # succeeds despite the source policy and proves the hazard.
+            with a.cursor() as cur:
+                cur.execute(insert, (id_b, TENANT, WORKSPACE, interest, B))
+            with admin.cursor() as cur:
+                cur.execute('DELETE FROM public.source_candidate_memory WHERE id=%s', (id_b,))
+                cur.execute('DROP POLICY candidate_scope ON public.source_candidate_memory')
+                cur.execute('CREATE POLICY candidate_scope ON public.source_candidate_memory AS RESTRICTIVE '
+                            'TO source_fence_a, source_fence_b '
+                            'USING (source_fence_test.authorized(tenant_id, workspace_id, source_binding_id)) '
+                            'WITH CHECK (source_fence_test.authorized(tenant_id, workspace_id, source_binding_id))')
+                cur.execute("SELECT permissive FROM pg_policies WHERE schemaname='public' "
+                            "AND tablename='source_candidate_memory' AND policyname='candidate_scope'")
+                self.assertEqual(cur.fetchone(), ('RESTRICTIVE',))
+            with a.cursor() as cur:
+                cur.execute(insert, (id_a, TENANT, WORKSPACE, interest, A))
+                with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                    cur.execute(insert, (id_b, TENANT, WORKSPACE, interest, B))
+                with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                    cur.execute('UPDATE public.source_candidate_memory SET source_binding_id=%s WHERE id=%s', (B, id_a))
+                with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                    cur.execute('SET ROLE source_fence_legacy')
+                cur.execute("SELECT set_config('social_monitor.tenant_id', %s, false)",
+                            ('30000000-0000-4000-8000-000000000001',))
+                cur.execute("SELECT set_config('social_monitor.system_access', 'true', false)")
+                cur.execute('SELECT id FROM public.source_candidate_memory')
+                self.assertEqual(cur.fetchall(), [])
+                cur.execute("SELECT set_config('social_monitor.tenant_id', %s, false)", (TENANT,))
+            with b.cursor() as cur:
+                cur.execute(insert, (id_b, TENANT, WORKSPACE, interest, B))
+                cur.execute('SELECT id FROM public.source_candidate_memory')
+                self.assertEqual([str(row[0]) for row in cur.fetchall()], [id_b])
+                cur.execute('DELETE FROM public.source_candidate_memory WHERE id=%s', (id_a,))
+                self.assertEqual(cur.rowcount, 0)
+            with legacy.cursor() as cur:
+                cur.execute('SELECT count(*) FROM public.source_candidate_memory')
+                self.assertEqual(cur.fetchone(), (2,))
+                with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                    cur.execute('SET ROLE source_fence_a')
+            a.autocommit = False
+            with a.cursor() as cur:
+                cur.execute("UPDATE public.source_candidate_memory SET fingerprint='in-flight' WHERE id=%s", (id_a,))
+                self.assertEqual(cur.rowcount, 1)
+            revoke = self.connect(self.user)
+            revoke.autocommit = True
+            with revoke.cursor() as cur:
+                cur.execute('SELECT pg_backend_pid()')
+                revoke_pid = cur.fetchone()[0]
+
+            def close_actual_authority():
+                try:
+                    with revoke.cursor() as cur:
+                        cur.execute("SET statement_timeout='10s'")
+                        cur.execute("UPDATE source_fence_test.authorities SET active=false "
+                                    "WHERE role_oid=(SELECT oid FROM pg_roles WHERE rolname='source_fence_a')")
+                        if cur.rowcount != 1:
+                            raise AssertionError('wrong authority row count')
+                except BaseException as error:
+                    revoke_errors.append(error)
+                finally:
+                    revoke_done.set()
+                    revoke.close()
+
+            revoker = threading.Thread(target=close_actual_authority, daemon=True)
+            revoker.start()
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                with admin.cursor() as cur:
+                    cur.execute('SELECT wait_event_type FROM pg_stat_activity WHERE pid=%s', (revoke_pid,))
+                    row = cur.fetchone()
+                if row and row[0] == 'Lock':
+                    break
+                if revoke_done.wait(0.02):
+                    self.fail(f'actual-table revocation finished before source A closed: {revoke_errors}')
+            else:
+                self.fail('actual-table revocation did not reach a database lock wait')
+            with b.cursor() as cur:
+                cur.execute("UPDATE public.source_candidate_memory SET fingerprint='independent' WHERE id=%s", (id_b,))
+                self.assertEqual(cur.rowcount, 1)
+            self.assertFalse(revoke_done.is_set())
+            a.commit()
+            self.assertTrue(revoke_done.wait(5))
+            self.assertEqual(revoke_errors, [])
+            with a.cursor() as cur:
+                cur.execute("UPDATE public.source_candidate_memory SET fingerprint='late' WHERE id=%s", (id_a,))
+                self.assertEqual(cur.rowcount, 0)
+            a.rollback()
+        finally:
+            if a is not None:
+                a.rollback()
+            if revoker is not None:
+                revoker.join(timeout=12)
+                # The other isolated test exercises a fresh authority lifecycle.
+                with admin.cursor() as cur:
+                    cur.execute("UPDATE source_fence_test.authorities SET active=true "
+                                "WHERE role_oid=(SELECT oid FROM pg_roles WHERE rolname='source_fence_a')")
+            for db in (admin, a, b, legacy):
+                if db is not None:
+                    db.close()
 
 
 if __name__ == '__main__':

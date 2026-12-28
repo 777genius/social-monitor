@@ -56,6 +56,33 @@ connection able to write. Run it explicitly with:
 SOURCE_FENCE_PG_TEST=1 python3 -B -m unittest discover -s ops/deploy/provider-isolation -p 'test_postgres_fence_prototype.py' -v
 ```
 
+The additional `SOURCE_FENCE_FULL_SCHEMA=1` case initializes the same disposable
+cluster from the current Prisma schema and tests the actual
+`source_candidate_memory` table. It loads the tenant policy functions from
+`20260723153000_tenant_row_level_security` and installs the same generic
+tenant/workspace policy expression that migration uses for that table. A
+synthetic permissive source policy demonstrably permits a cross-binding insert
+because permissive policies combine with OR. Replacing it with a restrictive
+policy for the two source roles denies that insert, cross-binding updates,
+cross-source reads and attempts to change role or spoof system access. An
+unrelated legacy role retains its existing tenant-scoped behavior. While a
+real candidate-memory transaction holds source A's authority, revocation of A
+waits, source B updates its own row, and A's later update is denied after the
+revocation commits. Run with a Node binary compatible with the repository and
+installed dependencies:
+
+```sh
+SOURCE_FENCE_FULL_SCHEMA=1 SOURCE_FENCE_PRISMA_NODE="$(command -v node)" \
+  python3 -B -m unittest discover -s ops/deploy/provider-isolation -p 'test_postgres_fence_prototype.py' -v
+```
+
+This uses `prisma db push`, not the migration history or deployed grants; it
+recreates the relevant tenant policy on one table, not every production policy.
+The unscoped legacy role remains able to write across bindings by design in
+this experiment. A production cutover would need to prove scoped roles cannot
+assume that authority, and ensure old shared writers cannot overlap the new
+writers. This test passed on a disposable PostgreSQL 17 cluster.
+
 This only validates a mechanism for one artificial table. Production currently
 has tenant RLS, shared deduplication keys, triggers and multiple related write
 tables. Adding permissive policies beside existing policies can silently widen
