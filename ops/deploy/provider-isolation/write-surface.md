@@ -91,6 +91,13 @@ production path remains sequential. This does not isolate a blocked event loop,
 shared feed/canonical rows, a saturated pool, the native lock or a hung final
 report. Do not enable it until the real concurrent write paths and process and
 credential fencing have been verified on a disposable stack.
+The feed dedupe key is shared by tenant and interest, including across
+providers. A disposable PostgreSQL test holds one matching feed insert open,
+then verifies that another provider's raw SQL upsert on the same key times out while an
+unrelated key commits. The harness passed against a minimal schema; the same
+check against the Prisma-generated full schema is included in Linux CI and
+remains pending. It does not test the Prisma feed adapter or its retry and
+ownership behavior. This is a concrete reason not to enable parallel collection.
 
 The candidate role's authorization must cover inserts, updates, deletes,
 upserts and all indirect effects. In particular, prove how an already-committed

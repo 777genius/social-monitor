@@ -170,6 +170,42 @@ class PostgresFencePrototype(unittest.TestCase):
         from candidate_scan_rls_check import check_candidate_scan_rls
         check_candidate_scan_rls(self)
 
+    @unittest.skipUnless(FULL_SCHEMA, 'set SOURCE_FENCE_FULL_SCHEMA=1 for the real feed schema case')
+    def test_real_feed_dedupe_can_block_another_provider(self):
+        from feed_dedupe_contention_check import check_feed_dedupe_contention
+        check_feed_dedupe_contention(self)
+
+    def test_minimal_feed_dedupe_contention_harness(self):
+        from feed_dedupe_contention_check import check_feed_dedupe_contention
+        database = 'test_source_fence_feed_minimal'
+        admin = self.connect(self.user, 'postgres')
+        admin.autocommit = True
+        created = False
+        try:
+            with admin.cursor() as cur:
+                cur.execute('CREATE DATABASE test_source_fence_feed_minimal')
+                created = True
+            db = self.connect(self.user, database)
+            try:
+                with db.cursor() as cur:
+                    cur.execute('''CREATE TABLE source_items(id uuid PRIMARY KEY,tenant_id uuid,workspace_id uuid,
+                      source_binding_id uuid,provider_key text,provider_item_id text,canonical_url text,title text,body text,
+                      published_at timestamptz,content_hash text,observed_at timestamptz,metadata jsonb);
+                      CREATE TABLE feed_items(id uuid PRIMARY KEY,tenant_id uuid,workspace_id uuid,interest_id uuid,
+                      source_item_id uuid REFERENCES source_items(id),source_binding_id uuid,provider_key text,
+                      dedupe_key text,canonical_url text,title text,body_preview text,published_at timestamptz,
+                      observed_at timestamptz,updated_at timestamptz, UNIQUE(tenant_id,interest_id,dedupe_key))''')
+                db.commit()
+            finally:
+                db.close()
+            check_feed_dedupe_contention(self, database)
+        finally:
+            try:
+                if created and not type(self).custody.unproven:
+                    with admin.cursor() as cur: cur.execute('DROP DATABASE test_source_fence_feed_minimal')
+            finally:
+                admin.close()
+
     def test_reader_locks_only_authenticated_workspace_without_write_access(self):
         admin, reader, source = (self.connect(user) for user in
                                  (self.user, 'source_fence_reader', 'source_fence_b'))

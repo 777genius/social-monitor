@@ -27,6 +27,8 @@ import { checkRetryPreflightIsolation } from './support/retry-preflight-isolatio
 import { checkCursorAdmissionIsolation } from './support/cursor-admission-isolation';
 import { checkSourceCursorGenerationAdapter } from './support/source-cursor-generation-adapter';
 import { SourceCursorRoleRouter } from './support/source-cursor-role-router';
+import { checkParallelSourcePostgresAcquisition } from './support/parallel-source-postgres-acquisition';
+import type { PrismaIngestionWorkerConnection } from '../../apps/ingestion-worker/src/adapters/persistence/prisma-ingestion-worker-connection';
 import { checkSourceAdmissionArticle } from './support/source-admission-article-isolation';
 import { checkFeedAdmissionIsolation } from './support/feed-admission-isolation';
 import { checkEngagementAdmissionIsolation } from './support/engagement-admission-isolation';
@@ -480,6 +482,10 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       } finally {
         await restarted.close();
       }
+      console.info('Synthetic PostgreSQL isolation: parallel acquisition');
+      await checkParallelSourcePostgresAcquisition(client,
+        moduleRef.get<PrismaIngestionWorkerConnection>(INGESTION_WORKER_PRISMA_CLIENT), cursorRouter,
+        databaseUrl!, { tenant, workspace, interest });
     } finally {
       try { if (moduleRef) await moduleRef.close(); }
       finally {
@@ -492,5 +498,7 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
         }
       }
     }
-  }, 180_000);
+  // The controlled lifecycle runner kills the complete test process at 225s.
+  // Do not let Jest tear down shared mocks first while a database writer lives.
+  }, 240_000);
 });
