@@ -20,10 +20,12 @@ type Role = { name: string; lease: PrismaPgRuntimeConnectionLease<RuntimeClient>
 export class SourceCursorRoleRouter implements ScanCursorRepositoryPort {
   private readonly roles = new Map<string, Role>();
   private readonly ids = new CryptoIdGenerator();
+  private custodyProven = true;
   constructor(private readonly admin: Client, private readonly databaseUrl: string,
     private readonly tenant: string, private readonly workspace: string) {}
 
   async provision(binding: string, provider: string): Promise<void> {
+    if (!this.custodyProven) throw new Error('Synthetic cursor custody unproven');
     await this.verifyPrivateCluster();
     if (this.roles.has(binding)) throw new Error('Synthetic cursor role already exists');
     const name = `source_cursor_router_${randomUUID().replaceAll('-', '')}`;
@@ -49,29 +51,39 @@ export class SourceCursorRoleRouter implements ScanCursorRepositoryPort {
       if (failures.length === 1 && created) {
         try { await this.retireName(name); } catch (cleanupError) { failures.push(cleanupError); }
       }
-      if (failures.length > 1) throw new AggregateError(failures, 'Synthetic cursor provisioning cleanup unproven');
+      if (failures.length > 1) {
+        this.custodyProven = false;
+        throw new AggregateError(failures, 'Synthetic cursor provisioning cleanup unproven');
+      }
       throw error;
     }
   }
 
   async retire(binding: string): Promise<void> {
+    if (!this.custodyProven) throw new Error('Synthetic cursor custody unproven');
     const role = this.roles.get(binding);
     if (!role) return;
     if (role.closing) throw new Error('Synthetic cursor role cleanup already started');
     role.closing = true;
-    await Promise.allSettled([...role.active]);
-    await role.lease.close();
-    await this.retireName(role.name);
-    this.roles.delete(binding);
+    try {
+      await Promise.allSettled([...role.active]);
+      await role.lease.close();
+      await this.retireName(role.name);
+      this.roles.delete(binding);
+    } catch (error) {
+      this.custodyProven = false;
+      throw error;
+    }
   }
 
   async close(): Promise<void> {
-    const failures: unknown[] = [];
+    if (!this.custodyProven) throw new Error('Synthetic cursor custody unproven');
     for (const binding of this.roles.keys()) {
-      try { await this.retire(binding); } catch (error) { failures.push(error); }
+      await this.retire(binding);
     }
-    if (failures.length) throw new AggregateError(failures, 'Synthetic cursor role cleanup failed');
   }
+
+  markCustodyUnproven(): void { this.custodyProven = false; }
 
   save(command: SaveScanCursorCommand): Promise<void> {
     return this.execute(command, (repository) => repository.save(command));
@@ -81,7 +93,7 @@ export class SourceCursorRoleRouter implements ScanCursorRepositoryPort {
   }
   private execute<T>(query: FindScanCursorQuery, action: (repository: PrismaScanCursorRepository) => Promise<T>): Promise<T> {
     const role = this.roles.get(query.sourceBindingId);
-    if (!role || role.closing || role.provider !== query.providerKey || query.tenantId !== this.tenant || query.workspaceId !== this.workspace) {
+    if (!this.custodyProven || !role || role.closing || role.provider !== query.providerKey || query.tenantId !== this.tenant || query.workspaceId !== this.workspace) {
       throw new Error('Synthetic cursor role scope mismatch');
     }
     const pending = Promise.resolve().then(() => action(new PrismaScanCursorRepository(role.lease.client, this.ids)));

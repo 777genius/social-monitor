@@ -211,7 +211,10 @@ export async function checkFeedLockTimeoutPostgresAcquisition(
     if (failures.length === 0) for (const binding of provisioned) {
       try { await router.retire(binding); } catch (error) { failures.push(error); }
     }
-    if (failures.length) primaryError = new AggregateError([...(primaryError === undefined ? [] : [primaryError]), ...failures], 'Synthetic feed-lock cleanup unproven');
+    if (failures.length) {
+      router.markCustodyUnproven();
+      primaryError = new AggregateError([...(primaryError === undefined ? [] : [primaryError]), ...failures], 'Synthetic feed-lock cleanup unproven');
+    }
   }
   if (primaryError !== undefined) throw primaryError;
 }

@@ -159,7 +159,10 @@ export async function checkParallelSourcePostgresAcquisition(
     for (const binding of provisioned) {
       try { await router.retire(binding); } catch (error) { failures.push(error); }
     }
-    if (failures.length) primaryError = new AggregateError([...(primaryError === undefined ? [] : [primaryError]), ...failures], 'Synthetic acquisition role cleanup unproven');
+    if (failures.length) {
+      router.markCustodyUnproven();
+      primaryError = new AggregateError([...(primaryError === undefined ? [] : [primaryError]), ...failures], 'Synthetic acquisition role cleanup unproven');
+    }
   }
   if (primaryError !== undefined) throw primaryError;
 }
