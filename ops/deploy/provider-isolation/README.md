@@ -84,6 +84,24 @@ This confirms that binding-scoped policies alone break legitimate cross-binding
 deduplication. A shared canonical-item ownership and per-binding reference or
 another explicitly authorized transactional contract is still required.
 
+`postgres-canonical-item-prototype.sql` tests two possible shapes in the same
+disposable schema. A security-definer experiment creates one canonical item and
+per-binding observations, denying cross-binding writes and preserving newer
+observations. Rollback and concurrent duplicate tests expose a key limitation:
+the second writer waits for an uncommitted first writer on the shared unique
+key. The test confirms an unrelated item can still be recorded, but the waiting
+duplicate means this shape does **not** meet the no-source-blocking contract.
+
+The alternative staged inbox keys observations by binding and has no canonical
+foreign key or cross-binding uniqueness. With source A's same-item transaction
+still open, source B commits its own observation and retains it when A rolls
+back. This only proves isolated durable staging; no materializer, cursor
+protocol, feed projection, retention, migration, complete write authorization
+or recovery is implemented. Staging success must not be reported as published
+coverage or authorize cursor advancement before the missing durable protocol is
+proven. Both SQL functions use a test-cluster superuser owner and are unsuitable
+for production deployment.
+
 This uses `prisma db push`, not the migration history or deployed grants; it
 recreates the relevant tenant policy on one table, not every production policy.
 The unscoped legacy role remains able to write across bindings by design in

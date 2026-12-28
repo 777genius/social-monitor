@@ -322,6 +322,7 @@ class PostgresFencePrototype(unittest.TestCase):
                 cur.execute(insert_item + 'ON CONFLICT (tenant_id,workspace_id,provider_key,provider_item_id) '
                             'DO NOTHING RETURNING id', (item_b, TENANT, WORKSPACE, B))
                 self.assertEqual(cur.fetchall(), [])
+            self.exercise_shared_identity(admin, a, b)
 
             a.autocommit = False
             with a.cursor() as cur:
@@ -383,6 +384,128 @@ class PostgresFencePrototype(unittest.TestCase):
             for db in (admin, a, b, legacy):
                 if db is not None:
                     db.close()
+
+    def exercise_shared_identity(self, admin, a, b):
+        with admin.cursor() as cur:
+            cur.execute('REVOKE INSERT, UPDATE, DELETE ON public.source_items FROM source_fence_a, source_fence_b')
+            cur.execute((HERE / 'postgres-canonical-item-prototype.sql').read_text())
+        call = ('SELECT source_fence_test.record_observation('
+                '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)')
+        def observe(db, binding, item_id, external_id, title, observed='2026-12-02T00:00:00Z',
+                    provider='synthetic-provider'):
+            with db.cursor() as cur:
+                cur.execute(call, (TENANT, WORKSPACE, binding, item_id, provider, external_id,
+                                   'https://example.test/synthetic', title, 'synthetic body', observed))
+                return str(cur.fetchone()[0])
+
+        item_a = '40000000-0000-4000-8000-000000000001'
+        item_b = '40000000-0000-4000-8000-000000000002'
+        self.assertEqual(observe(a, A, item_a, 'shared-item', 'A observation'), item_a)
+        self.assertEqual(observe(b, B, item_b, 'shared-item', 'B observation'), item_a)
+        self.assertEqual(observe(b, B, item_b, 'shared-item', 'old B observation', '2026-12-01T00:00:00Z'), item_a)
+        with b.cursor() as cur:
+            cur.execute('SELECT source_binding_id,title FROM source_fence_test.item_observations')
+            self.assertEqual([(str(binding), title) for binding, title in cur.fetchall()], [(B, 'B observation')])
+            with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                cur.execute("UPDATE source_fence_test.item_observations SET title='tampered'")
+            with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                cur.execute("UPDATE public.source_items SET title='tampered'")
+        with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+            observe(b, A, item_b, 'shared-item', 'spoofed binding')
+        with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+            observe(b, B, item_b, 'shared-item', 'spoofed provider', provider='other-provider')
+        with admin.cursor() as cur:
+            cur.execute('SELECT source_binding_id,title FROM source_fence_test.item_observations ORDER BY source_binding_id')
+            self.assertEqual([(str(binding), title) for binding, title in cur.fetchall()], [(A, 'A observation'), (B, 'B observation')])
+            cur.execute('SELECT count(*), min(title) FROM public.source_items WHERE provider_item_id=%s', ('shared-item',))
+            self.assertEqual(cur.fetchone(), (1, 'synthetic'))
+
+        # If the first source rolls back, no orphan identity or observation
+        # prevents the other source from creating its own canonical identity.
+        a.autocommit = False
+        rolled_back = '40000000-0000-4000-8000-000000000003'
+        surviving = '40000000-0000-4000-8000-000000000004'
+        self.assertEqual(observe(a, A, rolled_back, 'rolled-back', 'discarded'), rolled_back)
+        a.rollback()
+        a.autocommit = True
+        self.assertEqual(observe(b, B, surviving, 'rolled-back', 'surviving'), surviving)
+
+        # A same-identity conflict waits for A's outcome, but an unrelated B
+        # observation is not serialized behind that conflict.
+        concurrent_a = '40000000-0000-4000-8000-000000000005'
+        concurrent_b = '40000000-0000-4000-8000-000000000006'
+        independent_b = '40000000-0000-4000-8000-000000000007'
+        a.autocommit = False
+        self.assertEqual(observe(a, A, concurrent_a, 'concurrent', 'A concurrent'), concurrent_a)
+        waiting = self.connect('source_fence_b')
+        waiting.autocommit = True
+        with waiting.cursor() as cur:
+            cur.execute("SET statement_timeout='10s'")
+            cur.execute('SELECT pg_backend_pid()')
+            waiting_pid = cur.fetchone()[0]
+        finished = threading.Event()
+        outcome = []
+
+        def observe_conflict():
+            try:
+                outcome.append(observe(waiting, B, concurrent_b, 'concurrent', 'B concurrent'))
+            except BaseException as error:
+                outcome.append(error)
+            finally:
+                finished.set()
+                waiting.close()
+
+        worker = threading.Thread(target=observe_conflict, daemon=True)
+        worker.start()
+        try:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                with admin.cursor() as cur:
+                    cur.execute('SELECT wait_event_type FROM pg_stat_activity WHERE pid=%s', (waiting_pid,))
+                    row = cur.fetchone()
+                if row and row[0] == 'Lock':
+                    break
+                if finished.wait(0.02):
+                    self.fail(f'shared-identity writer did not wait for its conflict: {outcome}')
+            else:
+                self.fail('shared-identity writer did not reach a database lock wait')
+            self.assertEqual(observe(b, B, independent_b, 'independent', 'independent B'), independent_b)
+            self.assertFalse(finished.is_set())
+            a.commit()
+            self.assertTrue(finished.wait(5))
+            self.assertEqual(outcome, [concurrent_a])
+        finally:
+            a.rollback()
+            worker.join(timeout=12)
+            a.autocommit = True
+
+        stage = 'SELECT source_fence_test.stage_observation(%s,%s,%s,%s,%s,%s,%s,%s)'
+        def stage_source(db, binding, title):
+            with db.cursor() as cur:
+                cur.execute(stage, (TENANT, WORKSPACE, binding, 'synthetic-provider',
+                                    'shared-inbox-item', title, 'synthetic body', '2026-12-02T00:00:00Z'))
+        a.autocommit = False
+        try:
+            stage_source(a, A, 'A uncommitted')
+            with b.cursor() as cur:
+                cur.execute("SET statement_timeout='1500ms'")
+            # This commits while A's transaction is still open, even though
+            # both observations refer to the exact same provider/item key.
+            stage_source(b, B, 'B committed')
+            with b.cursor() as cur:
+                cur.execute('SELECT source_binding_id,title FROM source_fence_test.staged_observations')
+                self.assertEqual([(str(binding), title) for binding, title in cur.fetchall()], [(B, 'B committed')])
+            with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                stage_source(b, A, 'spoofed')
+            a.rollback()
+            with admin.cursor() as cur:
+                cur.execute('SELECT source_binding_id,title FROM source_fence_test.staged_observations')
+                self.assertEqual([(str(binding), title) for binding, title in cur.fetchall()], [(B, 'B committed')])
+        finally:
+            a.rollback()
+            a.autocommit = True
+            with b.cursor() as cur:
+                cur.execute('RESET statement_timeout')
 
 
 if __name__ == '__main__':
