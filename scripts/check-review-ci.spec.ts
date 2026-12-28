@@ -164,6 +164,7 @@ describe("quality gate lifecycle and Telegram native inventory", () => {
   it.each([
     "test/e2e/support/provider-initialization-test-env.spec.ts",
     "scripts/lib/clean-real-day-provider-initialization.spec.ts",
+    "scripts/lib/clean-real-day-unknown-execution.spec.ts",
     "scripts/lib/provider-collection-observability.spec.ts",
     "libs/ingestion/interfaces/source/source-provider-registry.providers.spec.ts",
     "libs/ingestion/adapters/source/circuit-breaker-source-fetcher.adapter.spec.ts",

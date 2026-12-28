@@ -102,6 +102,8 @@ function validateReceipt(receipt, runId, date) {
     receipt.collection.finalDayQualityGatePassed !==
       (receipt.collection.commandExitCode === 0) ||
     !hasExactTerminalProviders(receipt.collection?.providers, true) ||
+    (receipt.collection?.finalDayQualityGatePassed === true &&
+      receipt.collection?.providers?.some((provider) => provider.executionState === "unknown")) ||
     !isNonemptyString(receipt.publication?.readerSummaryJobId) ||
     !isNonemptyString(receipt.publication?.readerSummaryId) ||
     !["completed", "no_signal"].includes(publicationStatus) ||
@@ -148,6 +150,8 @@ function validateCollection(report, date) {
       date,
       report.run?.completedAt,
     ) ||
+    (report.blockingPassed === true &&
+      report.scans?.some((scan) => scan.executionState === "unknown")) ||
     !hasConsistentCollectionBindings(
       report.model,
       report.targets,
@@ -208,6 +212,7 @@ function writeReceipt(args) {
         inserted: scan.inserted,
         skippedDuplicates: scan.skippedDuplicates,
         coverageState: scan.observability?.coverageState ?? null,
+        ...(scan.executionState === undefined ? {} : { executionState: scan.executionState }),
         ...(scan.observability.collectionComplete === undefined
           ? {}
           : { collectionComplete: scan.observability.collectionComplete }),
@@ -368,6 +373,8 @@ function hasExactTerminalProviders(
 
 function isCompleteCollectionScan(scan, collectionDate, collectionCompletedAt) {
   return (
+    (scan.executionState === undefined ||
+      (scan.executionState === "unknown" && scan.status === "failed")) &&
     isNonemptyString(scan.bindingFingerprint) &&
     acquisitionModes.includes(scan.acquisitionMode) &&
     Number.isInteger(scan.attemptCount) &&
@@ -603,6 +610,8 @@ function isNumericRecord(value, integersOnly) {
 
 function isCompleteProviderReceipt(provider) {
   return (
+    (provider.executionState === undefined ||
+      (provider.executionState === "unknown" && provider.status === "failed")) &&
     (provider.collectionComplete === undefined ||
       typeof provider.collectionComplete === "boolean") &&
     isNonnegativeInteger(provider.fetched) &&
