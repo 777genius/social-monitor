@@ -6,7 +6,7 @@ import { checkObservationSealRace } from './source-observation-seal-race';
 
 type Source = { binding: string; policy: string; role: 'source_worker_fixture_a' | 'source_worker_fixture_b' };
 type Fixture = { tenant: string; workspace: string; interest: string; a: Source; b: Source };
-type Message = { kind: 'held' | 'projected-and-held' | 'rejected' | 'succeeded' | 'staged' | 'empty-staged'; leaseHeld?: boolean; fetched?: number; projected?: number; mismatchRejected?: boolean; subsetRejected?: boolean; supersetRejected?: boolean; changedRejected?: boolean; verifiedCount?: number };
+type Message = { kind: 'held' | 'projected-and-held' | 'rejected' | 'succeeded' | 'staged' | 'empty-staged' | 'read-staged'; leaseHeld?: boolean; fetched?: number; projected?: number; mismatchRejected?: boolean; subsetRejected?: boolean; supersetRejected?: boolean; changedRejected?: boolean; verifiedCount?: number };
 
 /** Caller has already established that admin is connected to its private synthetic cluster. */
 export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: string, fixture: Fixture): Promise<void> => {
@@ -18,13 +18,14 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     await admin.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO ${source.role}`);
     await admin.query(`REVOKE ALL ON source_scan_role_scopes FROM ${source.role}`);
     await admin.query(`GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid,text) TO ${source.role}`);
+    await admin.query(`GRANT EXECUTE ON FUNCTION public.source_observation_generation_matches(uuid,uuid,uuid,text,uuid,uuid,uuid) TO ${source.role}`);
     await admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key) '
       + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source' FROM pg_roles WHERE rolname=$4",
     [fixture.tenant, fixture.workspace, source.binding, source.role]);
     await admin.query('UPDATE source_scan_role_scopes SET active=true WHERE role_name=$1', [source.role]);
   }
   const children: ChildProcess[] = [];
-  const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' | 'stage-empty', existingJob?: string) => {
+  const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged', existingJob?: string) => {
     const job = existingJob ?? randomUUID();
     const child = spawn(process.execPath, ['-r', 'ts-node/register', '-r', 'tsconfig-paths/register',
       'test/e2e/support/source-role-worker-child.ts'], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], env: {
@@ -128,10 +129,13 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
         await stageA.query('BEGIN');
         await stageA.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",
           [fixture.tenant, fixture.workspace]);
-        await stageA.query('INSERT INTO source_observation_batches(id,tenant_id,workspace_id,source_binding_id,scan_job_id,provider_key,observed_at,item_count,payload_digest) '
-          + 'VALUES ($1,$2,$3,$4,$5,$6,$7,1,$8)',
+        const forgedEpoch = randomUUID();
+        const assigned = await stageA.query<{ binding_epoch: string; catalog_epoch: string; profile_epoch: string }>(
+          'INSERT INTO source_observation_batches(id,tenant_id,workspace_id,source_binding_id,scan_job_id,provider_key,observed_at,item_count,payload_digest,binding_epoch,catalog_epoch,profile_epoch) '
+          + 'VALUES ($1,$2,$3,$4,$5,$6,$7,1,$8,$9,$9,$9) RETURNING binding_epoch,catalog_epoch,profile_epoch',
         [randomUUID(), fixture.tenant, fixture.workspace, fixture.a.binding, a.job, 'fake-source',
-          new Date('2026-12-01T00:00:01Z'), '0'.repeat(64)]);
+          new Date('2026-12-01T00:00:01Z'), '0'.repeat(64), forgedEpoch]);
+        expect(Object.values(assigned.rows[0]!)).not.toContain(forgedEpoch);
         await stageA.query('SAVEPOINT forged_provider');
         await expect(stageA.query('INSERT INTO source_observation_inbox(id,tenant_id,workspace_id,source_binding_id,scan_job_id,provider_key,'
           + 'external_id,observed_at,payload) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
@@ -192,6 +196,26 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
       b.child.send('resume');
       expect(await b.receive()).toEqual({ kind: 'succeeded', fetched: 1, projected: 1 });
       expect(await b.exited).toBe(0);
+      expect((await admin.query('SELECT id FROM source_scan_admissions WHERE scan_job_id=$1', [b.job])).rows).toEqual([]);
+      const reader = start(fixture.b, 'read-staged', b.job);
+      expect(await reader.receive()).toEqual({ kind: 'read-staged', verifiedCount: 1 });
+      expect(await reader.exited).toBe(0);
+      const afterReleaseUrl = new URL(databaseUrl);
+      afterReleaseUrl.username = fixture.b.role;
+      const afterRelease = new Client({ connectionString: afterReleaseUrl.toString() });
+      await afterRelease.connect();
+      try {
+        await afterRelease.query('BEGIN');
+        await afterRelease.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",
+          [fixture.tenant, fixture.workspace]);
+        expect((await afterRelease.query('SELECT id FROM source_observation_batches WHERE scan_job_id=$1', [a.job])).rows).toEqual([]);
+        expect((await afterRelease.query('SELECT id FROM source_observation_inbox WHERE scan_job_id=$1', [a.job])).rows).toEqual([]);
+        await expect(afterRelease.query('INSERT INTO source_observation_batches(id,tenant_id,workspace_id,source_binding_id,scan_job_id,provider_key,observed_at,item_count,payload_digest) '
+          + "VALUES ($1,$2,$3,$4,$5,'fake-source',now(),0,$6)",
+        [randomUUID(), fixture.tenant, fixture.workspace, fixture.b.binding, randomUUID(), '0'.repeat(64)]))
+          .rejects.toMatchObject({ code: '42501' });
+        await afterRelease.query('ROLLBACK');
+      } finally { await afterRelease.end(); }
     } finally {
       await authority.query('ROLLBACK');
       await authority.end();
@@ -326,8 +350,34 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
       expect((await stale.query("UPDATE cursor_checkpoints SET cursor_payload='{}' WHERE tenant_id=$1 AND source_binding_id=$2",
         [fixture.tenant, fixture.a.binding])).rowCount).toBe(0);
       expect((await stale.query('DELETE FROM scan_attempts WHERE scan_job_id=$1', [dying.job])).rowCount).toBe(0);
+      expect((await stale.query('SELECT id FROM source_observation_batches WHERE scan_job_id=$1', [a.job])).rows).toEqual([]);
       await stale.query('ROLLBACK');
     } finally { await stale.end(); }
+    // A replacement read-only role with the same generation can recover its
+    // staged data even though the original role is irreversibly retired.
+    await admin.query('CREATE ROLE source_worker_recovery_a LOGIN NOINHERIT NOBYPASSRLS');
+    await admin.query('GRANT USAGE ON SCHEMA public TO source_worker_recovery_a');
+    await admin.query('GRANT SELECT ON source_observation_batches,source_observation_inbox TO source_worker_recovery_a');
+    await admin.query('GRANT EXECUTE ON FUNCTION public.source_observation_generation_matches(uuid,uuid,uuid,text,uuid,uuid,uuid) TO source_worker_recovery_a');
+    await admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key) '
+      + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source' FROM pg_roles WHERE rolname='source_worker_recovery_a'",
+    [fixture.tenant, fixture.workspace, fixture.a.binding]);
+    await admin.query("UPDATE source_scan_role_scopes SET active=true WHERE role_name='source_worker_recovery_a'");
+    const recoveryUrl = new URL(databaseUrl);
+    recoveryUrl.username = 'source_worker_recovery_a';
+    const recovery = new Client({ connectionString: recoveryUrl.toString() });
+    await recovery.connect();
+    try {
+      await recovery.query('BEGIN');
+      await recovery.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",
+        [fixture.tenant, fixture.workspace]);
+      expect((await recovery.query('SELECT sealed,item_count FROM source_observation_batches WHERE scan_job_id=$1', [a.job])).rows)
+        .toEqual([{ sealed: true, item_count: 0 }]);
+      expect((await recovery.query('SELECT id FROM source_observation_batches WHERE scan_job_id=$1', [b.job])).rows).toEqual([]);
+      await expect(recovery.query('DELETE FROM source_observation_batches WHERE scan_job_id=$1', [a.job]))
+        .rejects.toMatchObject({ code: '42501' });
+      await recovery.query('ROLLBACK');
+    } finally { await recovery.end(); }
     // A changed-and-restored catalog must not silently revive an old role.
     // A role provisioned before a catalog generation change must not become
     // active afterward, even if the provider text is changed back.
@@ -380,6 +430,8 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     await admin.query('CREATE ROLE source_worker_fixture_c LOGIN NOINHERIT NOBYPASSRLS');
     await admin.query('GRANT USAGE ON SCHEMA public TO source_worker_fixture_c');
     await admin.query('GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid,text) TO source_worker_fixture_c');
+    await admin.query('GRANT EXECUTE ON FUNCTION public.source_observation_generation_matches(uuid,uuid,uuid,text,uuid,uuid,uuid) TO source_worker_fixture_c');
+    await admin.query('GRANT SELECT ON source_observation_batches,source_observation_inbox TO source_worker_fixture_c');
     await admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key) '
       + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source' FROM pg_roles WHERE rolname='source_worker_fixture_c'",
     [fixture.tenant, fixture.workspace, fixture.b.binding]);
@@ -405,6 +457,13 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     };
     try {
       expect(await allowedC()).toBe(true);
+      await c.query('BEGIN');
+      await c.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",
+        [fixture.tenant, fixture.workspace]);
+      // Restoring old catalog values must not make a previous generation's batch readable.
+      expect((await c.query('SELECT id FROM source_observation_batches WHERE scan_job_id=$1', [b.job])).rows).toEqual([]);
+      expect((await c.query('SELECT id FROM source_observation_inbox WHERE scan_job_id=$1', [b.job])).rows).toEqual([]);
+      await c.query('ROLLBACK');
       const bindingEpoch = (await admin.query<{ epoch: string }>('SELECT source_authority_epoch AS epoch FROM source_bindings WHERE id=$1',
         [fixture.b.binding])).rows[0]!.epoch;
       await admin.query("UPDATE source_bindings SET status='PAUSED',source_authority_epoch=$2 WHERE id=$1", [fixture.b.binding, bindingEpoch]);

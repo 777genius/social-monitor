@@ -163,6 +163,24 @@ END;
 $$;
 REVOKE ALL ON FUNCTION public."source_scan_scope_matches"(UUID, UUID, UUID, TEXT) FROM PUBLIC;
 
+-- Historical staged data is readable only by the same current configuration
+-- generation, independently of whether its original job admission remains.
+CREATE FUNCTION public."source_observation_generation_matches"(
+  p_tenant UUID,p_workspace UUID,p_binding UUID,p_provider TEXT,
+  p_binding_epoch UUID,p_catalog_epoch UUID,p_profile_epoch UUID)
+RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+  IF NOT public.source_scan_scope_matches(p_tenant,p_workspace,p_binding,p_provider) THEN RETURN false; END IF;
+  RETURN EXISTS (SELECT 1 FROM public.source_scan_role_scopes s
+    JOIN pg_catalog.pg_roles r ON r.oid::bigint=s.role_oid AND r.rolname=s.role_name
+    WHERE r.rolname=session_user AND s.active AND s.tenant_id=p_tenant AND s.workspace_id=p_workspace
+      AND s.source_binding_id=p_binding AND s.provider_key=p_provider
+      AND s.binding_epoch=p_binding_epoch AND s.catalog_epoch=p_catalog_epoch AND s.profile_epoch=p_profile_epoch);
+END;
+$$;
+REVOKE ALL ON FUNCTION public."source_observation_generation_matches"(UUID,UUID,UUID,TEXT,UUID,UUID,UUID) FROM PUBLIC;
+
+
 CREATE TABLE "source_scan_admissions" (
   "id" UUID NOT NULL,
   "tenant_id" UUID NOT NULL,
@@ -303,12 +321,7 @@ ALTER TABLE "source_observation_inbox" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "tenant_isolation" ON "source_observation_inbox"
   USING (public.social_monitor_rls_workspace_match("tenant_id","workspace_id"))
   WITH CHECK (public.social_monitor_rls_workspace_match("tenant_id","workspace_id"));
-CREATE POLICY "source_scope" ON "source_observation_inbox" AS RESTRICTIVE
-  USING (EXISTS (SELECT 1 FROM "source_scan_admissions" a
-    WHERE a."tenant_id"="source_observation_inbox"."tenant_id"
-      AND a."workspace_id"="source_observation_inbox"."workspace_id"
-      AND a."source_binding_id"="source_observation_inbox"."source_binding_id"
-      AND a."scan_job_id"="source_observation_inbox"."scan_job_id" AND a."provider_key"="source_observation_inbox"."provider_key"))
+CREATE POLICY "source_insert_scope" ON "source_observation_inbox" AS RESTRICTIVE FOR INSERT
   WITH CHECK (EXISTS (SELECT 1 FROM "source_scan_admissions" a
     WHERE a."tenant_id"="source_observation_inbox"."tenant_id"
       AND a."workspace_id"="source_observation_inbox"."workspace_id"
@@ -328,6 +341,9 @@ CREATE TABLE "source_observation_batches" (
   "observed_at" TIMESTAMPTZ(6) NOT NULL,
   "item_count" INTEGER NOT NULL CHECK ("item_count">=0),
   "payload_digest" TEXT NOT NULL CHECK ("payload_digest" ~ '^[0-9a-f]{64}$'),
+  "binding_epoch" UUID NOT NULL DEFAULT gen_random_uuid(),
+  "catalog_epoch" UUID NOT NULL DEFAULT gen_random_uuid(),
+  "profile_epoch" UUID NOT NULL DEFAULT gen_random_uuid(),
   "sealed" BOOLEAN NOT NULL DEFAULT false,
   "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT now()
 );
@@ -338,19 +354,52 @@ ALTER TABLE "source_observation_batches" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "tenant_isolation" ON "source_observation_batches"
   USING (public.social_monitor_rls_workspace_match("tenant_id","workspace_id"))
   WITH CHECK (public.social_monitor_rls_workspace_match("tenant_id","workspace_id"));
-CREATE POLICY "source_scope" ON "source_observation_batches" AS RESTRICTIVE
+CREATE POLICY "source_read_scope" ON "source_observation_batches" AS RESTRICTIVE FOR SELECT
+  USING (public.source_observation_generation_matches("tenant_id","workspace_id","source_binding_id","provider_key",
+    "binding_epoch","catalog_epoch","profile_epoch"));
+CREATE POLICY "source_read_scope" ON "source_observation_inbox" AS RESTRICTIVE FOR SELECT
+  USING (EXISTS (SELECT 1 FROM "source_observation_batches" b
+    WHERE b."tenant_id"="source_observation_inbox"."tenant_id"
+      AND b."workspace_id"="source_observation_inbox"."workspace_id"
+      AND b."source_binding_id"="source_observation_inbox"."source_binding_id"
+      AND b."scan_job_id"="source_observation_inbox"."scan_job_id"
+      AND b."provider_key"="source_observation_inbox"."provider_key"));
+CREATE POLICY "source_insert_scope" ON "source_observation_batches" AS RESTRICTIVE FOR INSERT
+  WITH CHECK (EXISTS (SELECT 1 FROM "source_scan_admissions" a
+    WHERE a."tenant_id"="source_observation_batches"."tenant_id"
+      AND a."workspace_id"="source_observation_batches"."workspace_id"
+      AND a."source_binding_id"="source_observation_batches"."source_binding_id"
+      AND a."scan_job_id"="source_observation_batches"."scan_job_id" AND a."provider_key"="source_observation_batches"."provider_key"));
+CREATE POLICY "source_update_scope" ON "source_observation_batches" AS RESTRICTIVE FOR UPDATE
   USING (EXISTS (SELECT 1 FROM "source_scan_admissions" a
     WHERE a."tenant_id"="source_observation_batches"."tenant_id"
       AND a."workspace_id"="source_observation_batches"."workspace_id"
       AND a."source_binding_id"="source_observation_batches"."source_binding_id"
-      AND a."scan_job_id"="source_observation_batches"."scan_job_id" AND a."provider_key"="source_observation_batches"."provider_key"))
-  WITH CHECK (EXISTS (SELECT 1 FROM "source_scan_admissions" a
+      AND a."scan_job_id"="source_observation_batches"."scan_job_id" AND a."provider_key"="source_observation_batches"."provider_key")) WITH CHECK (EXISTS (SELECT 1 FROM "source_scan_admissions" a
     WHERE a."tenant_id"="source_observation_batches"."tenant_id"
       AND a."workspace_id"="source_observation_batches"."workspace_id"
       AND a."source_binding_id"="source_observation_batches"."source_binding_id"
       AND a."scan_job_id"="source_observation_batches"."scan_job_id" AND a."provider_key"="source_observation_batches"."provider_key"));
 CREATE POLICY "seal_only" ON "source_observation_batches" AS RESTRICTIVE FOR UPDATE USING (NOT "sealed") WITH CHECK ("sealed");
 CREATE POLICY "no_delete" ON "source_observation_batches" AS RESTRICTIVE FOR DELETE USING (false);
+-- Epochs are database controlled; caller-supplied values are overwritten.
+CREATE FUNCTION public."source_observation_capture_generation"()
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+  IF NOT public.source_scan_scope_matches(NEW.tenant_id,NEW.workspace_id,NEW.source_binding_id,NEW.provider_key) THEN
+    RAISE EXCEPTION 'source authority unavailable' USING ERRCODE='42501';
+  END IF;
+  SELECT s.binding_epoch,s.catalog_epoch,s.profile_epoch INTO NEW.binding_epoch,NEW.catalog_epoch,NEW.profile_epoch
+    FROM public.source_scan_role_scopes s JOIN pg_catalog.pg_roles r ON r.oid::bigint=s.role_oid AND r.rolname=s.role_name
+    WHERE r.rolname=session_user AND s.active AND s.tenant_id=NEW.tenant_id AND s.workspace_id=NEW.workspace_id
+      AND s.source_binding_id=NEW.source_binding_id AND s.provider_key=NEW.provider_key;
+  IF NOT FOUND THEN RAISE EXCEPTION 'source authority unavailable' USING ERRCODE='42501'; END IF;
+  RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION public."source_observation_capture_generation"() FROM PUBLIC;
+CREATE TRIGGER source_observation_capture_generation BEFORE INSERT ON "source_observation_batches"
+  FOR EACH ROW EXECUTE FUNCTION public."source_observation_capture_generation"();
 -- Lock the batch while inserting each row. Sealing takes the same row lock,
 -- so neither a later insert nor a concurrent insert can cross the seal.
 CREATE FUNCTION public."source_observation_batch_transition"()
@@ -360,10 +409,10 @@ BEGIN
     IF NEW.sealed THEN RAISE EXCEPTION 'batch must start unsealed' USING ERRCODE='23514'; END IF;
   ELSIF OLD.sealed OR NOT NEW.sealed OR
       (NEW.id,NEW.tenant_id,NEW.workspace_id,NEW.source_binding_id,NEW.scan_job_id,NEW.provider_key,
-       NEW.observed_at,NEW.item_count,NEW.payload_digest,NEW.created_at)
+       NEW.observed_at,NEW.item_count,NEW.payload_digest,NEW.binding_epoch,NEW.catalog_epoch,NEW.profile_epoch,NEW.created_at)
       IS DISTINCT FROM
       (OLD.id,OLD.tenant_id,OLD.workspace_id,OLD.source_binding_id,OLD.scan_job_id,OLD.provider_key,
-       OLD.observed_at,OLD.item_count,OLD.payload_digest,OLD.created_at) THEN
+       OLD.observed_at,OLD.item_count,OLD.payload_digest,OLD.binding_epoch,OLD.catalog_epoch,OLD.profile_epoch,OLD.created_at) THEN
     RAISE EXCEPTION 'only sealing an unchanged batch is permitted' USING ERRCODE='23514';
   ELSIF current_setting('transaction_isolation') <> 'read committed' THEN
     RAISE EXCEPTION 'batch sealing requires read committed isolation' USING ERRCODE='23514';

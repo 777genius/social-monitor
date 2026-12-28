@@ -15,7 +15,7 @@ import { ExecuteScanCommandHandler } from '../../../libs/ingestion/interfaces/qu
 import { SourceFetchError, noopSourceItemEnrichment, type FeedProjectionPort, type SourceFetcherPort } from '../../../libs/ingestion/ports';
 
 type Fixture = { tenant: string; workspace: string; interest: string; binding: string; policy: string; job: string;
-  role: 'source_worker_fixture_a' | 'source_worker_fixture_b'; mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' | 'stage-empty' };
+  role: 'source_worker_fixture_a' | 'source_worker_fixture_b'; mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' };
 const run = async (): Promise<void> => {
   const input = process.env.SOURCE_ISOLATION_TEST_DATABASE_URL;
   const root = process.env.SOURCE_ISOLATION_TEST_PG_ROOT;
@@ -26,7 +26,7 @@ const run = async (): Promise<void> => {
   if (Object.keys(fixture).sort().join(',') !== 'binding,interest,job,mode,policy,role,tenant,workspace' ||
       ![fixture.tenant, fixture.workspace, fixture.interest, fixture.binding, fixture.policy, fixture.job].every((v) => uuid.test(v)) ||
       !['source_worker_fixture_a', 'source_worker_fixture_b'].includes(fixture.role) ||
-      !['hold', 'hold-after-projection', 'run', 'fail', 'stage', 'stage-empty'].includes(fixture.mode)) throw new Error('Invalid synthetic worker scope');
+      !['hold', 'hold-after-projection', 'run', 'fail', 'stage', 'stage-empty', 'read-staged'].includes(fixture.mode)) throw new Error('Invalid synthetic worker scope');
   const url = new URL(input);
   if (url.protocol !== 'postgresql:' || url.hostname !== '127.0.0.1' || !url.port ||
       ['5432', '5433'].includes(url.port) || url.password || url.search || url.hash ||
@@ -70,6 +70,14 @@ const run = async (): Promise<void> => {
     .overrideProvider(ArticleContentSourceItemEnrichmentAdapter).useValue(noopSourceItemEnrichment).compile();
   try {
     await moduleRef.init();
+    if (fixture.mode === 'read-staged') {
+      const scope = { tenantId: tenantId(fixture.tenant), workspaceId: workspaceId(fixture.workspace) };
+      const verified = await runWithTenantDatabaseAccess(scope, () => new PrismaSourceObservationBatchReader(
+        moduleRef.get<unknown>(INGESTION_WORKER_PRISMA_CLIENT)).read({ ...scope, sourceBindingId: fixture.binding,
+        scanJobId: fixture.job, providerKey: 'fake-source' }));
+      process.send!({ kind: 'read-staged', verifiedCount: verified.length });
+      return;
+    }
     if (fixture.mode === 'stage-empty') {
       const inbox = new PrismaSourceObservationInbox(moduleRef.get<unknown>(INGESTION_WORKER_PRISMA_CLIENT), new CryptoIdGenerator());
       const scope = { tenantId: tenantId(fixture.tenant), workspaceId: workspaceId(fixture.workspace) };

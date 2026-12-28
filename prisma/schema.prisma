@@ -721,6 +721,9 @@ model SourceObservationBatch {
   observedAt      DateTime @map("observed_at") @db.Timestamptz(6)
   itemCount       Int      @map("item_count")
   payloadDigest   String   @map("payload_digest")
+  bindingEpoch    String   @default(dbgenerated("gen_random_uuid()")) @map("binding_epoch") @db.Uuid
+  catalogEpoch    String   @default(dbgenerated("gen_random_uuid()")) @map("catalog_epoch") @db.Uuid
+  profileEpoch    String   @default(dbgenerated("gen_random_uuid()")) @map("profile_epoch") @db.Uuid
   sealed          Boolean  @default(false)
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
