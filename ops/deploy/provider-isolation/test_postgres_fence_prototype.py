@@ -162,6 +162,88 @@ class PostgresFencePrototype(unittest.TestCase):
         from candidate_scan_rls_check import check_candidate_scan_rls
         check_candidate_scan_rls(self)
 
+    def test_reader_locks_only_authenticated_workspace_without_write_access(self):
+        admin, reader, source = (self.connect(user) for user in
+                                 (self.user, 'source_fence_reader', 'source_fence_b'))
+        admin.autocommit = True
+        other_tenant = '20000000-0000-4000-8000-000000000001'
+        other_workspace = '20000000-0000-4000-8000-000000000002'
+        try:
+            with admin.cursor() as cur:
+                cur.execute("INSERT INTO source_fence_test.items VALUES (100,%s,%s,%s,'owned'),"
+                            "(101,%s,%s,%s,'other'),(102,%s,%s,%s,'other workspace'),"
+                            "(103,%s,%s,%s,'other tenant')",
+                            (TENANT, WORKSPACE, A, other_tenant, other_workspace, B,
+                             TENANT, other_workspace, B, other_tenant, WORKSPACE, B))
+            with reader.cursor() as cur:
+                cur.execute("SELECT set_config('social_monitor.tenant_id',%s,true), "
+                            "set_config('social_monitor.workspace_id',%s,true)", (other_tenant, other_workspace))
+                with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                    cur.execute('SELECT * FROM source_fence_test.lock_workspace_items(%s,%s)', (other_tenant, other_workspace))
+            reader.rollback()
+            for requested_tenant, requested_workspace in ((TENANT, other_workspace), (other_tenant, WORKSPACE), (None, WORKSPACE)):
+                with reader.cursor() as cur:
+                    with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                        cur.execute('SELECT * FROM source_fence_test.lock_workspace_items(%s,%s)',
+                                    (requested_tenant, requested_workspace))
+                reader.rollback()
+            with reader.cursor() as cur:
+                with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                    cur.execute('UPDATE source_fence_test.reader_scopes SET workspace=%s', (other_workspace,))
+            reader.rollback()
+            with reader.cursor() as cur:
+                with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                    cur.execute('SELECT * FROM source_fence_test.items')
+            reader.rollback()
+            with reader.cursor() as cur:
+                with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                    cur.execute("UPDATE source_fence_test.items SET payload='changed' WHERE id=100")
+            reader.rollback()
+            with source.cursor() as cur:
+                with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                    cur.execute('SET ROLE source_fence_reader')
+            source.rollback()
+            with source.cursor() as cur:
+                with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                    cur.execute('SELECT * FROM source_fence_test.lock_workspace_items(%s,%s)', (TENANT, WORKSPACE))
+            source.rollback()
+            with reader.cursor() as cur:
+                cur.execute('SELECT * FROM source_fence_test.lock_workspace_items(%s,%s)', (TENANT, WORKSPACE))
+                self.assertEqual(cur.fetchall(), [(100, 'owned')])
+            with admin.cursor() as cur:
+                cur.execute("UPDATE source_fence_test.items SET payload='independent' WHERE id IN (101,102,103)")
+                self.assertEqual(cur.rowcount, 3)
+                cur.execute("SET statement_timeout='100ms'")
+                with self.assertRaises(psycopg2.errors.QueryCanceled):
+                    cur.execute("UPDATE source_fence_test.items SET payload='blocked' WHERE id=100")
+                with self.assertRaises(psycopg2.errors.QueryCanceled):
+                    cur.execute("DELETE FROM source_fence_test.reader_scopes WHERE role_name='source_fence_reader'")
+                cur.execute("SET statement_timeout='20s'")
+            reader.rollback()
+            with admin.cursor() as cur:
+                cur.execute("UPDATE source_fence_test.items SET payload='released' WHERE id=100")
+                self.assertEqual(cur.rowcount, 1)
+                cur.execute("DELETE FROM source_fence_test.reader_scopes WHERE role_name='source_fence_reader'")
+                self.assertEqual(cur.rowcount, 1)
+            with reader.cursor() as cur:
+                with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                    cur.execute('SELECT * FROM source_fence_test.lock_workspace_items(%s,%s)', (TENANT, WORKSPACE))
+        finally:
+            failures = []
+            for db in (reader, source):
+                try: db.rollback()
+                except BaseException as error: failures.append(error)
+            try:
+                with admin.cursor() as cur:
+                    cur.execute('DELETE FROM source_fence_test.items WHERE id IN (100,101,102,103)')
+            except BaseException as error: failures.append(error)
+            for db in (admin, reader, source):
+                try: db.close()
+                except BaseException as error: failures.append(error)
+            if failures:
+                type(self).custody.unproven = True
+                raise RuntimeError('synthetic reader cleanup unproven') from failures[0]
+
     def test_revocation_waits_for_only_its_own_transactions(self):
         admin, a, b, stale = (self.connect(user) for user in
                               (self.user, 'source_fence_a', 'source_fence_b', 'source_fence_a'))

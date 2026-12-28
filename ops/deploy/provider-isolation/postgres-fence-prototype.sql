@@ -49,3 +49,32 @@ GRANT EXECUTE ON FUNCTION source_fence_test.authorized(uuid, uuid, uuid)
   TO source_fence_a, source_fence_b;
 GRANT SELECT, INSERT, UPDATE, DELETE ON source_fence_test.items
   TO source_fence_a, source_fence_b;
+
+-- Synthetic read authority experiment; this superuser-owned function is not a migration.
+CREATE ROLE source_fence_reader LOGIN NOINHERIT NOBYPASSRLS;
+CREATE TABLE source_fence_test.reader_scopes (
+  role_oid oid PRIMARY KEY, role_name text NOT NULL UNIQUE,
+  tenant uuid NOT NULL, workspace uuid NOT NULL
+);
+INSERT INTO source_fence_test.reader_scopes
+SELECT oid, rolname, '10000000-0000-4000-8000-000000000001',
+  '10000000-0000-4000-8000-000000000002'
+FROM pg_catalog.pg_roles WHERE rolname = 'source_fence_reader';
+CREATE FUNCTION source_fence_test.lock_workspace_items(p_tenant uuid, p_workspace uuid)
+RETURNS TABLE (id integer, payload text) LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog AS $$
+BEGIN
+  PERFORM 1 FROM source_fence_test.reader_scopes s
+    JOIN pg_catalog.pg_roles r ON r.oid = s.role_oid AND r.rolname = s.role_name
+    WHERE r.rolname = session_user AND s.tenant = p_tenant AND s.workspace = p_workspace
+    FOR SHARE OF s;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'reader scope denied' USING ERRCODE = '42501';
+  END IF;
+  RETURN QUERY SELECT i.id, i.payload FROM source_fence_test.items i
+    WHERE i.tenant = p_tenant AND i.workspace = p_workspace ORDER BY i.id FOR SHARE OF i;
+END;
+$$;
+REVOKE ALL ON FUNCTION source_fence_test.lock_workspace_items(uuid, uuid) FROM PUBLIC;
+GRANT USAGE ON SCHEMA source_fence_test TO source_fence_reader;
+GRANT EXECUTE ON FUNCTION source_fence_test.lock_workspace_items(uuid, uuid) TO source_fence_reader;

@@ -72,6 +72,14 @@ connection able to write. Run it explicitly with:
 SOURCE_FENCE_PG_TEST=1 python3 -B -m unittest discover -s ops/deploy/provider-isolation -p 'test_postgres_fence_prototype.py' -v
 ```
 
+A separate synthetic reader principal can call a lock/read function only for
+its provisioned workspace; the experiment rejects a forged workspace context,
+direct table access and source-role impersonation, and shows that a lock on one
+workspace does not block writes to another. The function is deliberately owned
+by the disposable cluster superuser and can lock an unbounded number of rows.
+It is an experiment, not a production recovery design: principal provisioning,
+revocation, query bounds, grants and the real migration chain remain unverified.
+
 The additional `SOURCE_FENCE_FULL_SCHEMA=1` case initializes the same disposable
 cluster from the current Prisma schema and tests the actual
 `source_candidate_memory` table. It loads the tenant policy functions from
