@@ -328,6 +328,7 @@ CREATE TABLE "source_observation_batches" (
   "observed_at" TIMESTAMPTZ(6) NOT NULL,
   "item_count" INTEGER NOT NULL CHECK ("item_count">=0),
   "payload_digest" TEXT NOT NULL CHECK ("payload_digest" ~ '^[0-9a-f]{64}$'),
+  "sealed" BOOLEAN NOT NULL DEFAULT false,
   "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX "source_observation_batches_scope_key" ON "source_observation_batches"
@@ -348,6 +349,46 @@ CREATE POLICY "source_scope" ON "source_observation_batches" AS RESTRICTIVE
       AND a."workspace_id"="source_observation_batches"."workspace_id"
       AND a."source_binding_id"="source_observation_batches"."source_binding_id"
       AND a."scan_job_id"="source_observation_batches"."scan_job_id" AND a."provider_key"="source_observation_batches"."provider_key"));
-CREATE POLICY "no_update" ON "source_observation_batches" AS RESTRICTIVE FOR UPDATE USING (false) WITH CHECK (false);
+CREATE POLICY "seal_only" ON "source_observation_batches" AS RESTRICTIVE FOR UPDATE USING (NOT "sealed") WITH CHECK ("sealed");
 CREATE POLICY "no_delete" ON "source_observation_batches" AS RESTRICTIVE FOR DELETE USING (false);
+-- Lock the batch while inserting each row. Sealing takes the same row lock,
+-- so neither a later insert nor a concurrent insert can cross the seal.
+CREATE FUNCTION public."source_observation_batch_transition"()
+RETURNS TRIGGER LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+  IF TG_OP='INSERT' THEN
+    IF NEW.sealed THEN RAISE EXCEPTION 'batch must start unsealed' USING ERRCODE='23514'; END IF;
+  ELSIF OLD.sealed OR NOT NEW.sealed OR
+      (NEW.id,NEW.tenant_id,NEW.workspace_id,NEW.source_binding_id,NEW.scan_job_id,NEW.provider_key,
+       NEW.observed_at,NEW.item_count,NEW.payload_digest,NEW.created_at)
+      IS DISTINCT FROM
+      (OLD.id,OLD.tenant_id,OLD.workspace_id,OLD.source_binding_id,OLD.scan_job_id,OLD.provider_key,
+       OLD.observed_at,OLD.item_count,OLD.payload_digest,OLD.created_at) THEN
+    RAISE EXCEPTION 'only sealing an unchanged batch is permitted' USING ERRCODE='23514';
+  ELSIF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'batch sealing requires read committed isolation' USING ERRCODE='23514';
+  ELSIF (SELECT count(*) FROM public.source_observation_inbox i
+      WHERE i.tenant_id=NEW.tenant_id AND i.workspace_id=NEW.workspace_id
+        AND i.source_binding_id=NEW.source_binding_id AND i.scan_job_id=NEW.scan_job_id
+        AND i.provider_key=NEW.provider_key) <> NEW.item_count THEN
+    RAISE EXCEPTION 'observation batch count mismatch' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER source_observation_batch_transition BEFORE INSERT OR UPDATE ON "source_observation_batches"
+  FOR EACH ROW EXECUTE FUNCTION public."source_observation_batch_transition"();
+CREATE FUNCTION public."source_observation_require_open_batch"()
+RETURNS TRIGGER LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+  PERFORM 1 FROM public.source_observation_batches b
+    WHERE b.tenant_id=NEW.tenant_id AND b.workspace_id=NEW.workspace_id
+      AND b.source_binding_id=NEW.source_binding_id AND b.scan_job_id=NEW.scan_job_id
+      AND b.provider_key=NEW.provider_key AND b.observed_at=NEW.observed_at AND NOT b.sealed FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'open source observation batch required' USING ERRCODE='23514'; END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER source_observation_require_open_batch BEFORE INSERT ON "source_observation_inbox"
+  FOR EACH ROW EXECUTE FUNCTION public."source_observation_require_open_batch"();
 COMMIT;

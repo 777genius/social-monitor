@@ -7,17 +7,18 @@ import type { SourceObservationInboxEntry, SourceObservationInboxPort, StageSour
 type InboxKey = Pick<StageSourceObservationsCommand, 'tenantId' | 'workspaceId' | 'sourceBindingId' | 'scanJobId' | 'providerKey'>;
 type InboxRow = InboxKey & { readonly id: string; readonly externalId: string; readonly observedAt: Date;
   readonly payload: SourceObservationInboxEntry };
-type BatchRow = InboxKey & { readonly id: string; readonly observedAt: Date; readonly itemCount: number; readonly payloadDigest: string };
+type BatchRow = InboxKey & { readonly id: string; readonly observedAt: Date; readonly itemCount: number; readonly payloadDigest: string; readonly sealed?: boolean };
 type InboxTransaction = { readonly sourceObservationBatch: {
   createMany(args: { readonly data: readonly BatchRow[]; readonly skipDuplicates: true }): Promise<{ readonly count: number }>;
   findMany(args: { readonly where: InboxKey }): Promise<readonly BatchRow[]>;
+  updateMany(args: { readonly where: InboxKey & { readonly sealed: false }; readonly data: { readonly sealed: true } }): Promise<{ readonly count: number }>;
 }; readonly sourceObservationInbox: {
   createMany(args: { readonly data: readonly InboxRow[]; readonly skipDuplicates: true }): Promise<{ readonly count: number }>;
   findMany(args: { readonly where: InboxKey }):
     Promise<readonly { readonly externalId: string; readonly observedAt: Date; readonly payload: unknown }[]>;
 } };
 type InboxClient = { $transaction<T>(operation: (transaction: InboxTransaction) => Promise<T>,
-  options: { readonly isolationLevel: 'Serializable' }): Promise<T> };
+  options: { readonly isolationLevel: 'ReadCommitted' }): Promise<T> };
 
 /** Atomically persist one sanitized batch. Not a projection or cursor commit. */
 export class PrismaSourceObservationInbox implements SourceObservationInboxPort {
@@ -44,21 +45,28 @@ export class PrismaSourceObservationInbox implements SourceObservationInboxPort 
     const batch: BatchRow = { ...key, id: this.ids.generate(), observedAt: command.observedAt,
       itemCount: byId.size, payloadDigest };
     await withPrismaWriteRetry(() => client.$transaction!(async (transaction) => {
-      await transaction.sourceObservationBatch.createMany({ data: [batch], skipDuplicates: true });
+      const created = await transaction.sourceObservationBatch.createMany({ data: [batch], skipDuplicates: true });
       const batches = await transaction.sourceObservationBatch.findMany({ where: key });
       if (batches.length !== 1 || batches[0]!.itemCount !== batch.itemCount ||
           batches[0]!.payloadDigest !== batch.payloadDigest ||
           batches[0]!.observedAt.getTime() !== batch.observedAt.getTime()) {
         throw new Error('Conflicting source observation batch replay');
       }
-      if (rows.length > 0) await transaction.sourceObservationInbox.createMany({ data: rows, skipDuplicates: true });
+      if (created.count === 0 && batches[0]!.sealed !== true) throw new Error('Unsealed source observation batch');
+      if (created.count === 1 && rows.length > 0) {
+        await transaction.sourceObservationInbox.createMany({ data: rows, skipDuplicates: true });
+      }
       const persisted = await transaction.sourceObservationInbox.findMany({ where: key });
       if (persisted.length !== byId.size || persisted.some((record) => {
         const expected = byId.get(record.externalId);
         return expected === undefined || record.observedAt.getTime() !== command.observedAt.getTime() ||
           stableJson(record.payload) !== stableJson(expected);
       })) throw new Error('Conflicting source observation replay');
-    }, { isolationLevel: 'Serializable' }));
+      if (created.count === 1) {
+        const sealed = await transaction.sourceObservationBatch.updateMany({ where: { ...key, sealed: false }, data: { sealed: true } });
+        if (sealed.count !== 1) throw new Error('Source observation batch seal unavailable');
+      }
+    }, { isolationLevel: 'ReadCommitted' }));
   }
 }
 

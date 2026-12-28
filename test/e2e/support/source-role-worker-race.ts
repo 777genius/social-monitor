@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import { checkCandidateRetentionIsolation } from './source-candidate-retention-check';
+import { checkObservationSealRace } from './source-observation-seal-race';
 
 type Source = { binding: string; policy: string; role: 'source_worker_fixture_a' | 'source_worker_fixture_b' };
 type Fixture = { tenant: string; workspace: string; interest: string; a: Source; b: Source };
@@ -127,12 +128,16 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
         await stageA.query('BEGIN');
         await stageA.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",
           [fixture.tenant, fixture.workspace]);
+        await stageA.query('INSERT INTO source_observation_batches(id,tenant_id,workspace_id,source_binding_id,scan_job_id,provider_key,observed_at,item_count,payload_digest) '
+          + 'VALUES ($1,$2,$3,$4,$5,$6,$7,1,$8)',
+        [randomUUID(), fixture.tenant, fixture.workspace, fixture.a.binding, a.job, 'fake-source',
+          new Date('2026-12-01T00:00:01Z'), '0'.repeat(64)]);
         await stageA.query('SAVEPOINT forged_provider');
         await expect(stageA.query('INSERT INTO source_observation_inbox(id,tenant_id,workspace_id,source_binding_id,scan_job_id,provider_key,'
           + 'external_id,observed_at,payload) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
         [randomUUID(), fixture.tenant, fixture.workspace, fixture.a.binding, a.job, 'wrong-provider',
           'forged-synthetic-item', new Date('2026-12-01T00:00:01Z'), { title: 'Synthetic' }]))
-          .rejects.toMatchObject({ code: '42501' });
+          .rejects.toMatchObject({ code: '23514' });
         await stageA.query('ROLLBACK TO SAVEPOINT forged_provider');
         await stageA.query('INSERT INTO source_observation_inbox(id,tenant_id,workspace_id,source_binding_id,scan_job_id,provider_key,'
           + 'external_id,observed_at,payload) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
@@ -144,12 +149,26 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
         const persisted = await admin.query('SELECT source_binding_id,external_id,payload FROM source_observation_inbox '
           + 'WHERE tenant_id=$1 AND scan_job_id=$2', [fixture.tenant, b.job]);
         expect(persisted.rows).toHaveLength(1);
-        const batch = await admin.query('SELECT item_count,payload_digest FROM source_observation_batches WHERE tenant_id=$1 AND scan_job_id=$2',
+        const batch = await admin.query('SELECT item_count,payload_digest,sealed FROM source_observation_batches WHERE tenant_id=$1 AND scan_job_id=$2',
           [fixture.tenant, b.job]);
         expect(batch.rows).toHaveLength(1);
-        expect(batch.rows[0]).toMatchObject({ item_count: 1, payload_digest: expect.stringMatching(/^[0-9a-f]{64}$/) });
+        expect(batch.rows[0]).toMatchObject({ item_count: 1, sealed: true, payload_digest: expect.stringMatching(/^[0-9a-f]{64}$/) });
         expect(persisted.rows[0]).toMatchObject({ source_binding_id: fixture.b.binding, external_id: 'same-synthetic-item' });
         expect(JSON.stringify(persisted.rows)).not.toContain('fixture-secret-value');
+        const bUrl = new URL(databaseUrl);
+        bUrl.username = fixture.b.role;
+        const afterSeal = new Client({ connectionString: bUrl.toString() });
+        await afterSeal.connect();
+        try {
+          await afterSeal.query('BEGIN');
+          await afterSeal.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",
+            [fixture.tenant, fixture.workspace]);
+          await expect(afterSeal.query('INSERT INTO source_observation_inbox(id,tenant_id,workspace_id,source_binding_id,scan_job_id,provider_key,'
+            + 'external_id,observed_at,payload) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+          [randomUUID(), fixture.tenant, fixture.workspace, fixture.b.binding, b.job, 'fake-source',
+            'late-synthetic-item', new Date('2026-12-01T00:00:01Z'), { title: 'Late' }])).rejects.toMatchObject({ code: '23514' });
+          await afterSeal.query('ROLLBACK');
+        } finally { await afterSeal.end(); }
         const notPublished = await admin.query('SELECT '
           + '(SELECT count(*)::int FROM cursor_checkpoints WHERE tenant_id=$1 AND source_binding_id=$2) AS cursors, '
           + '(SELECT count(*)::int FROM feed_items WHERE tenant_id=$1 AND source_binding_id=$2) AS posts',
@@ -163,6 +182,8 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
           + 'WHERE tenant_id=$1 AND scan_job_id IN ($2,$3)', [fixture.tenant, a.job, b.job]);
         expect(afterRollback.rows).toEqual([{ source_binding_id: fixture.b.binding }]);
       } finally { await stageA.end(); }
+      await checkObservationSealRace(admin, databaseUrl, { tenant: fixture.tenant, workspace: fixture.workspace,
+        binding: fixture.a.binding, job: a.job, role: fixture.a.role });
       const empty = start(fixture.a, 'stage-empty', a.job);
       expect(await empty.receive()).toEqual({ kind: 'empty-staged', changedRejected: true });
       expect(await empty.exited).toBe(0);

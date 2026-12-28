@@ -721,6 +721,7 @@ model SourceObservationBatch {
   observedAt      DateTime @map("observed_at") @db.Timestamptz(6)
   itemCount       Int      @map("item_count")
   payloadDigest   String   @map("payload_digest")
+  sealed          Boolean  @default(false)
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@unique([tenantId, workspaceId, sourceBindingId, scanJobId, providerKey], map: "source_observation_batches_scope_key")
