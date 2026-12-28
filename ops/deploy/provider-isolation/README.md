@@ -151,6 +151,9 @@ a process-local source admission until the exact handle is released, without
 assuming that lease expiry means the operation stopped. It rejects the
 overlapping scan; the test retries after the first actually completes. This is
 not a distributed fence and is not used by the Prisma adapter.
+The in-memory worker regression is included in the mandatory
+`check:collection-outage-lifecycle` command; the separately configured
+PostgreSQL case remains opt-in and still fails.
 
 The equivalent **unskipped, failing** assertion in the opt-in disposable
 PostgreSQL E2E still reproduces the overwrite through real Prisma adapters and

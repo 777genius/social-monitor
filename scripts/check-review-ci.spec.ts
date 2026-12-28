@@ -150,6 +150,7 @@ describe("quality gate lifecycle and Telegram native inventory", () => {
     { "check:collector-coordination-native": packageScripts["check:collector-coordination-native"].replace(" && python3 -B docs/operations/collection-20261218/test-install-cascade.py", "") },
     { "check:collection-outage-lifecycle": "true" },
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].split(" && ")[0] },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" test/e2e/source-cursor-race.e2e-spec.ts", "") },
   ])("rejects weakened collector integration %j", (changed) => {
     expect(checkLifecycleInventory({ ...packageScripts, ...changed }))
       .toEqual([expect.stringContaining("mandatory collector coordination scratch checks")]);
