@@ -1,6 +1,10 @@
 import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
+import { lstatSync, realpathSync } from 'node:fs';
+import { Client } from 'pg';
 import { tenantId, workspaceId } from '@social-monitor/shared-kernel';
 
+import { ArticleContentSourceItemEnrichmentAdapter } from '../../apps/ingestion-worker/src/article-content-enrichment.module';
 import { IngestionWorkerModule } from '../../apps/ingestion-worker/src/ingestion-worker.module';
 import { InMemoryFeedItemReadRepository } from '../../libs/feed/adapters/persistence/in-memory-feed-item-read.repository';
 import { InMemoryScanAttemptRepository } from '../../libs/ingestion/adapters/persistence/in-memory-scan-attempt.repository';
@@ -8,12 +12,13 @@ import { InMemoryScanCursorRepository } from '../../libs/ingestion/adapters/pers
 import { InMemorySourceItemRepository } from '../../libs/ingestion/adapters/persistence/in-memory-source-item.repository';
 import { RegistrySourceFetcherAdapter } from '../../libs/ingestion/adapters/source/registry-source-fetcher.adapter';
 import { ExecuteScanCommandHandler } from '../../libs/ingestion/interfaces/queue/execute-scan-command.handler';
-import { SourceFetchError, type FetchSourceItemsCommand, type SourceFetcherPort } from '../../libs/ingestion/ports';
+import { SourceFetchError, noopSourceItemEnrichment, type FetchSourceItemsCommand, type SourceFetcherPort } from '../../libs/ingestion/ports';
 import { deterministicTestUuid } from './support/deterministic-test-uuid';
 
 class OneUnavailableSource implements SourceFetcherPort {
+  constructor(private readonly unavailable = 'source-unavailable') {}
   async fetch(command: FetchSourceItemsCommand) {
-    if (command.sourceBindingId === 'source-unavailable') {
+    if (command.sourceBindingId === this.unavailable) {
       throw new SourceFetchError({ providerKey: command.providerKey, kind: 'rate_limited',
         retryable: true, message: 'synthetic provider rate limit' });
     }
@@ -64,4 +69,96 @@ describe('source failure isolation through the ingestion worker (e2e)', () => {
       await moduleRef.close();
     }
   });
+});
+
+const databaseUrl = process.env.SOURCE_ISOLATION_TEST_DATABASE_URL;
+const sandboxRoot = process.env.SOURCE_ISOLATION_TEST_PG_ROOT;
+const postgresTest = databaseUrl && sandboxRoot ? it : it.skip;
+
+describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
+  postgresTest('persists the healthy source independently in a fresh synthetic schema', async () => {
+    let parsed: URL;
+    try { parsed = new URL(databaseUrl!); }
+    catch { throw new Error('A dedicated local source-isolation test database is required'); }
+    if (parsed.protocol !== 'postgresql:' || parsed.hostname !== '127.0.0.1' ||
+        !/^test_source_isolation_[a-z0-9_]+$/.test(parsed.pathname.slice(1)) ||
+        !parsed.port || ['5432', '5433'].includes(parsed.port) || parsed.password ||
+        parsed.search || parsed.hash || !/^\/tmp\/TEST-source-isolation-pg\.[A-Za-z0-9]+$/.test(sandboxRoot!)) {
+      throw new Error('A dedicated local source-isolation test database is required');
+    }
+    const rootInfo = lstatSync(sandboxRoot!);
+    const dataInfo = lstatSync(`${sandboxRoot}/data`);
+    const privateRoot = realpathSync(sandboxRoot!);
+    if (!rootInfo.isDirectory() || !dataInfo.isDirectory() || rootInfo.uid !== process.getuid?.() ||
+        (rootInfo.mode & 0o077) !== 0 || !realpathSync(`${sandboxRoot}/data`).startsWith(`${privateRoot}/`)) {
+      throw new Error('PostgreSQL test directory custody mismatch');
+    }
+    const client = new Client({ connectionString: databaseUrl });
+    await client.connect();
+    const savedEnvironment = { DATABASE_URL: process.env.DATABASE_URL,
+      INGESTION_WORKER_PERSISTENCE: process.env.INGESTION_WORKER_PERSISTENCE,
+      POSTGRES_RUNTIME_PROCESS: process.env.POSTGRES_RUNTIME_PROCESS,
+      POSTGRES_RUNTIME_POOL_MIN: process.env.POSTGRES_RUNTIME_POOL_MIN,
+      POSTGRES_RUNTIME_POOL_MAX: process.env.POSTGRES_RUNTIME_POOL_MAX };
+    let moduleRef: Awaited<ReturnType<ReturnType<typeof Test.createTestingModule>['compile']>> | undefined;
+    try {
+      const identity = await client.query<{ data_directory: string; db: string; version: number }>(
+        "SELECT current_setting('data_directory') AS data_directory, current_database() AS db, current_setting('server_version_num')::int AS version",
+      );
+      if (realpathSync(identity.rows[0]!.data_directory) !== realpathSync(`${sandboxRoot}/data`) ||
+          identity.rows[0]!.db !== parsed.pathname.slice(1) || identity.rows[0]!.version < 170000) {
+        throw new Error('PostgreSQL test cluster identity mismatch');
+      }
+      const tenant = randomUUID(), workspace = randomUUID(), interest = randomUUID();
+      const failedBinding = randomUUID(), healthyBinding = randomUUID();
+      const failedJob = randomUUID(), healthyJob = randomUUID();
+      const failedPolicy = randomUUID(), healthyPolicy = randomUUID(), catalog = randomUUID();
+      await client.query('INSERT INTO tenants(id,slug,name,updated_at) VALUES ($1,$2,$3,now())', [tenant, `test-${tenant}`, 'Synthetic tenant']);
+      await client.query('INSERT INTO workspaces(id,tenant_id,slug,name,updated_at) VALUES ($1,$2,$3,$4,now())', [workspace, tenant, 'test-workspace', 'Synthetic workspace']);
+      await client.query('INSERT INTO interests(id,tenant_id,workspace_id,name,query,updated_at) VALUES ($1,$2,$3,$4,$5,now())',
+        [interest, tenant, workspace, 'Synthetic interest', 'synthetic query']);
+      await client.query('INSERT INTO source_catalog_entries(id,provider_key,display_name,acquisition_mode,readiness,updated_at) VALUES ($1,$2,$3,$4,$5,now())',
+        [catalog, `fake-${catalog}`, 'Synthetic source', 'fixture', 'test']);
+      for (const [binding, policy] of [[failedBinding, failedPolicy], [healthyBinding, healthyPolicy]]) {
+        await client.query('INSERT INTO source_bindings(id,tenant_id,workspace_id,interest_id,source_catalog_entry_id,capability_profile_version,status,config,updated_at) VALUES ($1,$2,$3,$4,$5,1,$6,$7,now())',
+          [binding, tenant, workspace, interest, catalog, 'ENABLED', {}]);
+        await client.query('INSERT INTO scan_policies(id,tenant_id,workspace_id,source_binding_id,interval_seconds,freshness_seconds,retry_budget,next_run_at,updated_at) VALUES ($1,$2,$3,$4,3600,3600,0,now(),now())',
+          [policy, tenant, workspace, binding]);
+      }
+      process.env.DATABASE_URL = databaseUrl!;
+      process.env.INGESTION_WORKER_PERSISTENCE = 'prisma';
+      process.env.POSTGRES_RUNTIME_PROCESS = 'ingestion-worker';
+      process.env.POSTGRES_RUNTIME_POOL_MIN = '0';
+      process.env.POSTGRES_RUNTIME_POOL_MAX = '2';
+      moduleRef = await Test.createTestingModule({ imports: [IngestionWorkerModule] })
+        .overrideProvider(RegistrySourceFetcherAdapter).useValue(new OneUnavailableSource(failedBinding))
+        .overrideProvider(ArticleContentSourceItemEnrichmentAdapter).useValue(noopSourceItemEnrichment).compile();
+      await moduleRef.init();
+      const handler = moduleRef.get(ExecuteScanCommandHandler);
+      const command = (binding: string, job: string, policy: string) => ({
+        commandId: job, commandType: 'ingestion.scan.execute', schemaVersion: 1,
+        correlationId: `correlation-${job}`, causationId: `request-${job}`,
+        payload: { tenantId: tenant, workspaceId: workspace, scanJobId: job, interestId: interest,
+          sourceBindingId: binding, scanPolicyId: policy, providerKey: 'fake-source',
+          sourceQuery: { mode: 'search' as const, query: 'synthetic query' }, retryBudget: 0 },
+      });
+      await expect(handler.handle(command(failedBinding, failedJob, failedPolicy))).rejects.toThrow('synthetic provider rate limit');
+      await expect(handler.handle(command(healthyBinding, healthyJob, healthyPolicy))).resolves.toMatchObject({ fetched: 2, inserted: 2, projected: 2 });
+      const attempts = await client.query('SELECT scan_job_id,status FROM scan_attempts WHERE tenant_id=$1 ORDER BY scan_job_id', [tenant]);
+      expect(attempts.rows).toEqual(expect.arrayContaining([
+        expect.objectContaining({ scan_job_id: failedJob, status: 'FAILED' }),
+        expect.objectContaining({ scan_job_id: healthyJob, status: 'SUCCEEDED' }),
+      ]));
+      const cursors = await client.query('SELECT source_binding_id FROM cursor_checkpoints WHERE tenant_id=$1', [tenant]);
+      expect(cursors.rows).toEqual([{ source_binding_id: healthyBinding }]);
+      const counts = await client.query('SELECT (SELECT count(*)::int FROM source_items WHERE tenant_id=$1) AS source, (SELECT count(*)::int FROM feed_items WHERE tenant_id=$1) AS feed', [tenant]);
+      expect(counts.rows).toEqual([{ source: 2, feed: 2 }]);
+    } finally {
+      if (moduleRef) await moduleRef.close();
+      for (const [name, value] of Object.entries(savedEnvironment)) {
+        if (value === undefined) delete process.env[name]; else process.env[name] = value;
+      }
+      await client.end();
+    }
+  }, 30_000);
 });
