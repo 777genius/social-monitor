@@ -41,6 +41,42 @@ describe('scan retry delivery batch', () => {
     expect(jest.getTimerCount()).toBe(0);
   });
 
+  it('continues renewing another claim while one source renewal is stuck', async () => {
+    const first = retry();
+    const sameSource = retry();
+    const second = { ...retry(), command: { ...retry().command, sourceBindingId: 'different-binding' } };
+    let release!: (value: boolean) => void;
+    jest.mocked(first.renew).mockImplementation(() => new Promise<boolean>((resolve) => { release = resolve; }));
+    const batch = new ScanRetryDeliveryBatch([first, sameSource, second], clock, logger);
+    try {
+      await jest.advanceTimersByTimeAsync(120_000);
+      expect(first.renew).toHaveBeenCalledTimes(1);
+      expect(sameSource.renew).not.toHaveBeenCalled();
+      expect(second.renew).toHaveBeenCalledTimes(2);
+      expect(batch.owns(batch.deliveries[2]!)).toBe(true);
+    } finally {
+      release(true);
+      await batch.releaseUnsettled();
+    }
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('releases healthy claims before a stuck renewal completes during cleanup', async () => {
+    const stuck = retry();
+    const healthy = { ...retry(), command: { ...retry().command, sourceBindingId: 'other-binding' } };
+    let release!: (value: boolean) => void;
+    jest.mocked(stuck.renew).mockImplementation(() => new Promise<boolean>((resolve) => { release = resolve; }));
+    const batch = new ScanRetryDeliveryBatch([stuck, healthy], clock, logger);
+    await jest.advanceTimersByTimeAsync(60_000);
+    const cleanup = batch.releaseUnsettled();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(healthy.nack).toHaveBeenCalledWith({ requeue: true });
+    expect(stuck.nack).not.toHaveBeenCalled();
+    release(true);
+    await cleanup;
+  });
+
   it('prevents starting a retry after ownership was lost', async () => {
     const claim = retry();
     jest.mocked(claim.renew).mockResolvedValue(false);

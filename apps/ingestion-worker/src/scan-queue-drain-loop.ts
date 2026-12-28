@@ -177,8 +177,9 @@ export class ScanQueueDrainLoop implements OnModuleInit, OnModuleDestroy {
         worker: 'ingestion-worker',
       });
     } finally {
-      await retryBatch.stopRenewal();
+      const stopped = retryBatch.stopRenewal();
       this.reportReleaseFailures(await batch.releaseUnsettled());
+      await stopped;
     }
   }
 

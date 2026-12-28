@@ -208,6 +208,17 @@ lossless production content revisions, real deduplication, retry classification,
 cursor recovery, role provisioning, privileges and retention remain unresolved.
 The synthetic materializer role and superuser-owned functions are not deployable.
 
+## Retry claim renewal
+
+Retry claims are renewed with a bounded pool of two operations and at most one
+in-flight renewal per source binding. In a disposable PostgreSQL test, a row
+lock blocks source A's renewal while source B renews and releases its claim,
+and a stale claim token cannot alter B after it is reclaimed. This reduces coupling but is
+not a general isolation guarantee: the queue tick still waits for stuck work,
+two distinct blocked renewals can occupy both slots, acquisition remains
+sequential, and a shared database pool can itself be exhausted. The production
+rollout and pool sizing for this change are not verified.
+
 ## Experimental queue concurrency
 
 The queue drain can experimentally run up to four different source bindings in

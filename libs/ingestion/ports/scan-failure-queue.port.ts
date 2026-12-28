@@ -35,6 +35,8 @@ export interface ScanRetryQueuePort {
   }): Promise<readonly ScanRetryDelivery[]>;
 }
 
+/** Renewal and settlement must compare the same claim generation atomically.
+ * An operation from a released or replaced generation must not change the new owner. */
 export type ScanRetryDelivery = {
   readonly command: RetryScanCommand;
   /** False means ownership expired or another consumer owns this entry. */
