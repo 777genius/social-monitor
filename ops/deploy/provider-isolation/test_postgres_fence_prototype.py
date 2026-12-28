@@ -177,6 +177,10 @@ class PostgresFencePrototype(unittest.TestCase):
         from observation_admission_race_check import check_observation_admission_race
         check_observation_admission_race(self)
 
+    def test_observation_api_experiment(self):
+        from observation_api_check import check
+        check(self)
+
     def test_per_attempt_cursor_fence(self):
         from attempt_fence_experiment_checks import check_attempt_fence
         check_attempt_fence(self)
