@@ -15,6 +15,10 @@ it('isolates malformed Reddit initialization from other collection providers', a
     expect(healthy?.key()).toBe('hacker-news');
     expect(await registry.getProvider('hacker-news')).toBe(healthy);
     expect((await registry.getProvider('rss'))?.key()).toBe('rss');
+    const profiles = await registry.listCapabilityProfiles();
+    expect(profiles.map((profile) => profile.providerKey)).toEqual(expect.arrayContaining(['hacker-news', 'rss']));
+    expect(profiles.map((profile) => profile.providerKey)).not.toContain('reddit');
+    expect((await registry.listReadinessProfiles()).map((profile) => profile.providerKey)).toContain('reddit');
   } finally {
     if (previous === undefined) delete process.env.REDDIT_REFRESH_TOKEN_URL;
     else process.env.REDDIT_REFRESH_TOKEN_URL = previous;

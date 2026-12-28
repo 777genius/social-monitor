@@ -20,6 +20,8 @@ export const buildProviderRegistry = (
   clock: SystemClock,
   includeGitHub: boolean,
 ): LazyCollectionProviderRegistry => {
+  // Keep one consistent configuration for this collection run, even though
+  // individual providers are constructed only when first requested.
   const env = { ...process.env };
   const factories = new Map<string, () => SourceProviderPort>();
   if (includeGitHub) {
