@@ -290,6 +290,39 @@ class PostgresFencePrototype(unittest.TestCase):
                 self.assertEqual(cur.fetchone(), (2,))
                 with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
                     cur.execute('SET ROLE source_fence_a')
+
+            # Real source-item identity is shared across bindings. Test the
+            # collision rather than assuming binding-filtered RLS is sufficient.
+            with admin.cursor() as cur:
+                cur.execute('ALTER TABLE public.source_items ENABLE ROW LEVEL SECURITY')
+                cur.execute('ALTER TABLE public.source_items FORCE ROW LEVEL SECURITY')
+                cur.execute('CREATE POLICY tenant_isolation ON public.source_items '
+                            'USING (public.social_monitor_rls_workspace_match(tenant_id, workspace_id)) '
+                            'WITH CHECK (public.social_monitor_rls_workspace_match(tenant_id, workspace_id))')
+                cur.execute('CREATE POLICY item_scope ON public.source_items AS RESTRICTIVE '
+                            'TO source_fence_a, source_fence_b '
+                            'USING (source_fence_test.authorized(tenant_id, workspace_id, source_binding_id)) '
+                            'WITH CHECK (source_fence_test.authorized(tenant_id, workspace_id, source_binding_id))')
+                cur.execute('GRANT SELECT, INSERT, UPDATE, DELETE ON public.source_items TO source_fence_a, source_fence_b')
+            insert_item = ('INSERT INTO public.source_items '
+                           '(id,tenant_id,workspace_id,source_binding_id,provider_key,provider_item_id,canonical_url,'
+                           'title,body,published_at,content_hash,observed_at,metadata) '
+                           "VALUES (%s,%s,%s,%s,'synthetic-provider','shared-item','https://example.test/item',"
+                           "'synthetic','synthetic',now(),'synthetic',now(),'{}') ")
+            item_a = '40000000-0000-4000-8000-000000000001'
+            item_b = '40000000-0000-4000-8000-000000000002'
+            with a.cursor() as cur:
+                cur.execute(insert_item, (item_a, TENANT, WORKSPACE, A))
+            with b.cursor() as cur:
+                cur.execute('SELECT id FROM public.source_items')
+                self.assertEqual(cur.fetchall(), [])
+                with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                    cur.execute(insert_item + 'ON CONFLICT (tenant_id,workspace_id,provider_key,provider_item_id) '
+                                'DO UPDATE SET title=EXCLUDED.title', (item_b, TENANT, WORKSPACE, B))
+                cur.execute(insert_item + 'ON CONFLICT (tenant_id,workspace_id,provider_key,provider_item_id) '
+                            'DO NOTHING RETURNING id', (item_b, TENANT, WORKSPACE, B))
+                self.assertEqual(cur.fetchall(), [])
+
             a.autocommit = False
             with a.cursor() as cur:
                 cur.execute("UPDATE public.source_candidate_memory SET fingerprint='in-flight' WHERE id=%s", (id_a,))

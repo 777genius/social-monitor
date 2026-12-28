@@ -76,6 +76,14 @@ SOURCE_FENCE_FULL_SCHEMA=1 SOURCE_FENCE_PRISMA_NODE="$(command -v node)" \
   python3 -B -m unittest discover -s ops/deploy/provider-isolation -p 'test_postgres_fence_prototype.py' -v
 ```
 
+The same test applies a restrictive policy to the real `source_items` schema.
+Two bindings then attempt the same provider/item identity, whose unique key
+does not include the binding. The second binding cannot read the first row;
+`ON CONFLICT DO UPDATE` is rejected by RLS and `DO NOTHING` returns no item.
+This confirms that binding-scoped policies alone break legitimate cross-binding
+deduplication. A shared canonical-item ownership and per-binding reference or
+another explicitly authorized transactional contract is still required.
+
 This uses `prisma db push`, not the migration history or deployed grants; it
 recreates the relevant tenant policy on one table, not every production policy.
 The unscoped legacy role remains able to write across bindings by design in

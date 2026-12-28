@@ -16,6 +16,13 @@ actions and every enabled adapter before authorizing independent writers.
 | Engagement (`prisma-source-engagement-projection.adapter.ts`) | Writes snapshots, observations, daily rollups, source items, feed items and baselines. Retention deletes span a workspace. Some rows carry a source-item reference instead of a binding; the authorization join and maintenance ownership must be established for every operation. |
 | Conversation (`prisma-conversation-unit.repository.ts`) | Rows carry a binding, but uniqueness is tenant/provider/unit ID rather than binding. An upsert can therefore encounter an existing unit from another binding. |
 
+The disposable full-schema PostgreSQL experiment in
+`test_postgres_fence_prototype.py` reproduces the source-item collision: with
+binding-restrictive RLS, a second binding cannot read an existing item, an
+`ON CONFLICT DO UPDATE` fails RLS, and `DO NOTHING` returns no usable row. The
+test exercises the current Prisma schema with a recreated tenant policy, not
+the deployed migration history, and does not prescribe a deduplication fix.
+
 The runtime attaches tenant/workspace context using the guarded database pool;
 that context by itself is not evidence of source-specific authority. A writer
 must not be able to choose a wider scope, use the old shared unrestricted role,
