@@ -9,7 +9,7 @@ actions and every enabled adapter before authorizing independent writers.
 | Write path | Existing scope and isolation issue |
 | --- | --- |
 | Scan leases (`prisma-scan-lease.adapter.ts`) | Scoped by tenant, workspace and `scanJobId`; expired leases are deleted. This does not fence the other writes or establish source closure. |
-| Scan attempts, failure queue, jobs, policies and cursors | The uninstalled draft applies source-admission RLS to attempts, failure queue, jobs, policies and cursors. Job/policy policies hold the admission lock and bind a job to its own policy; their PostgreSQL race cases include a separate policy-only lock check and passed locally on PostgreSQL 17 with a reconstructed schema; PostgreSQL 18 CI is pending. Final reporting has other paths that remain unaudited. These restrictions deny legacy shared API, scheduler and retry readers, as well as the existing reader-summary publication recovery principal, and are not deployable until replacement authorities and read access exist. The draft keys cursors by binding and provider and preserves unverified legacy cursors with NULL provider. Production migration, refetch/rate-limit consequences and rollback remain unverified. |
+| Scan attempts, failure queue, jobs, policies and cursors | The uninstalled draft applies source-admission RLS to attempts, failure queue, jobs, policies and cursors. Job/policy policies hold the admission lock and bind a job to its own policy; their PostgreSQL race cases include a separate policy-only lock check and passed locally on PostgreSQL 17 with a reconstructed schema; PostgreSQL 18 CI is pending. Final reporting has other paths that remain unaudited. These restrictions deny legacy shared API, scheduler and retry readers, as well as the existing reader-summary publication recovery principal, and are not deployable until replacement authorities and read access exist. The in-progress draft additionally keys cursors by database authority generation and preserves unverified legacy cursors with NULL generation. Production migration, refetch/rate-limit consequences and rollback remain unverified. |
 | Source items (`prisma-source-item-batch-writer.ts`) | Uniqueness and lookups use tenant, workspace, provider and provider item ID, **not binding**. Different bindings for one provider can target the same row. A binding-only policy can reject a legitimate existing item or permit a cross-binding update, depending on its design. |
 | Feed and baseline (`prisma-feed-projection.adapter.ts`) | Feed dedupe is unique by tenant, interest and dedupe key, not by binding. A projection can update an existing row and set its binding. Baseline rows identify a feed item rather than a binding. Cross-binding dedupe and row ownership need an explicit transactional contract. |
 | Candidate memory (`prisma-source-candidate-memory.repository.ts`) | Normal upserts carry binding and provider; `remember` attempts a bounded workspace expiry purge. The uninstalled candidate policy limits workers to their own admitted binding. A separately granted, bounded expiry-only function uses `SKIP LOCKED` and is tested under a non-reader maintenance role; no production maintenance role or scheduler exists. Without that missing operation, inactive bindings could retain expired records. Audit all owner memberships and SECURITY DEFINER functions before rollout. |
@@ -64,6 +64,25 @@ scheduler or reader policy alone cannot restore these operations. Separate
 credentials and scoped policy branches or narrowly bounded definer operations
 must be designed and tested with the real adapters. Do not grant the shared
 runtime or a source worker a scheduler/owner role merely to restore access.
+
+The in-progress cursor change binds checkpoints to the binding, catalog and
+profile epochs returned by the database for an authenticated scan role and
+its exact admission. Existing checkpoints without verified epochs remain
+unassigned; the next authorized scan starts without them. A disposable minimal
+PostgreSQL test covers this rule, but the existing full-schema E2E still uses a
+shared administrator connection for several scans and must be rewritten to use
+separate source logins. Shared-runtime collection and maintenance callers also
+need independently scoped authorities. The old worker's conflict key and
+untagged cursor operations are incompatible with this schema, so a rolling
+cutover cannot be assumed safe. Do not install the migration before those
+callers, the full ordered migration chain and a fenced cutover are verified.
+The cursor RLS now locks the currently visible source admission even for raw
+SQL, so admission revocation waits for accepted cursor statements. It does
+not identify an attempt: if an old process retains the same source login and
+a new admission is issued, that process can use the new admission through raw
+SQL. Process closure or a database-enforced attempt-specific credential is
+therefore required before admitting a successor; this policy alone is not a
+late-writer fence.
 
 The candidate role's authorization must cover inserts, updates, deletes,
 upserts and all indirect effects. In particular, prove how an already-committed

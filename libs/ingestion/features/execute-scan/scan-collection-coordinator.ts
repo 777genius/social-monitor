@@ -61,6 +61,7 @@ export async function collectAndProjectScan(
     workspaceId: command.workspaceId,
     sourceBindingId: sourceBinding.sourceBindingId,
     providerKey: sourceBinding.providerKey,
+    scan: { scanJobId: lease.scanJobId, admissionId: lease.sourceAdmissionId },
   });
   const fetched = await deps.sourceFetcher.fetch({
     tenantId: command.tenantId,

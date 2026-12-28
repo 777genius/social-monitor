@@ -25,6 +25,8 @@ import { checkRetryClaimIsolation } from './support/retry-claim-isolation';
 import { checkExpiredRetryLock } from './support/retry-expired-lock-isolation';
 import { checkRetryPreflightIsolation } from './support/retry-preflight-isolation';
 import { checkCursorAdmissionIsolation } from './support/cursor-admission-isolation';
+import { checkSourceCursorGenerationAdapter } from './support/source-cursor-generation-adapter';
+import { SourceCursorRoleRouter } from './support/source-cursor-role-router';
 import { checkSourceAdmissionArticle } from './support/source-admission-article-isolation';
 import { checkFeedAdmissionIsolation } from './support/feed-admission-isolation';
 import { checkEngagementAdmissionIsolation } from './support/engagement-admission-isolation';
@@ -171,6 +173,7 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       POSTGRES_RUNTIME_POOL_MIN: process.env.POSTGRES_RUNTIME_POOL_MIN,
       POSTGRES_RUNTIME_POOL_MAX: process.env.POSTGRES_RUNTIME_POOL_MAX };
     let moduleRef: Awaited<ReturnType<ReturnType<typeof Test.createTestingModule>['compile']>> | undefined;
+    let cursorRouter: SourceCursorRoleRouter | undefined;
     try {
       const identity = await client.query<{ data_directory: string; db: string; version: number }>(
         "SELECT current_setting('data_directory') AS data_directory, current_database() AS db, current_setting('server_version_num')::int AS version",
@@ -189,6 +192,7 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       const scopedA = randomUUID(), scopedB = randomUUID(), policyA = randomUUID(), policyB = randomUUID();
       const rlsBinding = randomUUID(), rlsPolicy = randomUUID();
       const cursorBinding = randomUUID(), cursorPolicy = randomUUID();
+      const adapterA = randomUUID(), adapterB = randomUUID(), adapterPolicyA = randomUUID(), adapterPolicyB = randomUUID();
       await client.query('INSERT INTO tenants(id,slug,name,updated_at) VALUES ($1,$2,$3,now())', [tenant, `test-${tenant}`, 'Synthetic tenant']);
       await client.query('INSERT INTO workspaces(id,tenant_id,slug,name,updated_at) VALUES ($1,$2,$3,$4,now())', [workspace, tenant, 'test-workspace', 'Synthetic workspace']);
       await client.query('INSERT INTO interests(id,tenant_id,workspace_id,name,query,updated_at) VALUES ($1,$2,$3,$4,$5,now())',
@@ -198,11 +202,18 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       await client.query('INSERT INTO capability_profiles(id,source_id,version,schema_version,config) VALUES ($1,$2,1,1,$3)',
         [randomUUID(), catalog, {}]);
       for (const [binding, policy] of [[failedBinding, failedPolicy], [healthyBinding, healthyPolicy],
-        [partialBinding, partialPolicy], [laterBinding, laterPolicy], [scopedA, policyA], [scopedB, policyB], [rlsBinding, rlsPolicy], [cursorBinding, cursorPolicy]]) {
+        [partialBinding, partialPolicy], [laterBinding, laterPolicy], [scopedA, policyA], [scopedB, policyB], [rlsBinding, rlsPolicy], [cursorBinding, cursorPolicy],
+        [adapterA, adapterPolicyA], [adapterB, adapterPolicyB]]) {
         await client.query('INSERT INTO source_bindings(id,tenant_id,workspace_id,interest_id,source_catalog_entry_id,capability_profile_version,status,config,updated_at) VALUES ($1,$2,$3,$4,$5,1,$6,$7,now())',
           [binding, tenant, workspace, interest, catalog, 'ENABLED', {}]);
         await client.query('INSERT INTO scan_policies(id,tenant_id,workspace_id,source_binding_id,interval_seconds,freshness_seconds,retry_budget,next_run_at,updated_at) VALUES ($1,$2,$3,$4,3600,3600,0,now(),now())',
           [policy, tenant, workspace, binding]);
+      }
+      await checkSourceCursorGenerationAdapter(client, databaseUrl!, { tenant, workspace,
+        a: { binding: adapterA, policy: adapterPolicyA }, b: { binding: adapterB, policy: adapterPolicyB } });
+      cursorRouter = new SourceCursorRoleRouter(client, databaseUrl!, tenant, workspace);
+      for (const binding of [failedBinding, healthyBinding, partialBinding, laterBinding, cursorBinding]) {
+        await cursorRouter.provision(binding, 'fake-source');
       }
       process.env.DATABASE_URL = databaseUrl!;
       process.env.INGESTION_WORKER_PERSISTENCE = 'prisma';
@@ -211,6 +222,7 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       process.env.POSTGRES_RUNTIME_POOL_MAX = '2';
       moduleRef = await Test.createTestingModule({ imports: [IngestionWorkerModule] })
         .overrideProvider(RegistrySourceFetcherAdapter).useValue(new OneUnavailableSource(failedBinding))
+        .overrideProvider(INGESTION_SCAN_CURSOR_REPOSITORY).useValue(cursorRouter)
         .overrideProvider(ArticleContentSourceItemEnrichmentAdapter).useValue(noopSourceItemEnrichment).compile();
       await moduleRef.init();
       const handler = moduleRef.get(ExecuteScanCommandHandler);
@@ -365,19 +377,38 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
         observed.push({ provider: input.providerKey, cursor: input.cursor });
         return { items: [], warnings: [], nextCursor: `${input.providerKey}-${observed.length}` };
       });
+      const providerCatalogs = new Map<string, string>([['fake-source', catalog]]);
+      for (const provider of ['provider-a', 'provider-b']) {
+        const providerCatalog = randomUUID();
+        await client.query('INSERT INTO source_catalog_entries(id,provider_key,display_name,acquisition_mode,readiness,updated_at) VALUES ($1,$2,$2,$3,$4,now())',
+          [providerCatalog, provider, 'fixture', 'test']);
+        await client.query('INSERT INTO capability_profiles(id,source_id,version,schema_version,config) VALUES ($1,$2,1,1,$3)',
+          [randomUUID(), providerCatalog, {}]);
+        providerCatalogs.set(provider, providerCatalog);
+      }
+      const rebind = async (provider: string) => {
+        await cursorRouter!.retire(cursorBinding);
+        await client.query('UPDATE source_bindings SET source_catalog_entry_id=$1 WHERE id=$2', [providerCatalogs.get(provider), cursorBinding]);
+        await cursorRouter!.provision(cursorBinding, provider);
+      };
+      await rebind('provider-a');
       await handler.handle(command(cursorBinding, randomUUID(), cursorPolicy, 'provider-a'));
+      await rebind('provider-b');
       await handler.handle(command(cursorBinding, randomUUID(), cursorPolicy, 'provider-b'));
+      await rebind('provider-a');
       await handler.handle(command(cursorBinding, randomUUID(), cursorPolicy, 'provider-a'));
       expect(observed).toEqual([{ provider: 'provider-a', cursor: undefined },
-        { provider: 'provider-b', cursor: undefined }, { provider: 'provider-a', cursor: 'provider-a-1' }]);
+        { provider: 'provider-b', cursor: undefined }, { provider: 'provider-a', cursor: undefined }]);
       const separated = await client.query('SELECT provider_key,cursor_payload FROM cursor_checkpoints '
         + 'WHERE tenant_id=$1 AND source_binding_id=$2', [tenant, cursorBinding]);
-      expect(separated.rows).toHaveLength(3);
+      expect(separated.rows).toHaveLength(4);
       expect(separated.rows).toEqual(expect.arrayContaining([
         { provider_key: null, cursor_payload: { cursor: 'legacy-synthetic' } },
+        { provider_key: 'provider-a', cursor_payload: { cursor: 'provider-a-1' } },
         { provider_key: 'provider-a', cursor_payload: { cursor: 'provider-a-3' } },
         { provider_key: 'provider-b', cursor_payload: { cursor: 'provider-b-2' } },
       ]));
+      await rebind('fake-source');
       console.info('Synthetic PostgreSQL isolation: cursor');
       await checkCursorAdmissionIsolation(client, moduleRef.get<ScanLeasePort>(INGESTION_SCAN_LEASE),
         moduleRef.get<ScanCursorRepositoryPort>(INGESTION_SCAN_CURSOR_REPOSITORY),
@@ -450,11 +481,16 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
         await restarted.close();
       }
     } finally {
-      if (moduleRef) await moduleRef.close();
-      for (const [name, value] of Object.entries(savedEnvironment)) {
-        if (value === undefined) delete process.env[name]; else process.env[name] = value;
+      try { if (moduleRef) await moduleRef.close(); }
+      finally {
+        try { await cursorRouter?.close(); }
+        finally {
+          for (const [name, value] of Object.entries(savedEnvironment)) {
+            if (value === undefined) delete process.env[name]; else process.env[name] = value;
+          }
+          await client.end();
+        }
       }
-      await client.end();
     }
   }, 180_000);
 });

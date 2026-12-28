@@ -22,6 +22,7 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     await admin.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO ${source.role}`);
     await admin.query(`REVOKE ALL ON source_scan_role_scopes FROM ${source.role}`);
     await admin.query(`GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid,text) TO ${source.role}`);
+    await admin.query(`GRANT EXECUTE ON FUNCTION public.source_scan_cursor_generation(uuid,uuid,uuid,text,uuid,uuid),public.source_scan_cursor_generation_matches(uuid,uuid,uuid,text,uuid,uuid,uuid),public.source_scan_cursor_admission_matches(uuid,uuid,uuid,text) TO ${source.role}`);
     await admin.query(`GRANT EXECUTE ON FUNCTION public.source_active_admission_matches(uuid,uuid,uuid,uuid) TO ${source.role}`);
     await admin.query(`GRANT EXECUTE ON FUNCTION public.source_projection_scope_matches(uuid,uuid,uuid,text) TO ${source.role}`);
     await admin.query(`GRANT EXECUTE ON FUNCTION public.source_observation_generation_matches(uuid,uuid,uuid,text,uuid,uuid,uuid) TO ${source.role}`);

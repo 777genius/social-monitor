@@ -21,11 +21,11 @@ export async function checkCursorAdmissionIsolation(client: Client, leases: Scan
     ...scope, sourceBindingId: binding, providerKey: 'fake-source', cursor, committedAt: new Date(),
     scan: { scanJobId: lease.scanJobId, admissionId: lease.sourceAdmissionId },
   }));
-  await expect(save(a, fixture.b, 'wrong-binding')).rejects.toThrow('Scan cursor admission unavailable');
-  await expect(save({ ...a, scanJobId: b.scanJobId }, fixture.a, 'wrong-job')).rejects.toThrow('Scan cursor admission unavailable');
+  await expect(save(a, fixture.b, 'wrong-binding')).rejects.toThrow(/cursor (?:admission|authority) unavailable/i);
+  await expect(save({ ...a, scanJobId: b.scanJobId }, fixture.a, 'wrong-job')).rejects.toThrow(/cursor (?:admission|authority) unavailable/i);
   const prior = await client.query('SELECT cursor_payload FROM cursor_checkpoints WHERE tenant_id=$1 AND source_binding_id=$2 AND provider_key=$3',
     [fixture.tenant, fixture.a, 'fake-source']);
-  let pending: Promise<unknown> | undefined, committed = false;
+  let pending: Promise<unknown> | undefined, independent: Promise<void> | undefined, committed = false;
   let timeout: NodeJS.Timeout | undefined;
   try {
     await client.query('BEGIN');
@@ -33,7 +33,8 @@ export async function checkCursorAdmissionIsolation(client: Client, leases: Scan
     pending = save(a, fixture.a, 'stale-synthetic-cursor').then(() => 'saved', () => 'rejected');
     await waitForLock(client);
     const deadline = new Promise<never>((_, reject) => { timeout = setTimeout(() => reject(new Error('Independent cursor stalled')), 4_000); });
-    await Promise.race([save(b, fixture.b, 'independent-synthetic-cursor'), deadline]);
+    independent = save(b, fixture.b, 'independent-synthetic-cursor');
+    await Promise.race([independent, deadline]);
     await client.query('COMMIT');
     committed = true;
     expect(await pending).toBe('rejected');
@@ -47,6 +48,7 @@ export async function checkCursorAdmissionIsolation(client: Client, leases: Scan
     if (timeout !== undefined) clearTimeout(timeout);
     if (!committed) await client.query('ROLLBACK');
     if (pending !== undefined) await pending;
+    if (independent !== undefined) await Promise.allSettled([independent]);
     if (!committed) await client.query('DELETE FROM source_scan_admissions WHERE id=$1', [a.sourceAdmissionId]);
     await client.query('DELETE FROM scan_leases WHERE scan_job_id=$1', [a.scanJobId]);
     await runWithTenantDatabaseAccess(scope, () => leases.release(b));
@@ -56,7 +58,7 @@ export async function checkCursorAdmissionIsolation(client: Client, leases: Scan
 async function waitForLock(client: Client): Promise<void> {
   for (let attempt = 0; attempt < 100; attempt += 1) {
     await client.query('SELECT pg_stat_clear_snapshot()');
-    const result = await client.query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND wait_event_type='Lock' AND query LIKE '%source_scan_admissions%') AS waiting");
+    const result = await client.query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='active' AND wait_event_type='Lock' AND query LIKE '%source_scan_cursor_generation%') AS waiting");
     if (result.rows[0]?.waiting === true) return;
     await client.query('SELECT pg_sleep(0.02)');
   }

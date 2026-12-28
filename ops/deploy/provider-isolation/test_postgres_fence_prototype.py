@@ -157,6 +157,14 @@ class PostgresFencePrototype(unittest.TestCase):
     def tearDown(self):
         self.termination.check()
 
+    def test_candidate_cursor_generation_sql(self):
+        from cursor_generation_sql_check import check_cursor_generation_sql
+        check_cursor_generation_sql(self)
+
+    def test_per_attempt_cursor_fence(self):
+        from attempt_fence_experiment_checks import check_attempt_fence
+        check_attempt_fence(self)
+
     @unittest.skipUnless(FULL_SCHEMA, 'set SOURCE_FENCE_FULL_SCHEMA=1 for the candidate migration case')
     def test_z_candidate_job_and_policy_admissions_are_source_scoped(self):
         from candidate_scan_rls_check import check_candidate_scan_rls

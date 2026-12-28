@@ -23,6 +23,18 @@ describe('scan cursor provider scope', () => {
       .rejects.toThrow('Scan cursor admission unavailable');
     expect(delegate.upsert).not.toHaveBeenCalled();
   });
+  it('does not treat missing cursor authority as a first scan', async () => {
+    const queryRaw = jest.fn(async () => [] as unknown[]);
+    const prisma = new PrismaScanCursorRepository({ $queryRaw: queryRaw } as unknown as PrismaIngestionClient,
+      { generate: () => 'fixture' });
+    const scope = { tenantId: tenantId('tenant'), workspaceId: workspaceId('workspace'),
+      sourceBindingId: 'binding', providerKey: 'fake-source' };
+    await expect(prisma.findBySourceBinding(scope)).rejects.toThrow('Scan cursor admission unavailable');
+    expect(queryRaw).not.toHaveBeenCalled();
+    await expect(prisma.findBySourceBinding({ ...scope, scan: { scanJobId: 'job', admissionId: 'admission' } }))
+      .rejects.toThrow('Scan cursor authority unavailable');
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+  });
   it('does not return the transient scan admission from memory', async () => {
     const memory = new InMemoryScanCursorRepository();
     const scope = { tenantId: tenantId('tenant'), workspaceId: workspaceId('workspace'), sourceBindingId: 'binding', providerKey: 'fake-source' };

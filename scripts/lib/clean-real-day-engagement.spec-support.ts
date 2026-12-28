@@ -24,25 +24,32 @@ export class AcquisitionDatabaseFixture {
       // This engagement fixture has native self-posts only: no article URL,
       // pending capture or legacy opportunity. Still exercise the real due query.
       const sql = query.join("?");
+      if (sql.includes('public.source_scan_cursor_generation(')) {
+        const [tenantId, workspaceId, sourceBindingId, providerKey, id, scanJobId] = values;
+        const admission = await this.tables.sourceScanAdmission!.findFirst({ where: {
+          id, tenantId, workspaceId, sourceBindingId, providerKey, scanJobId,
+        } });
+        if (admission === null) throw new Error('Synthetic cursor admission unavailable');
+        const existing = await this.tables.cursorCheckpoint!.findFirst({ where: {
+          tenantId, workspaceId, sourceBindingId, providerKey,
+        } });
+        if (!sql.includes('INSERT INTO public."cursor_checkpoints"')) {
+          return [existing ?? { id: null }];
+        }
+        const [, , , , , , cursorId, cursorTenant, cursorWorkspace, cursorBinding, cursorProvider, cursor] = values;
+        if (cursorTenant !== tenantId || cursorWorkspace !== workspaceId ||
+            cursorBinding !== sourceBindingId || cursorProvider !== providerKey) return [];
+        if (existing !== null) existing.cursorPayload = { cursor };
+        else await this.tables.cursorCheckpoint!.create({ data: { id: cursorId, tenantId: cursorTenant,
+          workspaceId: cursorWorkspace, sourceBindingId: cursorBinding, providerKey: cursorProvider, cursorPayload: { cursor } } });
+        return [{ id: existing?.id ?? cursorId }];
+      }
       if (sql.includes('FROM public."source_scan_admissions"')) {
         const [id, tenantId, workspaceId, sourceBindingId, providerKey, scanJobId] = values;
         const admission = await this.tables.sourceScanAdmission!.findFirst({ where: {
           id, tenantId, workspaceId, sourceBindingId, providerKey, scanJobId,
         } });
         if (admission === null) return [];
-        if (sql.includes('INSERT INTO public."cursor_checkpoints"')) {
-          const [, , , , , , cursorId, cursorTenant, cursorWorkspace, cursorBinding, cursorProvider, cursor] = values;
-          if (cursorTenant !== tenantId || cursorWorkspace !== workspaceId ||
-              cursorBinding !== sourceBindingId || cursorProvider !== providerKey) return [];
-          const existing = await this.tables.cursorCheckpoint!.findFirst({ where: {
-            tenantId: cursorTenant, sourceBindingId: cursorBinding, providerKey: cursorProvider,
-          } });
-          if (existing !== null && existing.workspaceId !== cursorWorkspace) return [];
-          if (existing !== null) existing.cursorPayload = { cursor };
-          else await this.tables.cursorCheckpoint!.create({ data: { id: cursorId, tenantId: cursorTenant,
-            workspaceId: cursorWorkspace, sourceBindingId: cursorBinding, providerKey: cursorProvider, cursorPayload: { cursor } } });
-          return [{ id: existing?.id ?? cursorId }];
-        }
         return [{ id }];
       }
       if (!sql.includes("SELECT provider_item_id FROM source_items") ||

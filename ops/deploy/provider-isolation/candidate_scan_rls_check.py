@@ -6,6 +6,7 @@ import time
 from urllib.parse import quote
 
 import psycopg2
+from candidate_cursor_generation_check import check_cursor_generations
 
 
 def check_candidate_scan_rls(case):
@@ -33,8 +34,9 @@ def check_candidate_scan_rls(case):
             case.assertEqual(Path(data).resolve(), case.data.resolve())
             case.assertEqual(actual_database, database)
             case.assertGreaterEqual(version, 170000)
-            cur.execute('DROP INDEX cursor_checkpoints_tenant_binding_provider_key; '
-                        'ALTER TABLE cursor_checkpoints DROP COLUMN provider_key; '
+            cur.execute('DROP INDEX cursor_checkpoints_generation_key; '
+                        'ALTER TABLE cursor_checkpoints DROP COLUMN provider_key, DROP COLUMN binding_epoch, '
+                        'DROP COLUMN catalog_epoch, DROP COLUMN profile_epoch; '
                         'CREATE UNIQUE INDEX cursor_checkpoints_tenant_id_source_binding_id_key '
                         'ON cursor_checkpoints(tenant_id,source_binding_id)')
             cur.execute('ALTER TABLE source_bindings DROP COLUMN source_authority_epoch; '
@@ -97,6 +99,9 @@ def check_candidate_scan_rls(case):
             case.assertEqual(cur.rowcount, 0)
             cur.execute('SELECT id FROM scan_policies WHERE id=%s', (POLICY_A,))
             case.assertEqual(cur.fetchall(), [])
+        a.rollback()
+        check_cursor_generations(case, admin, b, database, _scope,
+                                 (TENANT, WORKSPACE, BINDING_A, BINDING_B, JOB_A, JOB_B, ADMISSION_B))
     finally:
         failures = []
         for connection in (a, b):

@@ -110,8 +110,9 @@ def main(termination):
         contained('prisma-push')
         # db push initializes the new schema; reconstruct the legacy cursor
         # shape and seed synthetic pre-migration state before applying SQL.
-        run(sql + ['-c', 'DROP INDEX cursor_checkpoints_tenant_binding_provider_key; '
-                   'ALTER TABLE cursor_checkpoints DROP COLUMN provider_key; '
+        run(sql + ['-c', 'DROP INDEX cursor_checkpoints_generation_key; '
+                   'ALTER TABLE cursor_checkpoints DROP COLUMN provider_key, DROP COLUMN binding_epoch, '
+                   'DROP COLUMN catalog_epoch, DROP COLUMN profile_epoch; '
                    'CREATE UNIQUE INDEX cursor_checkpoints_tenant_id_source_binding_id_key '
                    'ON cursor_checkpoints(tenant_id,source_binding_id); '
                    "INSERT INTO cursor_checkpoints(id,tenant_id,workspace_id,source_binding_id,cursor_payload,updated_at) "

@@ -404,12 +404,15 @@ model CursorCheckpoint {
   workspaceId     String   @map("workspace_id") @db.Uuid
   sourceBindingId String   @map("source_binding_id") @db.Uuid
   providerKey     String?  @map("provider_key")
+  bindingEpoch    String?  @map("binding_epoch") @db.Uuid
+  catalogEpoch    String?  @map("catalog_epoch") @db.Uuid
+  profileEpoch    String?  @map("profile_epoch") @db.Uuid
   schemaVersion   Int      @default(1) @map("schema_version")
   cursorPayload   Json     @map("cursor_payload")
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  @@unique([tenantId, sourceBindingId, providerKey], map: "cursor_checkpoints_tenant_binding_provider_key")
+  @@unique([tenantId, sourceBindingId, providerKey, bindingEpoch, catalogEpoch, profileEpoch], map: "cursor_checkpoints_generation_key")
   @@index([tenantId, workspaceId])
   @@map("cursor_checkpoints")
 }

@@ -245,20 +245,77 @@ CREATE POLICY "source_scope" ON "scan_leases" AS RESTRICTIVE
 -- Legacy cursor ownership is unknown: preserve it as NULL and never infer its
 -- provider from today's configuration. New scans start without that cursor.
 ALTER TABLE "cursor_checkpoints" ADD COLUMN "provider_key" TEXT;
+ALTER TABLE "cursor_checkpoints" ADD COLUMN "binding_epoch" UUID,
+  ADD COLUMN "catalog_epoch" UUID, ADD COLUMN "profile_epoch" UUID;
+ALTER TABLE "cursor_checkpoints" ADD CONSTRAINT "cursor_generation_complete" CHECK (
+  ("binding_epoch" IS NULL AND "catalog_epoch" IS NULL AND "profile_epoch" IS NULL)
+  OR ("provider_key" IS NOT NULL AND "binding_epoch" IS NOT NULL AND "catalog_epoch" IS NOT NULL AND "profile_epoch" IS NOT NULL));
 DROP INDEX "cursor_checkpoints_tenant_id_source_binding_id_key";
-CREATE UNIQUE INDEX "cursor_checkpoints_tenant_binding_provider_key"
-  ON "cursor_checkpoints" ("tenant_id", "source_binding_id", "provider_key");
+CREATE UNIQUE INDEX "cursor_checkpoints_generation_key"
+  ON "cursor_checkpoints" ("tenant_id", "source_binding_id", "provider_key", "binding_epoch", "catalog_epoch", "profile_epoch");
+
+-- Generation is derived from the authenticated scan principal, never supplied
+-- by the provider. Keep authority and this exact admission locked until the
+-- caller's statement completes; absence is an error, not an empty checkpoint.
+CREATE FUNCTION public."source_scan_cursor_generation"(
+  p_tenant UUID,p_workspace UUID,p_binding UUID,p_provider TEXT,p_admission UUID,p_job UUID)
+RETURNS TABLE(binding_epoch UUID,catalog_epoch UUID,profile_epoch UUID)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+  IF public.social_monitor_rls_workspace_match(p_tenant,p_workspace) IS DISTINCT FROM TRUE
+      OR public.source_scan_scope_matches(p_tenant,p_workspace,p_binding,p_provider) IS DISTINCT FROM TRUE THEN
+    RAISE EXCEPTION 'source cursor authority unavailable' USING ERRCODE='42501';
+  END IF;
+  PERFORM 1 FROM public.source_scan_admissions a WHERE a.id=p_admission AND a.scan_job_id=p_job
+    AND a.tenant_id=p_tenant AND a.workspace_id=p_workspace AND a.source_binding_id=p_binding
+    AND a.provider_key=p_provider FOR SHARE OF a;
+  IF NOT FOUND THEN RAISE EXCEPTION 'source cursor admission unavailable' USING ERRCODE='42501'; END IF;
+  RETURN QUERY SELECT s.binding_epoch,s.catalog_epoch,s.profile_epoch FROM public.source_scan_role_scopes s
+    JOIN pg_catalog.pg_roles r ON r.oid::bigint=s.role_oid AND r.rolname=s.role_name
+    WHERE r.rolname=session_user AND s.active AND s.purpose='scan' AND s.tenant_id=p_tenant
+      AND s.workspace_id=p_workspace AND s.source_binding_id=p_binding AND s.provider_key=p_provider;
+  IF NOT FOUND THEN RAISE EXCEPTION 'source cursor authority unavailable' USING ERRCODE='42501'; END IF;
+END;
+$$;
+REVOKE ALL ON FUNCTION public."source_scan_cursor_generation"(UUID,UUID,UUID,TEXT,UUID,UUID) FROM PUBLIC;
+
+CREATE FUNCTION public."source_scan_cursor_generation_matches"(
+  p_tenant UUID,p_workspace UUID,p_binding UUID,p_provider TEXT,p_binding_epoch UUID,p_catalog_epoch UUID,p_profile_epoch UUID)
+RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+  IF public.source_scan_scope_matches(p_tenant,p_workspace,p_binding,p_provider) IS DISTINCT FROM TRUE THEN RETURN false; END IF;
+  RETURN EXISTS (SELECT 1 FROM public.source_scan_role_scopes s
+    JOIN pg_catalog.pg_roles r ON r.oid::bigint=s.role_oid AND r.rolname=s.role_name
+    WHERE r.rolname=session_user AND s.active AND s.purpose='scan' AND s.tenant_id=p_tenant
+      AND s.workspace_id=p_workspace AND s.source_binding_id=p_binding AND s.provider_key=p_provider
+      AND s.binding_epoch=p_binding_epoch AND s.catalog_epoch=p_catalog_epoch AND s.profile_epoch=p_profile_epoch);
+END;
+$$;
+REVOKE ALL ON FUNCTION public."source_scan_cursor_generation_matches"(UUID,UUID,UUID,TEXT,UUID,UUID,UUID) FROM PUBLIC;
+
+-- Raw cursor statements must hold the admission too, not merely observe it:
+-- revocation cannot finish while an accepted SELECT or write is in flight.
+CREATE FUNCTION public."source_scan_cursor_admission_matches"(
+  p_tenant UUID,p_workspace UUID,p_binding UUID,p_provider TEXT)
+RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+  IF public.social_monitor_rls_workspace_match(p_tenant,p_workspace) IS DISTINCT FROM TRUE
+      OR public.source_scan_scope_matches(p_tenant,p_workspace,p_binding,p_provider) IS DISTINCT FROM TRUE THEN RETURN false; END IF;
+  PERFORM 1 FROM public.source_scan_admissions a WHERE a.tenant_id=p_tenant AND a.workspace_id=p_workspace
+    AND a.source_binding_id=p_binding AND a.provider_key=p_provider FOR SHARE OF a;
+  RETURN FOUND;
+END;
+$$;
+REVOKE ALL ON FUNCTION public."source_scan_cursor_admission_matches"(UUID,UUID,UUID,TEXT) FROM PUBLIC;
 ALTER TABLE "cursor_checkpoints" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "cursor_checkpoints" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "source_scope" ON "cursor_checkpoints" AS RESTRICTIVE
-  USING (EXISTS (SELECT 1 FROM "source_scan_admissions" a
-    WHERE a."tenant_id"="cursor_checkpoints"."tenant_id"
-      AND a."workspace_id"="cursor_checkpoints"."workspace_id"
-      AND a."source_binding_id"="cursor_checkpoints"."source_binding_id" AND a."provider_key"="cursor_checkpoints"."provider_key"))
-  WITH CHECK (EXISTS (SELECT 1 FROM "source_scan_admissions" a
-    WHERE a."tenant_id"="cursor_checkpoints"."tenant_id"
-      AND a."workspace_id"="cursor_checkpoints"."workspace_id"
-      AND a."source_binding_id"="cursor_checkpoints"."source_binding_id" AND a."provider_key"="cursor_checkpoints"."provider_key"));
+  USING (public.source_scan_cursor_generation_matches("tenant_id","workspace_id","source_binding_id","provider_key",
+    "binding_epoch","catalog_epoch","profile_epoch") AND
+    public.source_scan_cursor_admission_matches("tenant_id","workspace_id","source_binding_id","provider_key"))
+  WITH CHECK (public.source_scan_cursor_generation_matches("tenant_id","workspace_id","source_binding_id","provider_key",
+    "binding_epoch","catalog_epoch","profile_epoch") AND
+    public.source_scan_cursor_admission_matches("tenant_id","workspace_id","source_binding_id","provider_key"));
 
 ALTER TABLE "scan_attempts" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "scan_attempts" FORCE ROW LEVEL SECURITY;

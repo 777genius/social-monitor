@@ -16,6 +16,8 @@ export type FindScanCursorQuery = {
   readonly workspaceId: WorkspaceId;
   readonly sourceBindingId: string;
   readonly providerKey: string;
+  /** Durable readers must prove the admission for the scan that consumes this cursor. */
+  readonly scan?: { readonly scanJobId: string; readonly admissionId?: string };
 };
 
 export type ScanCursorRecord = Omit<SaveScanCursorCommand, 'scan'>;
