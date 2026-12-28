@@ -247,7 +247,9 @@ between source persistence and feed projection, then rejected after its
 admission is removed while B completes. Tagged engagement projection also locks
 the admission in each metrics chunk and its separate retention transaction. A
 disposable PostgreSQL test checks that B updates its metrics while A's admission
-is blocked, and A cannot update after revocation. Untagged writers,
+is blocked, and A cannot update after revocation. The test also compares A's
+existing engagement snapshot, observations and daily rollups before and after
+revocation while confirming new B records are persisted. Untagged writers,
 conversations and other metadata paths remain outside this guard. Shared feed
 and canonical source identities can still block or modify each other; retention
 can affect the whole workspace even under a valid source admission. Physical

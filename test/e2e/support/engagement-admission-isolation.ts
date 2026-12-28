@@ -33,8 +33,9 @@ export async function checkEngagementAdmissionIsolation(client: Client, prisma: 
       interestQuerySnapshot: { interestId: fixture.interest, query: 'synthetic' },
       sourceBindingSnapshot: { sourceBindingId: binding, providerKey: 'fake-source',
         sourceQuery: { mode: 'search', query: 'synthetic' } }, workspaceScopeSnapshot: scope } });
-  const metricCommand = (binding: string, lease: ScanLease, id: string, likes: number): ProjectSourceEngagementCommand => ({
-    ...scope, sourceBindingId: binding, scanJobId: lease.scanJobId, providerKey: 'fake-source', observedAt: now,
+  const metricCommand = (binding: string, lease: ScanLease, id: string, likes: number,
+    observedAt = now): ProjectSourceEngagementCommand => ({
+    ...scope, sourceBindingId: binding, scanJobId: lease.scanJobId, providerKey: 'fake-source', observedAt,
     scan: { scanJobId: lease.scanJobId, admissionId: lease.sourceAdmissionId }, samples: [{
       externalId: `synthetic-engagement-${id}`, sourceItemId: id, publishedAt: now, metrics: { likes },
       metricsFingerprint: `synthetic-${likes}`, providerMetadataPatch: { likes }, refreshReadModels: true }] });
@@ -49,14 +50,21 @@ export async function checkEngagementAdmissionIsolation(client: Client, prisma: 
     };
     await seed(fixture.a, a, aId);
     await seed(fixture.b, b, bId);
+    await runWithTenantDatabaseAccess(scope, () => engagement.project(metricCommand(fixture.a, a, aId, 10)));
+    await runWithTenantDatabaseAccess(scope, () => engagement.project(metricCommand(fixture.b, b, bId, 10)));
     const before = await client.query('SELECT provider_metadata FROM feed_items WHERE source_item_id=$1', [aId]);
+    const beforeMetrics = await metricState(client, aId);
+    expect(beforeMetrics.snapshot).toHaveLength(1);
+    expect(beforeMetrics.observations).toHaveLength(1);
+    expect(beforeMetrics.rollups).toHaveLength(1);
+    const later = new Date(now.getTime() + 2 * 86_400_000);
     await client.query('BEGIN');
     locked = true;
     await client.query('DELETE FROM source_scan_admissions WHERE id=$1', [a.sourceAdmissionId]);
-    pendingA = runWithTenantDatabaseAccess(scope, () => engagement.project(metricCommand(fixture.a, a, aId, 1)))
+    pendingA = runWithTenantDatabaseAccess(scope, () => engagement.project(metricCommand(fixture.a, a, aId, 11, later)))
       .then(() => 'saved', () => 'rejected');
     await waitForLock(client);
-    pendingB = runWithTenantDatabaseAccess(scope, () => engagement.project(metricCommand(fixture.b, b, bId, 2)))
+    pendingB = runWithTenantDatabaseAccess(scope, () => engagement.project(metricCommand(fixture.b, b, bId, 12, later)))
       .then(() => 'saved', () => 'rejected');
     const deadline = new Promise<never>((_, reject) => { timeout = setTimeout(() => reject(new Error('Independent engagement projection stalled')), 4_000); });
     expect(await Promise.race([pendingB, deadline])).toBe('saved');
@@ -64,8 +72,13 @@ export async function checkEngagementAdmissionIsolation(client: Client, prisma: 
     locked = false;
     expect(await pendingA).toBe('rejected');
     expect((await client.query('SELECT provider_metadata FROM feed_items WHERE source_item_id=$1', [aId])).rows).toEqual(before.rows);
+    expect(await metricState(client, aId)).toEqual(beforeMetrics);
+    const bMetrics = await metricState(client, bId);
+    expect(bMetrics.snapshot).toEqual([expect.objectContaining({ likes: '12' })]);
+    expect(bMetrics.observations).toHaveLength(2);
+    expect(bMetrics.rollups).toHaveLength(2);
     expect((await client.query('SELECT provider_metadata FROM feed_items WHERE source_item_id=$1', [bId])).rows)
-      .toEqual([expect.objectContaining({ provider_metadata: expect.objectContaining({ likes: 2 }) })]);
+      .toEqual([expect.objectContaining({ provider_metadata: expect.objectContaining({ likes: 12 }) })]);
   } finally {
     if (timeout !== undefined) clearTimeout(timeout);
     if (locked) await client.query('ROLLBACK');
@@ -78,6 +91,13 @@ export async function checkEngagementAdmissionIsolation(client: Client, prisma: 
     await client.query('DELETE FROM scan_leases WHERE scan_job_id=$1', [a.scanJobId]);
     await runWithTenantDatabaseAccess(scope, () => leases.release(b));
   }
+}
+
+async function metricState(client: Client, id: string) {
+  const snapshot = await client.query('SELECT * FROM source_item_engagement_snapshots WHERE source_item_id=$1', [id]);
+  const observations = await client.query('SELECT * FROM source_item_engagement_observations WHERE source_item_id=$1 ORDER BY observed_at', [id]);
+  const rollups = await client.query('SELECT * FROM source_item_engagement_daily_rollups WHERE source_item_id=$1 ORDER BY day', [id]);
+  return { snapshot: snapshot.rows, observations: observations.rows, rollups: rollups.rows };
 }
 
 async function waitForLock(client: Client): Promise<void> {
