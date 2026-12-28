@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { runLifecycle } from '../../ci/production-lifecycle-runner.mts';
 import { commandFor, containedExit } from './run-contained-test.mts';
 
@@ -18,6 +19,16 @@ test('only a settled lifecycle yields a drain receipt', async () => {
   assert.equal(await containedExit(async () => 0), 0);
   assert.equal(await containedExit(async () => 1), 80);
   assert.equal(await containedExit(async () => { throw new Error('no drain'); }), 90);
+});
+
+test('contained runner files remain covered by the dedicated NodeNext typecheck', () => {
+  const root = fileURLToPath(new URL('../../../', import.meta.url));
+  const common = JSON.parse(readFileSync(path.join(root, 'tsconfig.json'), 'utf8')) as { exclude: string[] };
+  const nodeNext = JSON.parse(readFileSync(path.join(root, 'ops/ci/tsconfig.production-lifecycle.json'), 'utf8')) as { include: string[] };
+  for (const name of ['run-contained-test.mts', 'run-contained-test.test.mts', 'test-cgroup-wrapper.mts']) {
+    assert.ok(common.exclude.includes(`ops/deploy/provider-isolation/${name}`));
+    assert.ok(nodeNext.include.includes(`../deploy/provider-isolation/${name}`));
+  }
 });
 
 test('cancel receipt follows actual cgroup drain of a detached descendant', {
