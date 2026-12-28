@@ -94,6 +94,7 @@ export class ConversationUnitProjectionAdapter implements ConversationProjection
   async projectArchiveInsertOnly(
     command: ProjectConversationUnitsCommand,
   ): Promise<ProjectConversationUnitsResult> {
+    if (command.scan !== undefined) throw new Error('Scan admission cannot authorize archive projection');
     if (command.projectedFeedItems.length !== 1 || command.conversationUnits.length !== 2) {
       throw new Error('Archived comments require exactly one parent and two units');
     }

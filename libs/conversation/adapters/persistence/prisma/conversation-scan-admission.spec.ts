@@ -67,3 +67,16 @@ it('fails closed when an admitted write has no transaction', async () => {
   await expect(projection.project(command)).rejects.toThrow('Scan conversation requires an admitted transaction');
   expect(unit).not.toHaveBeenCalled();
 });
+
+it('does not treat a scan admission as archive-write authority', async () => {
+  const f = fixture(true);
+  await expect(f.projection.projectArchiveInsertOnly(command))
+    .rejects.toThrow('Scan admission cannot authorize archive projection');
+  expect(f.execute).not.toHaveBeenCalled();
+  expect(f.unit).not.toHaveBeenCalled();
+  const ids = { generate: () => 'synthetic' };
+  const repository = PrismaConversationUnitRepository.forArchiveTransaction({} as PrismaConversationClient, ids);
+  await expect(repository.saveArchiveCommentsInsertOnly({ ...scope, units: [],
+    scan: { ...scan, sourceBindingId: command.sourceBindingId, providerKey: command.providerKey } }))
+    .rejects.toThrow('Scan admission cannot authorize archive writes');
+});

@@ -168,6 +168,7 @@ export class PrismaConversationUnitRepository
   async saveArchiveCommentsInsertOnly(
     command: SaveConversationUnitsCommand,
   ): Promise<SaveConversationUnitsResult> {
+    if (command.scan !== undefined) throw new Error('Scan admission cannot authorize archive writes');
     if (!this.archiveOuterTransaction || this.prisma.conversationUnit.create === undefined) {
       throw new Error('Archived comment insert requires an outer transaction capability');
     }
