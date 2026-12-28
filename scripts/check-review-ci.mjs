@@ -272,6 +272,7 @@ const telegramNativeCommand = "python3 -m unittest discover -s ops/deploy/telegr
   "bash -n ops/deploy/telegram-channel/telegram-channel-mode.sh ops/deploy/telegram-channel/bootstrap-binding.sh && " +
   "sh -n ops/deploy/telegram-channel/collection-entrypoint.sh && npm run check:collector-coordination-native";
 const collectorCoordinationCommand = "python3 -B -m unittest discover -s ops/deploy/collector-coordination -p 'test_*.py' && " +
+  "python3 -B docs/operations/collection-20261218/test-install-cascade.py && " +
   "bash -n ops/deploy/collector-coordination/coordinator-hook.sh";
 if (packageJson.scripts?.["check:telegram-channel-native"] !== telegramNativeCommand ||
     packageJson.scripts?.["check:collector-coordination-native"] !== collectorCoordinationCommand) {
