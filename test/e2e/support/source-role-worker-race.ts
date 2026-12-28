@@ -45,8 +45,12 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     await admin.query('UPDATE source_scan_role_scopes SET active=true WHERE role_name=$1', [projector]);
   }
   const children: ChildProcess[] = [];
+  let workerNumber = 0;
   const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'hold-before-projection' | 'hold-before-cursor' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' | 'project-conflict' | 'project-progress', existingJob?: string) => {
     const job = existingJob ?? randomUUID();
+    const label = `${++workerNumber} ${source.role} ${mode}`;
+    const startedAt = Date.now();
+    console.info(`Synthetic scoped worker: ${label}`);
     const child = spawn(process.execPath, ['-r', 'ts-node/register', '-r', 'tsconfig-paths/register',
       'test/e2e/support/source-role-worker-child.ts'], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], env: {
       PATH: process.env.PATH, SOURCE_ISOLATION_TEST_DATABASE_URL: databaseUrl,
@@ -60,23 +64,46 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     const messages: Message[] = [];
     const waiting: Array<(message: Message) => void> = [];
     child.on('message', (message: Message) => {
+      console.info(`Synthetic scoped worker message: ${label} ${message.kind} +${Date.now() - startedAt}ms`);
       const resolve = waiting.shift();
       if (resolve) resolve(message); else messages.push(message);
     });
-    const exited = new Promise<number | null>((resolve) => child.once('exit', resolve));
+    let launchError: Error | undefined;
+    const exited = new Promise<number | null>((resolve) => {
+      child.once('exit', (code) => {
+        console.info(`Synthetic scoped worker exit: ${label} ${code} +${Date.now() - startedAt}ms`);
+        resolve(code);
+      });
+      child.once('error', (error) => { launchError = error; resolve(null); });
+    });
     const receive = async (): Promise<Message> => {
       const existing = messages.shift();
       if (existing) return existing;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let waiter: ((message: Message) => void) | undefined;
       try {
         return await Promise.race([
-          new Promise<Message>((resolve) => waiting.push(resolve)),
-          exited.then(() => { throw new Error('Synthetic worker exited before reporting'); }),
-          new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Synthetic worker timed out')), 15_000); }),
+          new Promise<Message>((resolve) => { waiter = resolve; waiting.push(resolve); }),
+          exited.then(() => { throw new Error(`Synthetic worker ${label} exited before reporting`, { cause: launchError }); }),
+          new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`Synthetic worker ${label} timed out`)), 15_000); }),
         ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+        if (waiter !== undefined) {
+          const index = waiting.indexOf(waiter);
+          if (index >= 0) waiting.splice(index, 1);
+        }
+      }
+    };
+    const waitForExit = async (): Promise<number | null> => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([exited, new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`Synthetic worker ${label} did not exit`)), 15_000);
+        })]);
       } finally { if (timer) clearTimeout(timer); }
     };
-    return { child, receive, exited, job };
+    return { child, receive, get exited() { return waitForExit(); }, job };
   };
   try {
     const a = start(fixture.a, 'hold');
@@ -759,8 +786,15 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
         .rejects.toMatchObject({ code: '23514' });
     } finally { await d.end(); }
   } finally {
-    for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-    await Promise.all(children.map((child) => child.exitCode === null && child.signalCode === null
-      ? new Promise<void>((resolve) => child.once('exit', () => resolve())) : Promise.resolve()));
+    await Promise.all(children.map(async (child) => {
+      if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return;
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Synthetic worker cleanup timed out')), 5_000);
+        const finish = (): void => { clearTimeout(timer); resolve(); };
+        child.once('exit', finish);
+        child.once('error', finish);
+        child.kill('SIGKILL');
+      });
+    }));
   }
 };

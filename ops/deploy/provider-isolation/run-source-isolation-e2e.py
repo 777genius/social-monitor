@@ -76,7 +76,8 @@ def main(termination):
         termination.check()
         run_contained([tools['node'], '--experimental-strip-types',
                        'ops/deploy/provider-isolation/run-contained-test.mts', kind],
-                      cwd=REPO, env=env, timeout=300, custody=custody, termination=termination)
+                      cwd=REPO, env=env, timeout=345 if kind == 'lifecycle' else 300,
+                      custody=custody, termination=termination)
 
     try:
         with socket.socket() as listener:

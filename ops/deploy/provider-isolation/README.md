@@ -282,6 +282,15 @@ for cross-source access and revocation is included but has not yet run. The
 policies must not be deployed until that test and production grants, owner
 membership, scheduling and recovery have been independently verified.
 
+The PostgreSQL 18 weekly-publication contract on candidate `eeb42da` failed
+when its tenant-scoped runtime role inserted a `scan_jobs` fixture: that role
+has neither the new helper privilege nor a source admission. The fixture also
+uses a policy ID without a corresponding policy row. Granting the helper alone
+would not make that write valid. Seed historical evidence under a narrowly
+controlled fixture authority, and separately design and verify scheduler and
+reader authority before any rollout; do not grant the shared runtime an owner
+exception to make this test pass.
+
 ## Retry claim acquisition and renewal
 
 Retry acquisition uses one atomic `FOR UPDATE SKIP LOCKED` statement, with a

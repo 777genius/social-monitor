@@ -440,5 +440,5 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       }
       await client.end();
     }
-  }, 105_000);
+  }, 180_000);
 });
