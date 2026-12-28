@@ -106,6 +106,11 @@ revocation and seal races. The experiment also binds each synthetic LOGIN to
 one immutable admission and job; an old live session cannot borrow its
 successor's known ID. It uses a broad synthetic owner and does not implement
 production provisioning, credential delivery or fencing of other write paths.
+The experiment also does not implement the Prisma stage adapter's complete
+replay contract: payload and digest comparisons, encrypted cursor envelope,
+fetch evidence and atomic batch construction remain to be preserved. Its
+individual calls can commit an unsealed batch, so it cannot replace the
+existing adapter or be installed as production authority.
 This change is not a complete workflow fence. Admission rows cannot be updated in place, so a
 column-level UPDATE grant needed for row locking cannot rewrite their identity;
 the candidate also rejects table truncation;
