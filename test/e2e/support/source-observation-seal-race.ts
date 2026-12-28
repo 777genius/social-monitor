@@ -32,6 +32,10 @@ export const checkObservationSealRace = async (admin: Client, databaseUrl: strin
     await expect(sealer.query('UPDATE source_observation_batches SET sealed=true,projection_context_digest=$2 WHERE scan_job_id=$1',
       [scope.job, '0'.repeat(64)])).rejects.toMatchObject({ code: '23514' });
     await sealer.query('ROLLBACK');
+    await sealer.query('BEGIN');
+    await expect(sealer.query('UPDATE source_observation_batches SET sealed=true,fetch_evidence=$2 WHERE scan_job_id=$1',
+      [scope.job, {}])).rejects.toMatchObject({ code: '23514' });
+    await sealer.query('ROLLBACK');
     await sealer.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
     await expect(sealer.query('UPDATE source_observation_batches SET sealed=true WHERE scan_job_id=$1', [scope.job]))
       .rejects.toMatchObject({ code: '23514' });

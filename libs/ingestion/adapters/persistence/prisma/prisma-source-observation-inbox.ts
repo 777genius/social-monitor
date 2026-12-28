@@ -3,11 +3,12 @@ import type { IdGenerator } from '@social-monitor/shared-kernel';
 
 import type { SourceObservationInboxEntry, SourceObservationInboxPort, StageSourceObservationsCommand } from '../../../ports';
 import { observationBatchDigest, stableObservationJson } from './source-observation-batch-integrity';
+import { validateStagedFetchEvidence } from '../../../features/execute-scan/staged-fetch-evidence';
 
 type InboxKey = Pick<StageSourceObservationsCommand, 'tenantId' | 'workspaceId' | 'sourceBindingId' | 'scanJobId' | 'providerKey'>;
 type InboxRow = InboxKey & { readonly id: string; readonly externalId: string; readonly observedAt: Date;
   readonly payload: SourceObservationInboxEntry };
-type BatchRow = InboxKey & { readonly id: string; readonly observedAt: Date; readonly itemCount: number; readonly payloadDigest: string; readonly projectionContextDigest: string | null; readonly sealed?: boolean };
+type BatchRow = InboxKey & { readonly id: string; readonly observedAt: Date; readonly itemCount: number; readonly payloadDigest: string; readonly projectionContextDigest: string | null; readonly fetchEvidence?: unknown; readonly sealed?: boolean };
 type InboxTransaction = { readonly sourceObservationBatch: {
   createMany(args: { readonly data: readonly BatchRow[]; readonly skipDuplicates: true }): Promise<{ readonly count: number }>;
   findMany(args: { readonly where: InboxKey }): Promise<readonly BatchRow[]>;
@@ -35,6 +36,7 @@ export class PrismaSourceObservationInbox implements SourceObservationInboxPort 
       if (previous !== undefined && stableObservationJson(previous) !== stableObservationJson(entry)) throw new Error('Conflicting source observation replay');
       byId.set(entry.externalId, entry);
     }
+    const fetchEvidence = validateStagedFetchEvidence(command.fetchEvidence ?? null, byId.size);
     const key: InboxKey = { tenantId: command.tenantId, workspaceId: command.workspaceId,
       sourceBindingId: command.sourceBindingId, scanJobId: command.scanJobId, providerKey: command.providerKey };
     const client = this.prisma as Partial<InboxClient>;
@@ -43,12 +45,14 @@ export class PrismaSourceObservationInbox implements SourceObservationInboxPort 
       externalId, observedAt: command.observedAt, payload }));
     const payloadDigest = observationBatchDigest([...byId.entries()]);
     const batch: BatchRow = { ...key, id: this.ids.generate(), observedAt: command.observedAt,
-      itemCount: byId.size, payloadDigest, projectionContextDigest: command.projectionContextDigest ?? null };
+      itemCount: byId.size, payloadDigest, projectionContextDigest: command.projectionContextDigest ?? null,
+      ...(fetchEvidence === null ? {} : { fetchEvidence }) };
     await withPrismaWriteRetry(() => client.$transaction!(async (transaction) => {
       const created = await transaction.sourceObservationBatch.createMany({ data: [batch], skipDuplicates: true });
       const batches = await transaction.sourceObservationBatch.findMany({ where: key });
       if (batches.length !== 1 || batches[0]!.itemCount !== batch.itemCount ||
           batches[0]!.payloadDigest !== batch.payloadDigest || batches[0]!.projectionContextDigest !== batch.projectionContextDigest ||
+          stableObservationJson(batches[0]!.fetchEvidence ?? null) !== stableObservationJson(batch.fetchEvidence ?? null) ||
           batches[0]!.observedAt.getTime() !== batch.observedAt.getTime()) {
         throw new Error('Conflicting source observation batch replay');
       }

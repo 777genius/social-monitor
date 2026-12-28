@@ -19,5 +19,6 @@ export const stageSourceObservations = async (
     sourceBindingId: command.sourceBindingId, scanJobId: command.scanJobId, providerKey: command.providerKey,
     observedAt: command.observedAt,
     ...(command.projectionContextDigest === undefined ? {} : { projectionContextDigest: command.projectionContextDigest }),
+    ...(command.fetchEvidence === undefined ? {} : { fetchEvidence: command.fetchEvidence }),
     observations });
 };

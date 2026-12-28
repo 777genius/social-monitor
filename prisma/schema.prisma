@@ -722,6 +722,7 @@ model SourceObservationBatch {
   itemCount       Int      @map("item_count")
   payloadDigest   String   @map("payload_digest")
   projectionContextDigest String? @map("projection_context_digest")
+  fetchEvidence   Json?    @map("fetch_evidence") @db.JsonB
   bindingEpoch    String   @default(dbgenerated("gen_random_uuid()")) @map("binding_epoch") @db.Uuid
   catalogEpoch    String   @default(dbgenerated("gen_random_uuid()")) @map("catalog_epoch") @db.Uuid
   profileEpoch    String   @default(dbgenerated("gen_random_uuid()")) @map("profile_epoch") @db.Uuid

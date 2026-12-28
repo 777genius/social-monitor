@@ -154,6 +154,7 @@ describe("quality gate lifecycle and Telegram native inventory", () => {
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" test/e2e/source-cursor-race.e2e-spec.ts", "") },
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" test/e2e/source-provider-cursor-isolation.e2e-spec.ts", "") },
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" libs/ingestion/features/execute-scan/stage-source-observations.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" libs/ingestion/features/execute-scan/staged-fetch-evidence.spec.ts", "") },
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" apps/ingestion-worker/src/adapters/feed/experimental-staged-projection-progress.spec.ts", "") },
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" libs/ingestion/domain/value-objects/source-projection-context-digest.spec.ts", "") },
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" libs/ingestion/adapters/persistence/prisma/source-observation-batch-integrity.spec.ts", "") },

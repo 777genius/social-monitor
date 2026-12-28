@@ -72,7 +72,12 @@ const run = async (): Promise<void> => {
     if (fixture.mode === 'stage-run') items.push({ externalId: 'independent-staged-fixture',
       canonicalUrl: 'https://example.test/independent', title: 'Independent post', body: 'Synthetic body',
       publishedAt: new Date('2026-12-05T10:01:00Z') });
-    return { items, nextCursor: 'synthetic-cursor', warnings: [] };
+    return { items, nextCursor: 'synthetic-cursor', warnings: [],
+      ...(fixture.mode === 'stage-run' && fixture.role === 'source_worker_fixture_b' ? { telemetry: {
+        targetItemCount: 5, collectedItemCount: 2, acceptedItemCount: 2, outsideWindowItemCount: 0,
+        pageCount: 1, paginationDuplicateItemCount: 0, paginationStopReason: 'partial_retryable_failure' as const,
+        rateLimitEventCount: 1, collectionComplete: false, contentComplete: false, backfillPending: true,
+      } } : {}) };
   } };
   let activePrisma: unknown;
   const inbox: SourceObservationInboxPort | null = fixture.mode !== 'stage-run' ? null : {
@@ -167,7 +172,12 @@ const run = async (): Promise<void> => {
       let contextRejected = false;
       try { await runWithTenantDatabaseAccess(scope, () => stageSourceObservations(inbox, { ...command,
         projectionContextDigest: '0'.repeat(64) })); } catch { contextRejected = true; }
-      process.send!({ kind: 'staged', mismatchRejected, subsetRejected, supersetRejected, contextRejected, verifiedCount: verified.length });
+      let evidenceRejected = false;
+      try { await runWithTenantDatabaseAccess(scope, () => stageSourceObservations(inbox, { ...command,
+        fetchEvidence: { schemaVersion: 1, returnedItemCount: 1, conversationUnitCount: 0,
+          hasBaseCursor: false, hasNextCursor: false, warningCount: 0, telemetryState: 'absent' } })); }
+      catch { evidenceRejected = true; }
+      process.send!({ kind: 'staged', mismatchRejected, subsetRejected, supersetRejected, contextRejected, evidenceRejected, verifiedCount: verified.length });
       return;
     }
     if (fixture.mode === 'hold-after-projection') {

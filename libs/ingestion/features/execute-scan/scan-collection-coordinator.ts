@@ -15,6 +15,7 @@ import type {
 } from "../../ports";
 import type { ExecuteScanCommand } from "./execute-scan.command";
 import { stageSourceObservations } from './stage-source-observations';
+import { summarizeStagedFetch } from './staged-fetch-evidence';
 import { persistScannedSourceItems } from "./persist-scanned-source-items";
 import {
   sanitizeAndPrepareLiveArticleFetchUrls,
@@ -83,6 +84,7 @@ export async function collectAndProjectScan(
         sourceBindingId: sourceBinding.sourceBindingId, providerKey: sourceBinding.providerKey, interestId: sourceBinding.interestId,
         interestQuery: command.interestQuerySnapshot ?? command.sourceQuery.query,
         sourceQueryMode: command.sourceQuery.mode, sourceQuery: command.sourceQuery.query }),
+      fetchEvidence: summarizeStagedFetch(fetched, existingCursor?.cursor !== undefined),
     });
   }
   const { sanitizedFetchedItems, liveArticleFetchUrls } =

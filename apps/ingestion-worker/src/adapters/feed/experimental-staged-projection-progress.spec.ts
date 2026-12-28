@@ -18,5 +18,5 @@ it('does not treat an empty staged response as evidence of a complete provider f
   };
   const prisma = { $transaction: async (operation: (value: typeof transaction) => Promise<unknown>) => operation(transaction) };
   await expect(new ExperimentalStagedProjectionProgress(prisma).check(scope)).resolves
-    .toEqual({ state: 'empty_unproven', total: 0, referenced: 0 });
+    .toEqual({ state: 'empty_unproven', total: 0, referenced: 0, fetchEvidenceState: 'missing', conversationUnitCount: null, fetchAssessment: 'unproven' });
 });

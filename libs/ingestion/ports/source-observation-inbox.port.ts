@@ -1,4 +1,5 @@
 import type { JsonObject, TenantId, WorkspaceId } from '@social-monitor/shared-kernel';
+import type { SourcePaginationStopReason } from './source-fetcher.port';
 
 /** A sanitized observation only; storing it does not mean feed projection or scan completion. */
 export type SourceObservationInboxEntry = {
@@ -11,6 +12,20 @@ export type SourceObservationInboxEntry = {
   readonly metadata?: JsonObject;
 };
 
+export type StagedFetchEvidence = {
+  readonly schemaVersion: 1;
+  readonly returnedItemCount: number;
+  readonly conversationUnitCount: number;
+  readonly hasBaseCursor: boolean;
+  readonly hasNextCursor: boolean;
+  readonly warningCount: number;
+} & ({ readonly telemetryState: 'absent' | 'invalid' } | { readonly telemetryState: 'reported'; readonly telemetry: {
+  readonly targetItemCount: number; readonly collectedItemCount: number; readonly acceptedItemCount: number;
+  readonly outsideWindowItemCount: number; readonly pageCount: number; readonly paginationDuplicateItemCount: number;
+  readonly paginationStopReason: SourcePaginationStopReason; readonly rateLimitEventCount: number;
+  readonly collectionComplete: boolean | null; readonly contentComplete: boolean | null; readonly backfillPending: boolean | null;
+} });
+
 export type StageSourceObservationsCommand = {
   readonly tenantId: TenantId;
   readonly workspaceId: WorkspaceId;
@@ -21,6 +36,7 @@ export type StageSourceObservationsCommand = {
   readonly observedAt: Date;
   /** Absent when the original context cannot safely be bound for replay. */
   readonly projectionContextDigest?: string;
+  readonly fetchEvidence?: StagedFetchEvidence;
   readonly observations: readonly SourceObservationInboxEntry[];
 };
 

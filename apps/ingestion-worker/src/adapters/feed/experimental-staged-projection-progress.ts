@@ -18,7 +18,9 @@ type Transaction = SourceObservationBatchTransaction & {
 type Client = { $transaction<T>(operation: (transaction: Transaction) => Promise<T>,
   options: { readonly isolationLevel: 'RepeatableRead' }): Promise<T> };
 export type StagedProjectionProgress = { readonly state: 'pending' | 'items_referenced' | 'empty_unproven';
-  readonly total: number; readonly referenced: number };
+  readonly total: number; readonly referenced: number;
+  readonly fetchEvidenceState: 'missing' | 'absent' | 'invalid' | 'reported'; readonly conversationUnitCount: number | null;
+  readonly fetchAssessment: 'reported_incomplete' | 'unproven' };
 
 /** A point-in-time reference check only: never proof of complete fetch or cursor safety. */
 export class ExperimentalStagedProjectionProgress {
@@ -34,6 +36,13 @@ export class ExperimentalStagedProjectionProgress {
       const batch = await readSourceObservationBatchWithinTransaction(transaction, key);
       const context = await recoverStagedProjectionContext(transaction, key, batch.projectionContextDigest);
       const observations = new Set(batch.observations.map((item) => item.externalId));
+      const reported = batch.fetchEvidence?.telemetryState === 'reported' ? batch.fetchEvidence.telemetry : undefined;
+      const evidence: Pick<StagedProjectionProgress, 'fetchEvidenceState' | 'conversationUnitCount' | 'fetchAssessment'> = {
+        fetchEvidenceState: batch.fetchEvidence?.telemetryState ?? 'missing',
+        conversationUnitCount: batch.fetchEvidence?.conversationUnitCount ?? null,
+        fetchAssessment: reported !== undefined && (reported.collectionComplete === false || reported.contentComplete === false ||
+          reported.backfillPending === true || reported.paginationStopReason === 'partial_retryable_failure')
+          ? 'reported_incomplete' as const : 'unproven' as const };
       const receipts = await transaction.sourceObservationProjection.findMany({ where: key });
       const seen = new Set<string>();
       for (const receipt of receipts) {
@@ -42,8 +51,8 @@ export class ExperimentalStagedProjectionProgress {
         }
         seen.add(receipt.externalId);
       }
-      if (observations.size === 0) return { state: 'empty_unproven', total: 0, referenced: 0 };
-      if (receipts.length === 0) return { state: 'pending', total: observations.size, referenced: 0 };
+      if (observations.size === 0) return { state: 'empty_unproven', total: 0, referenced: 0, ...evidence };
+      if (receipts.length === 0) return { state: 'pending', total: observations.size, referenced: 0, ...evidence };
       const sources = await transaction.sourceItem.findMany({ where: { tenantId: scope.tenantId, workspaceId: scope.workspaceId,
         providerKey: scope.providerKey, id: { in: receipts.map((item) => item.sourceItemId) } }, select: { id: true, providerItemId: true } });
       const feed = await transaction.feedItem.findMany({ where: { tenantId: scope.tenantId, workspaceId: scope.workspaceId,
@@ -60,7 +69,7 @@ export class ExperimentalStagedProjectionProgress {
         }
         referenced += 1;
       }
-      return { state: referenced === observations.size ? 'items_referenced' : 'pending', total: observations.size, referenced };
+      return { state: referenced === observations.size ? 'items_referenced' : 'pending', total: observations.size, referenced, ...evidence };
     }, { isolationLevel: 'RepeatableRead' });
   }
 }
