@@ -84,6 +84,16 @@ observed run. These observations prove current collection and public readback,
 not independent fault containment for every failure mode.
 
 The candidate does not separate a hung or uncertain source from the shared
-collection role, lock, and global UNKNOWN gate. Full provider isolation and a
-subsequent natural scheduled run remain open. The PR CI gates remain required;
+collection role, lock, and global UNKNOWN gate. Full provider isolation remains
+open. The PR CI gates remain required;
 installation evidence is not CI or a completed release claim.
+
+The source circuit breaker keys failure state by an encoded tuple of tenant,
+workspace, binding and provider. Its prior colon-joined key could collide for
+arbitrary identifiers, and it retained a prior provider's open circuit when
+the same binding was used with a different provider. Unit tests reproduce both
+cases against the old key; worker E2E covers a provider change and delimiter
+characters in binding/provider names. The normal queue handler requires UUID
+tenant and workspace IDs, so the arbitrary tenant/workspace collision test is
+not evidence that production encountered that case. This change has not been
+deployed and does not isolate hung or ambiguous writers.

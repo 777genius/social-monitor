@@ -70,6 +70,88 @@ describe('source failure isolation through the ingestion worker (e2e)', () => {
       await moduleRef.close();
     }
   });
+
+  it('does not carry an open circuit to a different provider on the same binding', async () => {
+    const healthy = new OneUnavailableSource('not-the-binding');
+    const calls: string[] = [];
+    const fetcher: SourceFetcherPort = {
+      async fetch(input) {
+        calls.push(input.providerKey);
+        if (input.providerKey === 'old-provider') {
+          throw new SourceFetchError({ providerKey: input.providerKey, kind: 'unavailable',
+            retryable: false, message: 'synthetic old-provider outage' });
+        }
+        return healthy.fetch(input);
+      },
+    };
+    const moduleRef = await Test.createTestingModule({ imports: [IngestionWorkerModule] })
+      .overrideProvider(RegistrySourceFetcherAdapter).useValue(fetcher).compile();
+    await moduleRef.init();
+    try {
+      const handler = moduleRef.get(ExecuteScanCommandHandler);
+      const scope = { tenantId: tenantId(deterministicTestUuid('tenant-provider-swap')),
+        workspaceId: workspaceId(deterministicTestUuid('workspace-provider-swap')) };
+      const command = (providerKey: string, job: string) => ({
+        commandId: job, commandType: 'ingestion.scan.execute', schemaVersion: 1,
+        correlationId: `correlation-${job}`, causationId: `request-${job}`,
+        payload: { ...scope, scanJobId: job, interestId: 'interest-fixture', sourceBindingId: 'binding-fixture',
+          scanPolicyId: 'policy-fixture', providerKey,
+          sourceQuery: { mode: 'search' as const, query: 'synthetic query' }, retryBudget: 0 },
+      });
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        await expect(handler.handle(command('old-provider', `old-scan-${attempt}`)))
+          .rejects.toThrow('synthetic old-provider outage');
+      }
+      await expect(handler.handle(command('new-provider', 'new-scan')))
+        .resolves.toMatchObject({ fetched: 2, inserted: 2, projected: 2 });
+      expect(calls).toEqual(['old-provider', 'old-provider', 'old-provider', 'new-provider']);
+      const cursors = moduleRef.get(InMemoryScanCursorRepository);
+      expect(await cursors.findBySourceBinding({ ...scope, sourceBindingId: 'binding-fixture' }))
+        .toMatchObject({ cursor: 'synthetic-next-cursor' });
+    } finally {
+      await moduleRef.close();
+    }
+  });
+
+  it('keeps source circuits separate when binding and provider names contain separators', async () => {
+    const healthy = new OneUnavailableSource('not-the-binding');
+    const fetcher: SourceFetcherPort = {
+      async fetch(input) {
+        if (input.sourceBindingId === 'binding:segment') {
+          throw new SourceFetchError({ providerKey: input.providerKey, kind: 'unavailable',
+            retryable: false, message: 'synthetic source outage' });
+        }
+        return healthy.fetch(input);
+      },
+    };
+    const moduleRef = await Test.createTestingModule({ imports: [IngestionWorkerModule] })
+      .overrideProvider(RegistrySourceFetcherAdapter).useValue(fetcher).compile();
+    await moduleRef.init();
+    try {
+      const handler = moduleRef.get(ExecuteScanCommandHandler);
+      const scope = { tenantId: tenantId(deterministicTestUuid('tenant-circuit-separator')),
+        workspaceId: workspaceId(deterministicTestUuid('workspace-circuit-separator')) };
+      const command = (binding: string, providerKey: string, job: string) => ({
+        commandId: job, commandType: 'ingestion.scan.execute', schemaVersion: 1,
+        correlationId: 'synthetic-correlation', causationId: 'synthetic-request',
+        payload: { ...scope, scanJobId: job, interestId: 'interest-fixture', sourceBindingId: binding,
+          scanPolicyId: 'policy-fixture', providerKey,
+          sourceQuery: { mode: 'search' as const, query: 'synthetic query' }, retryBudget: 0 },
+      });
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        await expect(handler.handle(command('binding:segment', 'source', `failed-${attempt}`)))
+          .rejects.toThrow('synthetic source outage');
+      }
+      await expect(handler.handle(command('binding', 'segment:source', 'healthy')))
+        .resolves.toMatchObject({ inserted: 2, projected: 2 });
+      const cursors = moduleRef.get(InMemoryScanCursorRepository);
+      expect(await cursors.findBySourceBinding({ ...scope, sourceBindingId: 'binding:segment' })).toBeNull();
+      expect(await cursors.findBySourceBinding({ ...scope, sourceBindingId: 'binding' }))
+        .toMatchObject({ cursor: 'synthetic-next-cursor' });
+    } finally {
+      await moduleRef.close();
+    }
+  });
 });
 
 const databaseUrl = process.env.SOURCE_ISOLATION_TEST_DATABASE_URL;

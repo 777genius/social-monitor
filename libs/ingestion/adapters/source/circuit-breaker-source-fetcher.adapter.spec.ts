@@ -73,4 +73,53 @@ describe('CircuitBreakerSourceFetcherAdapter', () => {
 
     expect(delegate.calls).toHaveLength(2);
   });
+
+  it('does not share a circuit between different scopes whose identifiers contain separators', async () => {
+    const calls: FetchSourceItemsCommand[] = [];
+    const first = { ...command, tenantId: tenantId('tenant:west'), workspaceId: workspaceId('workspace') };
+    const second = { ...command, tenantId: tenantId('tenant'), workspaceId: workspaceId('west:workspace') };
+    const fetcher = new CircuitBreakerSourceFetcherAdapter({
+      async fetch(input) {
+        calls.push(input);
+        if (input.tenantId === first.tenantId) throw new Error('Synthetic first-source outage');
+        return { items: [], warnings: [] };
+      },
+    }, new MutableClock(new Date('2026-06-07T00:00:00.000Z')), {
+      failureThreshold: 1, cooldownSeconds: 60,
+    });
+    await expect(fetcher.fetch(first)).rejects.toThrow('Synthetic first-source outage');
+    await expect(fetcher.fetch(second)).resolves.toMatchObject({ items: [] });
+    expect(calls).toHaveLength(2);
+  });
+
+  it('does not retain the previous provider circuit when a binding changes provider', async () => {
+    const calls: FetchSourceItemsCommand[] = [];
+    const fetcher = new CircuitBreakerSourceFetcherAdapter({
+      async fetch(input) {
+        calls.push(input);
+        if (input.providerKey === command.providerKey) throw new Error('Synthetic old-provider outage');
+        return { items: [], warnings: [] };
+      },
+    }, new MutableClock(new Date('2026-06-07T00:00:00.000Z')), {
+      failureThreshold: 1, cooldownSeconds: 60,
+    });
+    await expect(fetcher.fetch(command)).rejects.toThrow('Synthetic old-provider outage');
+    await expect(fetcher.fetch({ ...command, providerKey: 'new-provider' })).resolves.toMatchObject({ items: [] });
+    expect(calls).toHaveLength(2);
+  });
+
+  it('keeps binding and provider components unambiguous', async () => {
+    const first = { ...command, sourceBindingId: 'binding:segment', providerKey: 'source' };
+    const second = { ...command, sourceBindingId: 'binding', providerKey: 'segment:source' };
+    const fetcher = new CircuitBreakerSourceFetcherAdapter({
+      async fetch(input) {
+        if (input.sourceBindingId === first.sourceBindingId) throw new Error('Synthetic source outage');
+        return { items: [], warnings: [] };
+      },
+    }, new MutableClock(new Date('2026-06-07T00:00:00.000Z')), {
+      failureThreshold: 1, cooldownSeconds: 60,
+    });
+    await expect(fetcher.fetch(first)).rejects.toThrow('Synthetic source outage');
+    await expect(fetcher.fetch(second)).resolves.toMatchObject({ items: [] });
+  });
 });
