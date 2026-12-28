@@ -98,7 +98,7 @@ test('fingerprints backup membership and validation order independently', () => 
   );
 });
 
-for (const table of ['source_observation_inbox', 'source_scan_admissions', 'source_scan_role_scopes', 'reader_value_assessments', 'reader_preliminary_publications',
+for (const table of ['source_observation_batches', 'source_observation_inbox', 'source_observation_projections', 'source_scan_admissions', 'source_scan_role_scopes', 'reader_value_assessments', 'reader_preliminary_publications',
   'reader_preliminary_publication_sources']) {
   test(`${table} operational state is backed up and restore-validated`, () => {
     const contract = JSON.parse(readFileSync(

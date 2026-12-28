@@ -12,18 +12,39 @@ export class AcquisitionDatabaseFixture {
     "sourceItem", "feedItem", "feedSignalBaselineSample", "sourceCandidateMemory",
     "sourceItemEngagementSnapshot", "sourceItemEngagementObservation",
     "sourceItemEngagementDailyRollup", "scanAttempt", "cursorCheckpoint",
-    "scanLeaseEntry", "scanJob", "scanFailureQueueEntry", "conversationUnit",
+    "scanLeaseEntry", "sourceScanAdmission", "scanJob", "scanFailureQueueEntry", "conversationUnit",
     "conversationSignalBaselineSample",
-  ].map((name) => [name, new FixtureTable()]));
+  ].map((name) => [name, new FixtureTable(name)]));
   readonly accesses: ReturnType<typeof currentDatabaseAccess>[] = [];
   failSnapshots = false;
 
   readonly connection = {
     ...this.tables,
-    $queryRaw: async (query: TemplateStringsArray) => {
+    $queryRaw: async (query: TemplateStringsArray, ...values: unknown[]) => {
       // This engagement fixture has native self-posts only: no article URL,
       // pending capture or legacy opportunity. Still exercise the real due query.
       const sql = query.join("?");
+      if (sql.includes('FROM public."source_scan_admissions"')) {
+        const [id, tenantId, workspaceId, sourceBindingId, providerKey, scanJobId] = values;
+        const admission = await this.tables.sourceScanAdmission!.findFirst({ where: {
+          id, tenantId, workspaceId, sourceBindingId, providerKey, scanJobId,
+        } });
+        if (admission === null) return [];
+        if (sql.includes('INSERT INTO public."cursor_checkpoints"')) {
+          const [, , , , , , cursorId, cursorTenant, cursorWorkspace, cursorBinding, cursorProvider, cursor] = values;
+          if (cursorTenant !== tenantId || cursorWorkspace !== workspaceId ||
+              cursorBinding !== sourceBindingId || cursorProvider !== providerKey) return [];
+          const existing = await this.tables.cursorCheckpoint!.findFirst({ where: {
+            tenantId: cursorTenant, sourceBindingId: cursorBinding, providerKey: cursorProvider,
+          } });
+          if (existing !== null && existing.workspaceId !== cursorWorkspace) return [];
+          if (existing !== null) existing.cursorPayload = { cursor };
+          else await this.tables.cursorCheckpoint!.create({ data: { id: cursorId, tenantId: cursorTenant,
+            workspaceId: cursorWorkspace, sourceBindingId: cursorBinding, providerKey: cursorProvider, cursorPayload: { cursor } } });
+          return [{ id: existing?.id ?? cursorId }];
+        }
+        return [{ id }];
+      }
       if (!sql.includes("SELECT provider_item_id FROM source_items") ||
           !sql.includes("source_binding_id =") || !sql.includes("LIMIT")) {
         throw new Error("Unexpected SQL in engagement fixture");
@@ -60,7 +81,7 @@ class FixtureTable {
   rows: Row[] = [];
   failWrites = false;
 
-  constructor() { this.update = this.update.bind(this); }
+  constructor(private readonly name: string) { this.update = this.update.bind(this); }
 
   async findMany(args: Args = {}) {
     return this.rows.filter((row) => matches(row, args.where));
@@ -70,6 +91,11 @@ class FixtureTable {
   async count(args: Args) { return (await this.findMany(args)).length; }
   async create(args: Args) {
     this.requireWrites();
+    if (this.name === "sourceScanAdmission" && this.rows.some((row) =>
+      row.id === args.data?.id || (row.tenantId === args.data?.tenantId && row.workspaceId === args.data?.workspaceId &&
+      (row.sourceBindingId === args.data?.sourceBindingId || row.scanJobId === args.data?.scanJobId)))) {
+      throw Object.assign(new Error("Synthetic admission uniqueness conflict"), { code: "P2002" });
+    }
     const row = { createdAt: new Date(), updatedAt: new Date(), seenCount: 1, ...args.data };
     this.rows.push(row);
     return row;

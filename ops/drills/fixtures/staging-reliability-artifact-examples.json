@@ -192,15 +192,15 @@
             "backupId": "backup-staging-example",
             "schemaVersion": "20260618002000",
             "backupFormat": "pg_dump custom",
-            "includedTableCount": 88,
-            "sourceTableCount": 89,
-            "restoredTableCount": 89,
+            "includedTableCount": 90,
+            "sourceTableCount": 91,
+            "restoredTableCount": 91,
             "operationalTablesIncluded": true,
             "backupIncludesMatched": true,
-            "expectedBackupIncludeCount": 88,
-            "verifiedBackupIncludeCount": 88,
+            "expectedBackupIncludeCount": 90,
+            "verifiedBackupIncludeCount": 90,
             "missingBackupIncludeCount": 0,
-            "backupIncludesHash": "6ae4d9dd40e5400128a6440ccd1ffbf65c5340c1ca1d55ba6ca5c3dcc74ba317",
+            "backupIncludesHash": "743e2fb91e582865871d423f7880f9c1fd132c00e40a99e58beb7a39e1942e4c",
             "sourceTableNamesHash": "49524e04fd78cb5417bad243c7274034b14df26d03509502341cf1e0f69194c3",
             "restoredTableNamesHash": "49524e04fd78cb5417bad243c7274034b14df26d03509502341cf1e0f69194c3",
             "backupArtifactCleanedUp": true
@@ -308,15 +308,17 @@
               "restore_count_67",
               "restore_count_68",
               "restore_count_69",
-              "restore_count_70"
+              "restore_count_70",
+              "restore_count_71",
+              "restore_count_72"
             ],
             "checkedTableGroups": [
               "contract-defined-table-counts",
               "full-restored-schema"
             ],
-            "executedQueryCount": 70,
+            "executedQueryCount": 72,
             "failedQueryCount": 0,
-            "restoreValidationContractHash": "6f24acc051a90b2bbebb2f615ba312a415088333d1054a1e094636ae4cc9170d",
+            "restoreValidationContractHash": "7ce5eb8cba6d4fed7153226c3146e0a2fdfd64629362a5839f0d17f2b00fa263",
             "queryResultsHash": "3d2ea489e64bd92d7485650af43787ab798d2b31162b554f8bbffd8535be052f"
           }
         },
