@@ -131,16 +131,23 @@ cursor unchanged while B completes; that a transaction rolled back after the
 finish call leaves no committed B cursor; and that a stale A cursor cannot
 overwrite a newer value or prevent B from advancing. Duplicate item replays
 must match exactly, a sealed batch cannot be changed, and an unresolved batch
-prevents another batch for that same binding. Function results describe the
-current transaction and must not be treated as committed until commit succeeds.
+prevents another batch for that same binding. A newer synthetic observation can
+update an existing canonical item and feed, while an older observation remains
+in its immutable batch without rolling the read model back. Equal-time content
+disagreements stay pending. A held canonical-row lock defers that item while an
+unrelated item and another binding project and finish; the blocked batch cursor
+remains unchanged until the entire batch is projected. Function results describe the current transaction and must not be
+treated as committed until commit succeeds.
 
 This test intentionally rejects empty batches because it has no independent
 proof of a successful empty provider response. It is not an actual ingestion
-pipeline or migration: the caller supplies the count, and fetch completeness,
+pipeline or migration: the caller supplies the count, observation timestamps
+are synthetic and untrusted as production ordering evidence, and the example
+does not maintain real content hashes, metadata or provenance. Fetch completeness,
 provider evidence, scan-attempt linkage, source process and watchdog fencing,
-lossless content revisions, real deduplication, retry classification, cursor
-recovery, role provisioning, privileges and retention remain unresolved. The
-synthetic materializer role and superuser-owned functions are not deployable.
+lossless production content revisions, real deduplication, retry classification,
+cursor recovery, role provisioning, privileges and retention remain unresolved.
+The synthetic materializer role and superuser-owned functions are not deployable.
 
 ## Unresolved worker cursor race
 

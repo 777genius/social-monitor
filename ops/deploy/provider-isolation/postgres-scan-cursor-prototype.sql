@@ -84,7 +84,8 @@ CREATE FUNCTION source_fence_test.project_batch_item(p_attempt uuid,p_ordinal in
 RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE batch source_fence_test.scan_batches%ROWTYPE; item source_fence_test.scan_batch_items%ROWTYPE;
         source_id uuid; projected_id uuid; projected_source uuid; actual_workspace uuid;
-        actual_title text; actual_body text; dedupe text;
+        actual_title text; actual_body text; canonical_observed timestamptz;
+        feed_observed timestamptz; dedupe text;
         previous_lock_timeout text := current_setting('lock_timeout');
 BEGIN
   PERFORM set_config('lock_timeout','150ms',true);
@@ -110,15 +111,22 @@ BEGIN
            item.external_id,'https://example.test/batch',item.title,item.body,item.observed_at,
            'synthetic',item.observed_at,'{}')
     ON CONFLICT (tenant_id,workspace_id,provider_key,provider_item_id) DO NOTHING RETURNING id INTO source_id;
-    IF source_id IS NULL THEN
-      SELECT id,title,body INTO source_id,actual_title,actual_body FROM public.source_items s
-        WHERE s.tenant_id=batch.tenant_id AND s.workspace_id=batch.workspace_id
-          AND s.provider_key=batch.provider_key AND s.provider_item_id=item.external_id;
-      IF source_id IS NULL THEN RAISE EXCEPTION 'canonical not visible' USING ERRCODE='40001'; END IF;
-      IF actual_title<>item.title OR actual_body<>item.body THEN
-        PERFORM set_config('lock_timeout',previous_lock_timeout,true);
-        RETURN 'unsupported_content_revision';
-      END IF;
+    -- A source observation is immutable in the batch. The shared synthetic
+    -- canonical row and feed converge on the latest observed version instead
+    -- of letting an older binding overwrite it. Equal-time disagreement has
+    -- no safe ordering and remains pending.
+    SELECT id,title,body,observed_at INTO source_id,actual_title,actual_body,canonical_observed
+      FROM public.source_items s WHERE s.tenant_id=batch.tenant_id AND s.workspace_id=batch.workspace_id
+        AND s.provider_key=batch.provider_key AND s.provider_item_id=item.external_id FOR UPDATE;
+    IF source_id IS NULL THEN RAISE EXCEPTION 'canonical not visible' USING ERRCODE='40001'; END IF;
+    IF canonical_observed=item.observed_at AND (actual_title<>item.title OR actual_body<>item.body) THEN
+      PERFORM set_config('lock_timeout',previous_lock_timeout,true);
+      RETURN 'unsupported_content_revision';
+    END IF;
+    IF canonical_observed<item.observed_at THEN
+      UPDATE public.source_items SET title=item.title,body=item.body,observed_at=item.observed_at
+        WHERE id=source_id;
+      actual_title:=item.title; actual_body:=item.body; canonical_observed:=item.observed_at;
     END IF;
     dedupe := batch.provider_key || ':' || item.external_id;
     INSERT INTO public.feed_items
@@ -126,17 +134,22 @@ BEGIN
        dedupe_key,canonical_url,title,body_preview,published_at,observed_at,updated_at)
     VALUES(gen_random_uuid(),batch.tenant_id,batch.workspace_id,'10000000-0000-4000-8000-000000000005',
            source_id,batch.binding_id,batch.provider_key,dedupe,'https://example.test/batch',
-           item.title,item.body,item.observed_at,item.observed_at,item.observed_at)
+           actual_title,actual_body,item.observed_at,canonical_observed,canonical_observed)
     ON CONFLICT (tenant_id,interest_id,dedupe_key) DO NOTHING RETURNING id INTO projected_id;
-    IF projected_id IS NULL THEN
-      SELECT id,source_item_id,workspace_id,title,body_preview
-        INTO projected_id,projected_source,actual_workspace,actual_title,actual_body
-        FROM public.feed_items f WHERE f.tenant_id=batch.tenant_id
-          AND f.interest_id='10000000-0000-4000-8000-000000000005' AND f.dedupe_key=dedupe;
-      IF projected_id IS NULL OR projected_source<>source_id OR actual_workspace<>batch.workspace_id
-         OR actual_title<>item.title OR actual_body<>item.body THEN
-        RAISE EXCEPTION 'feed identity or content mismatch' USING ERRCODE='23514';
-      END IF;
+    SELECT id,source_item_id,workspace_id,title,body_preview,observed_at
+      INTO projected_id,projected_source,actual_workspace,actual_title,actual_body,feed_observed
+      FROM public.feed_items f WHERE f.tenant_id=batch.tenant_id
+        AND f.interest_id='10000000-0000-4000-8000-000000000005' AND f.dedupe_key=dedupe FOR UPDATE;
+    IF projected_id IS NULL OR projected_source<>source_id OR actual_workspace<>batch.workspace_id
+       OR feed_observed>canonical_observed THEN
+      RAISE EXCEPTION 'feed identity or revision mismatch' USING ERRCODE='23514';
+    END IF;
+    IF feed_observed<canonical_observed THEN
+      UPDATE public.feed_items f SET title=s.title,body_preview=s.body,observed_at=s.observed_at,
+        updated_at=clock_timestamp() FROM public.source_items s WHERE f.id=projected_id AND s.id=source_id;
+    ELSIF EXISTS (SELECT 1 FROM public.source_items s WHERE s.id=source_id
+      AND (s.title,s.body) IS DISTINCT FROM (actual_title,actual_body)) THEN
+      RAISE EXCEPTION 'feed equal-time content mismatch' USING ERRCODE='23514';
     END IF;
     UPDATE source_fence_test.scan_batch_items SET feed_id=projected_id
       WHERE attempt_id=p_attempt AND ordinal=p_ordinal;
