@@ -10,6 +10,7 @@ import type {
 } from '../../../ports';
 import type { PrismaIngestionClient } from './prisma-ingestion-client';
 import { saveSourceItemBatchWithinTransaction } from './prisma-source-item-batch-writer';
+import { lockSourceAdmission } from './prisma-source-admission-fence';
 
 type TransactionalPrismaIngestionClient = PrismaIngestionClient & {
   readonly $transaction?: <Result>(
@@ -54,6 +55,15 @@ export class PrismaSourceItemRepository implements SourceItemRepositoryPort {
   async saveBatch(
     command: SaveSourceItemsCommand,
   ): Promise<SaveSourceItemsResult> {
+    if (command.scan !== undefined) {
+      if (this.transaction() === undefined) throw new Error('Scan source writes require a database transaction');
+      const scan = command.scan;
+      if (command.items.some((item) => {
+        const snapshot = item.toSnapshot();
+        return snapshot.tenantId !== command.tenantId || snapshot.workspaceId !== command.workspaceId ||
+          snapshot.sourceBindingId !== scan.sourceBindingId;
+      })) throw new Error('Scan source item scope mismatch');
+    }
     if (this.writeMode !== "update-existing") {
       if (this.writeMode === "insert-missing" && command.providerKey !== "x-twitter") {
         throw new Error("Missing-only source writes require X");
@@ -86,15 +96,18 @@ export class PrismaSourceItemRepository implements SourceItemRepositoryPort {
     githubObservedAt: Date | undefined,
   ): Promise<SaveSourceItemsResult> {
     return withPrismaWriteRetry(() =>
-      this.inSerializableTransaction((transaction) =>
-        saveSourceItemBatchWithinTransaction({
+      this.inSerializableTransaction(async (transaction) => {
+        if (command.scan !== undefined && !await lockSourceAdmission(transaction, {
+          tenantId: command.tenantId, workspaceId: command.workspaceId, sourceBindingId: command.scan.sourceBindingId,
+          providerKey: command.providerKey }, command.scan)) throw new Error('Scan source admission unavailable');
+        return saveSourceItemBatchWithinTransaction({
           transaction,
           command,
           githubObservedAt,
           writeMode: this.writeMode,
           archiveOnly: this.archiveOnly,
-        }),
-      ),
+        });
+      }),
     );
   }
 

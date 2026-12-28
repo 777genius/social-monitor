@@ -459,6 +459,22 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     expect(await stagedA.receive()).toMatchObject({ kind: 'succeeded', fetched: 2 });
     expect(await stagedA.exited).toBe(0);
 
+    // Stop A after fetch but before native source persistence, then remove its
+    // synthetic admission. Another source must still complete independently.
+    const beforeNative = start(fixture.a, 'hold');
+    expect(await beforeNative.receive()).toEqual({ kind: 'held' });
+    await admin.query('DELETE FROM source_scan_admissions WHERE tenant_id=$1 AND source_binding_id=$2 AND scan_job_id=$3',
+      [fixture.tenant, fixture.a.binding, beforeNative.job]);
+    const otherDuringFetch = start(fixture.b, 'run');
+    expect(await otherDuringFetch.receive()).toMatchObject({ kind: 'succeeded', fetched: 1 });
+    expect(await otherDuringFetch.exited).toBe(0);
+    beforeNative.child.send('resume');
+    expect(await beforeNative.receive()).toEqual({ kind: 'rejected', leaseHeld: false });
+    expect(await beforeNative.exited).toBe(0);
+    expect((await admin.query('SELECT id FROM source_items WHERE tenant_id=$1 AND provider_key=$2 AND provider_item_id=$3',
+      [fixture.tenant, 'fake-source', `synthetic-${beforeNative.job}`])).rows).toEqual([]);
+    await admin.query('DELETE FROM scan_leases WHERE tenant_id=$1 AND scan_job_id=$2', [fixture.tenant, beforeNative.job]);
+
     // Simulate an unsafe revocation while a real scoped worker is paused at
     // cursor persistence. The old writer must not advance its checkpoint.
     const priorGuarded = await admin.query('SELECT updated_at FROM cursor_checkpoints '

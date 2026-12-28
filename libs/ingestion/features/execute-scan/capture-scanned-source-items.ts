@@ -31,7 +31,8 @@ export const captureScannedSourceItems = async (params: {
     workspaceId: params.scope.workspaceId, sourceBindingId: params.scope.sourceBindingId,
     ingestedAt: params.capturedAt,
   }));
-  const saved = await params.repository.saveBatch({ ...params.scope, items: native, unchangedNativeExternalIds: params.unchangedNativeExternalIds });
+  const saved = await params.repository.saveBatch({ ...params.scope, items: native, unchangedNativeExternalIds: params.unchangedNativeExternalIds,
+    scan: { sourceBindingId: params.scope.sourceBindingId, scanJobId: params.lease.scanJobId, admissionId: params.lease.sourceAdmissionId } });
   const refs = new Map(saved.items.map((ref) => [ref.externalId, ref]));
   const deadline = Math.min(params.clock.now().getTime() + 60_000, params.lease.expiresAt.getTime() - 10_000);
   let enriched = 0;
@@ -43,6 +44,7 @@ export const captureScannedSourceItems = async (params: {
     .map(([externalId, liveUrl]) => ({ externalId, articleUrl: sanitizeCaptureUrl(liveUrl) }));
   const due = params.enrichment === noopSourceItemEnrichment ? [] : await params.repository.findDueArticleCaptures({
     ...params.scope, now: params.clock.now(), limit: 20, liveArticleCredentialIdentities,
+    scan: { scanJobId: params.lease.scanJobId, admissionId: params.lease.sourceAdmissionId },
   });
   const reservations: SourceItem[] = [];
   for (const candidate of due) {

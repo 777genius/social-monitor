@@ -1,4 +1,5 @@
 import { lockArticleCapture, writeArticleCapture, type ArticleCaptureTransaction } from './prisma-article-capture-fence';
+import { lockSourceAdmission } from './prisma-source-admission-fence';
 import { withPrismaWriteRetry } from '@social-monitor/platform-persistence';
 import { SourceItem } from '../../../domain/entities/source-item';
 import { articleCaptureCompletionMatches, articleCaptureIsDue, prepareLegacyArticleCapture, reserveArticleCapture } from '../../../domain/value-objects/article-capture-attempt';
@@ -6,7 +7,7 @@ import { ARTICLE_FETCH_POLICY_VERSION, ARTICLE_REPRESENTATION_VERSION, readConte
 import { GOOGLE_NEWS_ARTICLE_REPRESENTATION_VERSION } from '../../../domain/value-objects/google-news-article';
 import { mergeArticleCaptureCompletion } from '../../../domain/value-objects/merge-article-capture-completion';
 import { sourceItemProviderContentHash } from '../../../domain/value-objects/source-item-content-fingerprint';
-import type { ArticleCaptureRepository, ArticleCaptureScope, CompleteArticleCaptureCommand, ReserveArticleCaptureCommand } from '../../../ports/article-capture-repository';
+import type { ArticleCaptureRepository, ArticleCaptureScope, CompleteArticleCaptureCommand, FindDueArticleCapturesCommand, ReserveArticleCaptureCommand } from '../../../ports/article-capture-repository';
 import type { PrismaIngestionClient } from './prisma-ingestion-client';
 import { contentHashForSourceItem, sourceItemFromPrisma, type PrismaSourceItemRecord } from './prisma-ingestion-records';
 
@@ -88,10 +89,11 @@ export class PrismaArticleCaptureRepository implements ArticleCaptureRepository 
     return due;
   }
 
-  private initializeLegacyOpportunity(scope: ArticleCaptureScope, externalId: string): Promise<PrismaSourceItemRecord | null> {
+  private initializeLegacyOpportunity(scope: FindDueArticleCapturesCommand, externalId: string): Promise<PrismaSourceItemRecord | null> {
     return this.transaction(async (client) => {
       const tx = client as ArticleCaptureTransaction;
       if (typeof tx.$queryRaw !== 'function' || tx.sourceItem.update === undefined) throw new Error('Legacy capture initialization requires scoped SQL support');
+      if (scope.scan !== undefined && !await lockSourceAdmission(tx, scope, scope.scan)) throw new Error('Scan source admission unavailable');
       const locked = await tx.$queryRaw<readonly { id: string }[]>`
         SELECT id FROM source_items WHERE tenant_id = ${scope.tenantId}::uuid AND workspace_id = ${scope.workspaceId}::uuid
           AND source_binding_id = ${scope.sourceBindingId}::uuid AND provider_key = ${scope.providerKey}

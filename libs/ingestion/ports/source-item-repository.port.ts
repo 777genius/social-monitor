@@ -8,6 +8,8 @@ export type SaveSourceItemsCommand = {
   readonly workspaceId: WorkspaceId;
   readonly providerKey: string;
   readonly items: readonly SourceItem[];
+  /** Worker-scoped admission; durable writers verify it in the write transaction. */
+  readonly scan?: { readonly sourceBindingId: string; readonly scanJobId: string; readonly admissionId?: string };
   /** Reliable candidate memory proved unchanged provider-native input in this binding. */
   readonly unchangedNativeExternalIds?: readonly string[];
 };

@@ -105,6 +105,15 @@ def main():
         if legacy != 't':
             raise RuntimeError('legacy cursor migration did not preserve unassigned state')
         run([tools['npm'], 'run', 'check:collection-outage-lifecycle'])
+        # Legacy article-capture regressions use isolated schemas in this same
+        # verified private cluster, never an inherited database URL.
+        env['INGESTION_CAPTURE_TEST_DATABASE_URL'] = url
+        run([tools['node'], 'node_modules/jest/bin/jest.js', '--config', 'jest.config.ts', '--runInBand',
+             '--runTestsByPath',
+             'libs/ingestion/adapters/persistence/prisma/prisma-article-capture.postgres.spec.ts',
+             'libs/ingestion/adapters/persistence/prisma/prisma-google-article-capture.postgres.spec.ts',
+             'scripts/lib/x-historical-missing-only.postgres.spec.ts'])
+        env.pop('INGESTION_CAPTURE_TEST_DATABASE_URL', None)
         # Exercise the existing retry ownership contract on a second, fresh
         # database in this same verified disposable cluster.
         retry_database = 'architecture_reliability_test_source_claims'

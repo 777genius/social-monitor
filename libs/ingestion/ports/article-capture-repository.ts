@@ -16,6 +16,8 @@ export type LiveArticleCredentialIdentity = {
 export type FindDueArticleCapturesCommand = ArticleCaptureScope & {
   readonly now: Date;
   readonly limit: number;
+  /** Worker admission guards any legacy initialization performed by this lookup. */
+  readonly scan?: { readonly scanJobId: string; readonly admissionId?: string };
   /** Credential-free identities for live URLs available to this scan only. */
   readonly liveArticleCredentialIdentities: readonly LiveArticleCredentialIdentity[];
 };

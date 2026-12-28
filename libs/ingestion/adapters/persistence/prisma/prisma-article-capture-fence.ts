@@ -1,6 +1,7 @@
 import type { ArticleCaptureScope } from '../../../ports/article-capture-repository';
 import type { ScanLease } from '../../../ports/scan-lease.port';
 import type { PrismaIngestionClient } from './prisma-ingestion-client';
+import { lockSourceAdmission } from './prisma-source-admission-fence';
 
 export type ArticleCaptureTransaction = PrismaIngestionClient & {
   $queryRaw<T>(query: TemplateStringsArray, ...values: readonly unknown[]): Promise<T>;
@@ -23,6 +24,8 @@ export const lockArticleCapture = async (
       AND scan_job_id = ${lease.scanJobId}::uuid AND fencing_token = ${lease.fencingToken}
     FOR SHARE`;
   if (leases.length !== 1) return null;
+  if (lease.retainOnFailure === true && (lease.sourceBindingId !== scope.sourceBindingId ||
+      !await lockSourceAdmission(tx, scope, { scanJobId: lease.scanJobId, admissionId: lease.sourceAdmissionId }))) return null;
   const sources = await tx.$queryRaw<readonly { id: string }[]>`
     SELECT id FROM source_items
     WHERE tenant_id = ${scope.tenantId}::uuid AND workspace_id = ${scope.workspaceId}::uuid

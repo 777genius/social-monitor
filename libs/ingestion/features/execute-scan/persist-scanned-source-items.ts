@@ -51,6 +51,7 @@ export const persistScannedSourceItems = async (params: {
     workspaceId: params.scope.workspaceId, sourceBindingId: params.scope.sourceBindingId, ingestedAt: params.capturedAt,
   }));
   const saveResult = items.length === 0 ? { inserted: 0, contentUpdated: 0, skippedDuplicates: 0, items: [] }
-    : await params.repository.saveBatch({ ...params.scope, items });
+    : await params.repository.saveBatch({ ...params.scope, items, scan: { sourceBindingId: params.scope.sourceBindingId,
+      scanJobId: params.lease.scanJobId, admissionId: params.lease.sourceAdmissionId } });
   return { enriched, saveResult, persistedItems: rehydratePersistedSourceItems(items, saveResult.items) };
 };

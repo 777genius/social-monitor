@@ -23,9 +23,10 @@ import { checkRetryClaimIsolation } from './support/retry-claim-isolation';
 import { checkExpiredRetryLock } from './support/retry-expired-lock-isolation';
 import { checkRetryPreflightIsolation } from './support/retry-preflight-isolation';
 import { checkCursorAdmissionIsolation } from './support/cursor-admission-isolation';
+import { checkSourceAdmissionArticle } from './support/source-admission-article-isolation';
 import type { ScanCursorRepositoryPort, ScanFailureQueuePort, ScanRetryQueuePort } from '../../libs/ingestion/ports';
 import { checkScopedWorkerProcesses } from './support/source-role-worker-race';
-import type { PrismaSourceCandidateMemoryClient } from '../../libs/ingestion/adapters/persistence/prisma/prisma-ingestion-client';
+import type { PrismaIngestionClient, PrismaSourceCandidateMemoryClient } from '../../libs/ingestion/adapters/persistence/prisma/prisma-ingestion-client';
 
 class OneUnavailableSource implements SourceFetcherPort {
   constructor(private readonly unavailable = 'source-unavailable') {}
@@ -302,6 +303,8 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       await checkCursorAdmissionIsolation(client, moduleRef.get<ScanLeasePort>(INGESTION_SCAN_LEASE),
         moduleRef.get<ScanCursorRepositoryPort>(INGESTION_SCAN_CURSOR_REPOSITORY),
         { tenant, workspace, a: healthyBinding, b: cursorBinding });
+      await checkSourceAdmissionArticle(client, moduleRef.get<PrismaIngestionClient>(INGESTION_WORKER_PRISMA_CLIENT),
+        moduleRef.get<ScanLeasePort>(INGESTION_SCAN_LEASE), { tenant, workspace, a: healthyBinding, b: cursorBinding });
       // If the ordinary job lease disappears, release must roll back rather
       // than silently delete the still-authoritative source admission.
       const sourceScope = { tenantId: tenantId(tenant), workspaceId: workspaceId(workspace) };
@@ -352,5 +355,5 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       }
       await client.end();
     }
-  }, 80_000);
+  }, 85_000);
 });

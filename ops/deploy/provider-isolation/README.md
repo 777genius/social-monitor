@@ -222,6 +222,20 @@ application-level guard, and source-item, feed and other writes are not fenced
 by it. Old writers, process authority, grants and production cutover therefore
 remain unresolved; do not treat this as a complete writer fence.
 
+## Scan source-item admission
+
+The worker now passes its source admission to native post persistence. Prisma
+locks the exact admission in the same transaction as the source-item batch and
+rejects items whose tenant, workspace or binding differs. Legacy article
+initialization and article reservation/completion also check the admission for
+worker scans. Tests on a private PostgreSQL cluster hold A's admission lock
+while B writes, then verify A cannot write after revocation; a separate scoped
+worker test pauses A after fetch and confirms B completes while A is rejected.
+Legacy calls without scan context remain unguarded. Shared canonical source
+identities and the feed can still be updated across bindings or block one
+another; this guard does not isolate those writes, fence old processes, supply
+recovery, or make the candidate migration deployable.
+
 ## Retry claim acquisition and renewal
 
 Retry acquisition uses one atomic `FOR UPDATE SKIP LOCKED` statement, with a
