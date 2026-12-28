@@ -778,6 +778,7 @@ model SourceScanRoleScope {
   purpose         String  @default("scan")
   bindingEpoch    String  @map("binding_epoch") @db.Uuid
   catalogEpoch    String  @map("catalog_epoch") @db.Uuid
+  profileEpoch    String  @map("profile_epoch") @db.Uuid
   active          Boolean @default(false)
   retiredAt       DateTime? @map("retired_at") @db.Timestamptz(6)
   @@index([tenantId, workspaceId, sourceBindingId], map: "source_scan_role_scope_lookup_idx")

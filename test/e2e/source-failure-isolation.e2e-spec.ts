@@ -205,6 +205,7 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
           sourceBindingId: binding, scanPolicyId: policy, providerKey,
           sourceQuery: { mode: 'search' as const, query: 'synthetic query' }, retryBudget: 0 },
       });
+      console.info('Synthetic PostgreSQL isolation: failed and healthy scans');
       await expect(handler.handle(command(failedBinding, failedJob, failedPolicy))).rejects.toThrow('synthetic provider rate limit');
       const retained = await client.query('SELECT source_binding_id FROM source_scan_admissions WHERE tenant_id=$1 AND source_binding_id=$2',
         [tenant, failedBinding]);
@@ -267,6 +268,7 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       ]));
       expect(finalCursors.rows).not.toEqual(expect.arrayContaining([{ source_binding_id: partialBinding }]));
 
+      console.info('Synthetic PostgreSQL isolation: cursor race');
       // Known regression: two jobs for one binding acquire distinct job leases
       // and can finish in reverse order. Both read the same prior checkpoint.
       const oldJob = randomUUID(), newJob = randomUUID(), retryJob = randomUUID(), independentJob = randomUUID();
@@ -288,10 +290,14 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
           ? 'race-new-cursor' : 'independent-cursor' };
       });
       const older = handler.handle(command(laterBinding, oldJob, laterPolicy)).then(
-        () => ({ status: 'succeeded' as const }), () => ({ status: 'rejected' as const }),
+        () => ({ status: 'succeeded' as const }), (error: unknown) => ({ status: 'rejected' as const, error }),
       );
       try {
-        await oldStarted;
+        const oldStart = await Promise.race([oldStarted.then(() => 'started' as const), older]);
+        if (oldStart !== 'started') {
+          throw new Error('Synthetic old scan settled before reaching the fetcher',
+            { cause: oldStart.status === 'rejected' ? oldStart.error : undefined });
+        }
         await handler.handle(command(healthyBinding, independentJob, healthyPolicy));
         const newer = handler.handle(command(laterBinding, newJob, laterPolicy)).then(
           () => ({ status: 'succeeded' as const }), () => ({ status: 'rejected' as const }),
@@ -317,6 +323,7 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
         { source_binding_id: healthyBinding, cursor_payload: expect.objectContaining({ cursor: 'independent-cursor' }) },
         { source_binding_id: laterBinding, cursor_payload: expect.objectContaining({ cursor: 'race-new-cursor' }) },
       ]));
+      console.info('Synthetic PostgreSQL isolation: provider cursors');
       // A legacy cursor has no trustworthy provider identity. It remains
       // untouched while two provider-specific cursors are independently used.
       const legacyId = randomUUID();
@@ -341,18 +348,23 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
         { provider_key: 'provider-a', cursor_payload: { cursor: 'provider-a-3' } },
         { provider_key: 'provider-b', cursor_payload: { cursor: 'provider-b-2' } },
       ]));
+      console.info('Synthetic PostgreSQL isolation: cursor');
       await checkCursorAdmissionIsolation(client, moduleRef.get<ScanLeasePort>(INGESTION_SCAN_LEASE),
         moduleRef.get<ScanCursorRepositoryPort>(INGESTION_SCAN_CURSOR_REPOSITORY),
         { tenant, workspace, a: healthyBinding, b: cursorBinding });
+      console.info('Synthetic PostgreSQL isolation: article');
       await checkSourceAdmissionArticle(client, moduleRef.get<PrismaIngestionClient>(INGESTION_WORKER_PRISMA_CLIENT),
         moduleRef.get<ScanLeasePort>(INGESTION_SCAN_LEASE), { tenant, workspace, a: healthyBinding, b: cursorBinding });
+      console.info('Synthetic PostgreSQL isolation: feed');
       await checkFeedAdmissionIsolation(client, moduleRef.get<PrismaIngestionClient>(INGESTION_WORKER_PRISMA_CLIENT),
         moduleRef.get<ScanLeasePort>(INGESTION_SCAN_LEASE), moduleRef.get<FeedProjectionPort>(INGESTION_FEED_PROJECTION),
         { tenant, workspace, interest, a: healthyBinding, b: cursorBinding });
+      console.info('Synthetic PostgreSQL isolation: engagement');
       await checkEngagementAdmissionIsolation(client, moduleRef.get<PrismaIngestionClient>(INGESTION_WORKER_PRISMA_CLIENT),
         moduleRef.get<ScanLeasePort>(INGESTION_SCAN_LEASE), moduleRef.get<FeedProjectionPort>(INGESTION_FEED_PROJECTION),
         moduleRef.get<SourceEngagementProjectionPort>(INGESTION_SOURCE_ENGAGEMENT_PROJECTION),
         { tenant, workspace, interest, a: healthyBinding, b: cursorBinding });
+      console.info('Synthetic PostgreSQL isolation: conversation');
       await checkConversationAdmissionIsolation(client, moduleRef.get<PrismaIngestionClient>(INGESTION_WORKER_PRISMA_CLIENT),
         moduleRef.get<ScanLeasePort>(INGESTION_SCAN_LEASE), moduleRef.get<FeedProjectionPort>(INGESTION_FEED_PROJECTION),
         moduleRef.get<ConversationProjectionPort>(INGESTION_CONVERSATION_PROJECTION),
@@ -371,20 +383,27 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       const stillHeld = await client.query('SELECT source_binding_id FROM source_scan_admissions WHERE tenant_id=$1 AND source_binding_id=$2',
         [tenant, healthyBinding]);
       expect(stillHeld.rows).toEqual([{ source_binding_id: healthyBinding }]);
+      console.info('Synthetic PostgreSQL isolation: retry preflight');
       await checkRetryPreflightIsolation(client, moduleRef.get<ScanFailureQueuePort & ScanRetryQueuePort>(INGESTION_SCAN_FAILURE_QUEUE),
         handler, { tenant, workspace, interest, stale: { binding: failedBinding, policy: failedPolicy },
           healthy: { binding: cursorBinding, policy: cursorPolicy } });
+      console.info('Synthetic PostgreSQL isolation: retry claim');
       await checkRetryClaimIsolation(client, moduleRef.get<ScanFailureQueuePort & ScanRetryQueuePort>(INGESTION_SCAN_FAILURE_QUEUE),
         { tenant, workspace, interest, a: { binding: failedBinding, policy: failedPolicy },
           b: { binding: healthyBinding, policy: healthyPolicy } });
+      console.info('Synthetic PostgreSQL isolation: expired retry');
       await checkExpiredRetryLock(client, moduleRef.get<ScanFailureQueuePort & ScanRetryQueuePort>(INGESTION_SCAN_FAILURE_QUEUE),
         { tenant, workspace, interest, binding: failedBinding, policy: failedPolicy });
+      console.info('Synthetic PostgreSQL isolation: retry renewal');
       await checkRetryRenewalIsolation(client, moduleRef.get<ScanFailureQueuePort & ScanRetryQueuePort>(INGESTION_SCAN_FAILURE_QUEUE),
         { tenant, workspace, interest, a: { binding: failedBinding, policy: failedPolicy },
           b: { binding: healthyBinding, policy: healthyPolicy } });
+      console.info('Synthetic PostgreSQL isolation: candidate memory');
       await checkCandidateMemoryRefreshRace(client, moduleRef.get<PrismaSourceCandidateMemoryClient>(INGESTION_WORKER_PRISMA_CLIENT),
         { tenant, workspace, interest, binding: healthyBinding, otherBinding: laterBinding });
+      console.info('Synthetic PostgreSQL isolation: tenant RLS');
       await checkSourceAdmissionTenantRls(client, databaseUrl!, { tenant, workspace, binding: rlsBinding, catalog });
+      console.info('Synthetic PostgreSQL isolation: worker roles');
       await checkScopedWorkerProcesses(client, databaseUrl!, { tenant, workspace, interest,
         a: { binding: scopedA, policy: policyA, role: 'source_worker_fixture_a' },
         b: { binding: scopedB, policy: policyB, role: 'source_worker_fixture_b' } });
