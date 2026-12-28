@@ -298,6 +298,7 @@ it("native disposable PG18 proves finite ACL, durable reservation and the full f
     // Restoring a binding rotates its authority generation; an old snapshot
     // must not silently become current again after that intervening change.
     expect(await readFirstPublicationObservationScope(client, inventory.datasetManifest)).not.toBe(inventory.observationScopeSha256);
+    await expect(makeGuard()).rejects.toThrow("First publication observation scope changed");
     inventory = await captureFirstPublicationInventory({ client, ...pg18FixtureScope,
       startedAt: start, endedAt: end, generatedAt: asOf });
     const guard = await makeGuard();
