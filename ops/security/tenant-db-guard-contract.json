@@ -19,9 +19,20 @@
     "prisma/migrations/20260831120000_reader_summary_promotion_v2_rollback/migration.sql",
     "prisma/migrations/20260907170000_reader_summary_new_input_refresh_reconciliation/migration.sql",
     "prisma/migrations/20260920120000_reader_value_assessments/migration.sql",
-    "prisma/migrations/20261204120000_reader_preliminary_publications/migration.sql"
+    "prisma/migrations/20261204120000_reader_preliminary_publications/migration.sql",
+    "prisma/migrations/20261228120000_scan_source_admission/migration.sql"
   ],
   "forwardRlsCoverage": [
+    {
+      "table": "source_scan_admissions",
+      "migrationPath": "prisma/migrations/20261228120000_scan_source_admission/migration.sql",
+      "ownerRole": "social_monitor_public_schema_owner"
+    },
+    {
+      "table": "source_scan_role_scopes",
+      "migrationPath": "prisma/migrations/20261228120000_scan_source_admission/migration.sql",
+      "ownerRole": "social_monitor_public_schema_owner"
+    },
     {
       "table": "reader_summary_production_recovery_days",
       "migrationPath": "prisma/migrations/20260726170000_reader_summary_production_recovery_authority/migration.sql",
@@ -168,6 +179,8 @@
     "scan_failure_queue_entries",
     "scan_jobs",
     "scan_leases",
+    "source_scan_admissions",
+    "source_scan_role_scopes",
     "scan_policies",
     "scan_scheduler_decisions",
     "social_research_result_cache_entries",

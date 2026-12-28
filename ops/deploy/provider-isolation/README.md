@@ -150,24 +150,46 @@ different binding to complete. In-memory execution now passes: its adapter holds
 a process-local source admission until the exact handle is released, without
 assuming that lease expiry means the operation stopped. It rejects the
 overlapping scan; the test retries after the first actually completes. This is
-not a distributed fence and is not used by the Prisma adapter.
-The in-memory worker regression is included in the mandatory
-`check:collection-outage-lifecycle` command; the separately configured
-PostgreSQL case remains opt-in and still fails.
+not a distributed fence. The Prisma adapter has the separate experimental
+admission described below. The in-memory worker regression is included in the
+mandatory `check:collection-outage-lifecycle` command; the PostgreSQL case
+remains opt-in and does not run without its disposable-database configuration.
 
-The equivalent **unskipped, failing** assertion in the opt-in disposable
-PostgreSQL E2E still reproduces the overwrite through real Prisma adapters and
-the current schema: two distinct job leases can run for the same binding and
-the older result can replace the newer cursor. The test used Prisma schema
-push, not production RLS or migrations. The prior in-memory and current Prisma
-reproductions do not establish that this race caused the December incident.
+The draft adds a separate, non-expiring `source_scan_admissions` table with
+unique source and job scopes. Admission and ordinary job lease are created and
+released in one transaction; an unverified failure retains the admission. On a
+disposable PostgreSQL 17 schema, after applying the new migration, the worker
+cursor-race E2E passes: the overlapping job is refused, another source proceeds,
+and another worker instance cannot reclaim a failed source merely by waiting
+for the ordinary lease to expire. A failed job-lease insert rolls back admission,
+and a missing job lease makes release fail while retaining admission. The test
+uses a privileged synthetic database user for the worker run. A separate
+process with a non-superuser synthetic role tests the migration's restrictive
+role-bound policies on the admission and job-lease tables: another source's
+rows within the same workspace cannot be seen or deleted, spoofing a source
+setting has no effect, and role revocation waits for a transaction holding its
+authority row. The role map is private and uses both role OID and name. The
+tests apply the new migration and selected existing tenant policy functions,
+not the complete migration history or production grants. The prior in-memory
+and Prisma reproductions do not establish that this race caused the December
+incident.
 
 Merely comparing the cursor at the end is insufficient: source, feed and other
-writes can already have committed before that comparison. The PostgreSQL repair
-must fence all side effects for the exact source and prove closure of stale
-writers before another attempt can run; it must also preserve independent
-progress for unrelated bindings. Do not skip the regression or merge this draft
-until the PostgreSQL path passes it and its native fencing is verified.
+writes can already have committed before that comparison. This admission is
+not a complete writer fence: role provisioning and one source identity per
+process do not exist; legacy workers cannot operate under the new restrictive
+policies; shared role and cross-binding write paths remain on source, feed and
+other tables; and source-scoped
+physical closure and recovery are not implemented. It deliberately retains
+**every** source admission after an error, including a transient provider error,
+so that source cannot resume without verified reconciliation. There is no
+reconciliation implementation here. Existing workers must be drained and
+physically fenced before a cutover. After backup restoration, independently
+fence every pre-restore writer and rebuild role-to-OID mappings before trusting
+restored admission state. The migration is intentionally incompatible with
+unmapped runtime roles and could halt current workers. Production role grants,
+safe provisioning and rotation, retention operation, rollback and restore must
+be verified. Do not deploy or merge the draft as a complete repair.
 
 This uses `prisma db push`, not the migration history or deployed grants; it
 recreates the relevant tenant policy on one table, not every production policy.

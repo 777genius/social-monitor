@@ -234,6 +234,26 @@
       "purgeTrigger": "scan_lease_expired"
     },
     {
+      "table": "source_scan_admissions",
+      "dataClass": "operational_writer_authority",
+      "owner": "ingestion-owner",
+      "retentionDays": 0,
+      "deleteMode": "retain_until_verified_source_closure",
+      "exportable": false,
+      "legalHoldAware": false,
+      "purgeTrigger": "verified_writer_closure_and_terminal_reconciliation"
+    },
+    {
+      "table": "source_scan_role_scopes",
+      "dataClass": "operational_writer_authority",
+      "owner": "ingestion-owner",
+      "retentionDays": 0,
+      "deleteMode": "retain_until_verified_source_closure",
+      "exportable": false,
+      "legalHoldAware": false,
+      "purgeTrigger": "verified_writer_closure_and_role_retirement"
+    },
+    {
       "table": "scan_scheduler_decisions",
       "dataClass": "operational_scheduler_history",
       "owner": "ingestion-owner",

@@ -6,15 +6,17 @@ import { tenantId, workspaceId } from '@social-monitor/shared-kernel';
 
 import { ArticleContentSourceItemEnrichmentAdapter } from '../../apps/ingestion-worker/src/article-content-enrichment.module';
 import { IngestionWorkerModule } from '../../apps/ingestion-worker/src/ingestion-worker.module';
-import { INGESTION_FEED_PROJECTION } from '../../apps/ingestion-worker/src/ingestion-worker-provider-tokens';
+import { INGESTION_FEED_PROJECTION, INGESTION_SCAN_LEASE } from '../../apps/ingestion-worker/src/ingestion-worker-provider-tokens';
 import { InMemoryFeedItemReadRepository } from '../../libs/feed/adapters/persistence/in-memory-feed-item-read.repository';
 import { InMemoryScanAttemptRepository } from '../../libs/ingestion/adapters/persistence/in-memory-scan-attempt.repository';
 import { InMemoryScanCursorRepository } from '../../libs/ingestion/adapters/persistence/in-memory-scan-cursor.repository';
 import { InMemorySourceItemRepository } from '../../libs/ingestion/adapters/persistence/in-memory-source-item.repository';
 import { RegistrySourceFetcherAdapter } from '../../libs/ingestion/adapters/source/registry-source-fetcher.adapter';
 import { ExecuteScanCommandHandler } from '../../libs/ingestion/interfaces/queue/execute-scan-command.handler';
-import { SourceFetchError, noopSourceItemEnrichment, type FeedProjectionPort, type FetchSourceItemsCommand, type SourceFetcherPort } from '../../libs/ingestion/ports';
+import { SourceFetchError, noopSourceItemEnrichment, type FeedProjectionPort, type FetchSourceItemsCommand, type ScanLeasePort, type SourceFetcherPort } from '../../libs/ingestion/ports';
+import { runWithTenantDatabaseAccess } from '@social-monitor/platform-persistence';
 import { deterministicTestUuid } from './support/deterministic-test-uuid';
+import { checkSourceAdmissionTenantRls } from './support/source-admission-rls-check';
 
 class OneUnavailableSource implements SourceFetcherPort {
   constructor(private readonly unavailable = 'source-unavailable') {}
@@ -148,7 +150,25 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
           sourceQuery: { mode: 'search' as const, query: 'synthetic query' }, retryBudget: 0 },
       });
       await expect(handler.handle(command(failedBinding, failedJob, failedPolicy))).rejects.toThrow('synthetic provider rate limit');
+      const retained = await client.query('SELECT source_binding_id FROM source_scan_admissions WHERE tenant_id=$1 AND source_binding_id=$2',
+        [tenant, failedBinding]);
+      expect(retained.rows).toEqual([{ source_binding_id: failedBinding }]);
+      // Expiry is not evidence that a possibly writing worker has stopped.
+      await client.query("UPDATE scan_leases SET expires_at=now()-interval '1 hour' WHERE tenant_id=$1 AND scan_job_id=$2",
+        [tenant, failedJob]);
       await expect(handler.handle(command(healthyBinding, healthyJob, healthyPolicy))).resolves.toMatchObject({ fetched: 2, inserted: 2, projected: 2 });
+      const released = await client.query('SELECT source_binding_id FROM source_scan_admissions WHERE tenant_id=$1 AND source_binding_id=$2',
+        [tenant, healthyBinding]);
+      expect(released.rows).toEqual([]);
+      // A conflict on the job lease must roll back the just-created source admission.
+      const conflictJob = randomUUID();
+      await client.query('INSERT INTO scan_leases(id,tenant_id,workspace_id,scan_job_id,worker_id,fencing_token,leased_at,expires_at) '
+        + "VALUES ($1,$2,$3,$4,'synthetic','synthetic',now(),now()+interval '1 hour')",
+      [randomUUID(), tenant, workspace, conflictJob]);
+      await expect(handler.handle(command(healthyBinding, conflictJob, healthyPolicy))).rejects.toThrow('Scan job is already leased');
+      const rolledBackAdmission = await client.query('SELECT source_binding_id FROM source_scan_admissions WHERE tenant_id=$1 AND source_binding_id=$2',
+        [tenant, healthyBinding]);
+      expect(rolledBackAdmission.rows).toEqual([]);
       const attempts = await client.query('SELECT scan_job_id,status FROM scan_attempts WHERE tenant_id=$1 ORDER BY scan_job_id', [tenant]);
       expect(attempts.rows).toEqual(expect.arrayContaining([
         expect.objectContaining({ scan_job_id: failedJob, status: 'FAILED' }),
@@ -169,6 +189,9 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       });
       await expect(handler.handle(command(partialBinding, partialJob, partialPolicy)))
         .rejects.toThrow('synthetic projection failure');
+      const partialGuard = await client.query('SELECT source_binding_id FROM source_scan_admissions WHERE tenant_id=$1 AND source_binding_id=$2',
+        [tenant, partialBinding]);
+      expect(partialGuard.rows).toEqual([{ source_binding_id: partialBinding }]);
       await expect(handler.handle(command(laterBinding, laterJob, laterPolicy)))
         .resolves.toMatchObject({ fetched: 2, inserted: 2, projected: 2 });
       const partialAttempt = await client.query('SELECT status FROM scan_attempts WHERE scan_job_id=$1', [partialJob]);
@@ -238,6 +261,33 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
         { source_binding_id: healthyBinding, cursor_payload: expect.objectContaining({ cursor: 'independent-cursor' }) },
         { source_binding_id: laterBinding, cursor_payload: expect.objectContaining({ cursor: 'race-new-cursor' }) },
       ]));
+      // If the ordinary job lease disappears, release must roll back rather
+      // than silently delete the still-authoritative source admission.
+      const sourceScope = { tenantId: tenantId(tenant), workspaceId: workspaceId(workspace) };
+      const leasePort = moduleRef.get<ScanLeasePort>(INGESTION_SCAN_LEASE);
+      const held = await runWithTenantDatabaseAccess(sourceScope, () => leasePort.acquire({ ...sourceScope,
+        sourceBindingId: healthyBinding, scanJobId: randomUUID(), workerId: 'synthetic-worker',
+        leasedAt: new Date(), ttlSeconds: 60 }));
+      expect(held).not.toBeNull();
+      await client.query('DELETE FROM scan_leases WHERE tenant_id=$1 AND scan_job_id=$2', [tenant, held!.scanJobId]);
+      await expect(runWithTenantDatabaseAccess(sourceScope, () => leasePort.release(held!)))
+        .rejects.toThrow('Source admission release mismatch');
+      const stillHeld = await client.query('SELECT source_binding_id FROM source_scan_admissions WHERE tenant_id=$1 AND source_binding_id=$2',
+        [tenant, healthyBinding]);
+      expect(stillHeld.rows).toEqual([{ source_binding_id: healthyBinding }]);
+      await checkSourceAdmissionTenantRls(client, databaseUrl!);
+      const restarted = await Test.createTestingModule({ imports: [IngestionWorkerModule] })
+        .overrideProvider(RegistrySourceFetcherAdapter).useValue(new OneUnavailableSource(failedBinding))
+        .overrideProvider(ArticleContentSourceItemEnrichmentAdapter).useValue(noopSourceItemEnrichment).compile();
+      await restarted.init();
+      try {
+        await expect(restarted.get(ExecuteScanCommandHandler).handle(command(failedBinding, failedJob, failedPolicy)))
+          .rejects.toThrow('Scan job is already leased');
+        await expect(restarted.get(ExecuteScanCommandHandler).handle(command(failedBinding, randomUUID(), failedPolicy)))
+          .rejects.toThrow('Scan job is already leased');
+      } finally {
+        await restarted.close();
+      }
     } finally {
       if (moduleRef) await moduleRef.close();
       for (const [name, value] of Object.entries(savedEnvironment)) {

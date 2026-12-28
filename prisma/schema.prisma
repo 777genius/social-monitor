@@ -693,6 +693,31 @@ model ScanLeaseEntry {
   @@map("scan_leases")
 }
 
+model SourceScanAdmission {
+  id              String   @id @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  workspaceId     String   @map("workspace_id") @db.Uuid
+  sourceBindingId String   @map("source_binding_id") @db.Uuid
+  scanJobId       String   @map("scan_job_id") @db.Uuid
+  acquiredAt      DateTime @map("acquired_at") @db.Timestamptz(6)
+
+  @@unique([tenantId, workspaceId, sourceBindingId], map: "source_scan_admission_scope_key")
+  @@unique([tenantId, workspaceId, scanJobId], map: "source_scan_admission_job_key")
+  @@map("source_scan_admissions")
+}
+
+model SourceScanRoleScope {
+  roleOid         BigInt  @id @map("role_oid")
+  roleName        String  @unique @map("role_name")
+  tenantId        String  @map("tenant_id") @db.Uuid
+  workspaceId     String  @map("workspace_id") @db.Uuid
+  sourceBindingId String  @map("source_binding_id") @db.Uuid
+  active          Boolean @default(false)
+
+  @@unique([tenantId, workspaceId, sourceBindingId], map: "source_scan_role_scope_key")
+  @@map("source_scan_role_scopes")
+}
+
 model FeedItem {
   id               String         @id @db.Uuid
   tenantId         String         @map("tenant_id") @db.Uuid

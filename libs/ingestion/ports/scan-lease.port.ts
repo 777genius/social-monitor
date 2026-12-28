@@ -16,6 +16,9 @@ export type ScanLease = {
   readonly workspaceId: WorkspaceId;
   readonly scanJobId: string;
   readonly sourceBindingId?: string;
+  /** An unverified failure must retain durable source admission. */
+  readonly retainOnFailure?: true;
+  readonly sourceAdmissionId?: string;
   readonly workerId: string;
   readonly fencingToken: string;
   readonly leasedAt: Date;

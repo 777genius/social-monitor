@@ -192,17 +192,17 @@
             "backupId": "backup-staging-example",
             "schemaVersion": "20260618002000",
             "backupFormat": "pg_dump custom",
-            "includedTableCount": 85,
-            "sourceTableCount": 86,
-            "restoredTableCount": 86,
+            "includedTableCount": 87,
+            "sourceTableCount": 88,
+            "restoredTableCount": 88,
             "operationalTablesIncluded": true,
             "backupIncludesMatched": true,
-            "expectedBackupIncludeCount": 85,
-            "verifiedBackupIncludeCount": 85,
+            "expectedBackupIncludeCount": 87,
+            "verifiedBackupIncludeCount": 87,
             "missingBackupIncludeCount": 0,
-            "backupIncludesHash": "3b9a79ed963b12015aa97813db9f5f170a0f0d9460d6b6cfddc3e3742f81c844",
-            "sourceTableNamesHash": "611e59d64bad032b7372a1bc81ac37dc3056132d99aaa98669db18a97e8e8c26",
-            "restoredTableNamesHash": "611e59d64bad032b7372a1bc81ac37dc3056132d99aaa98669db18a97e8e8c26",
+            "backupIncludesHash": "df8d23e19f9fce363744742226d3f30a8408d1f42d8cf5d97cb03fa809c13c99",
+            "sourceTableNamesHash": "2ed34d8d618d7bda2302a89cbd22abbbae1774ba7d83120c1b57dc3c05b30270",
+            "restoredTableNamesHash": "2ed34d8d618d7bda2302a89cbd22abbbae1774ba7d83120c1b57dc3c05b30270",
             "backupArtifactCleanedUp": true
           }
         },
@@ -303,15 +303,17 @@
               "restore_count_64",
               "restore_count_65",
               "restore_count_66",
-              "restore_count_67"
+              "restore_count_67",
+              "restore_count_68",
+              "restore_count_69"
             ],
             "checkedTableGroups": [
               "contract-defined-table-counts",
               "full-restored-schema"
             ],
-            "executedQueryCount": 67,
+            "executedQueryCount": 69,
             "failedQueryCount": 0,
-            "restoreValidationContractHash": "d4574cfc41b922341c8ded6db6ff1a4d517be27fdf86e43ea3f6140b98311d8d",
+            "restoreValidationContractHash": "4d40a8a537f4d24ce0abeac7cd94b7ddae558c08ec92b6b71c6c37f934fcec90",
             "queryResultsHash": "2d95c952e3523c75c2a8f118b996f57d3ac2b001bbf035d4fb6678b8fe7a6aa3"
           }
         },
