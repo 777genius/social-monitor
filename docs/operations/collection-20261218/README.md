@@ -83,7 +83,16 @@ returned 305 posts for 2026-12-27 from Hacker News, Reddit, RSS and X during the
 observed run. These observations prove current collection and public readback,
 not independent fault containment for every failure mode.
 
+On 2026-12-28, a read-only observation on the machine identified by the release
+contract found the timer active and its 09:00 CET scheduled run completed as
+`COMPLETED_PARTIAL`. Its retained report marks all five provider scans as
+`succeeded`: GitHub Trending, Hacker News, RSS, Reddit and X. GitHub Trending
+and RSS reported partial coverage, and X reported degraded coverage. The native
+log recorded 197 additional source rows and 195 additional feed rows during the
+run. Those aggregate counts do not prove that each provider inserted new rows
+or that retained history is complete; the report showed zero Reddit inserts.
+
 The candidate does not separate a hung or uncertain source from the shared
-collection role, lock, and global UNKNOWN gate. Full provider isolation and a
-subsequent natural scheduled run remain open. The PR CI gates remain required;
-installation evidence is not CI or a completed release claim.
+collection role, lock, and global UNKNOWN gate. Full provider isolation remains
+open. The PR CI gates remain required; installation and natural-run evidence
+are not CI or a completed release claim.
