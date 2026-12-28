@@ -144,6 +144,7 @@ describe("quality gate lifecycle and Telegram native inventory", () => {
   });
   it.each([
     { "check:collector-coordination-native": "true" },
+    { "check:provider-isolation-ledger": "true" },
     { "check:telegram-channel-native": packageScripts["check:telegram-channel-native"].replace(" && npm run check:collector-coordination-native", "") },
     { "check:telegram-channel-native": "npm run check:collector-coordination-native" },
     { "check:collector-coordination-native": packageScripts["check:collector-coordination-native"].replace("test_*.py", "test_budget.py") },
@@ -171,6 +172,13 @@ describe("quality gate lifecycle and Telegram native inventory", () => {
   ])("rejects weakened collector integration %j", (changed) => {
     expect(checkLifecycleInventory({ ...packageScripts, ...changed }))
       .toEqual([expect.stringContaining("mandatory collector coordination scratch checks")]);
+  });
+  it.each([
+    { "check:production-lifecycle-runner": packageScripts["check:production-lifecycle-runner"].replace(" && node --experimental-strip-types --test ops/deploy/provider-isolation/run-contained-test.test.mts", "") },
+    { "check:production-lifecycle-runner:containment": packageScripts["check:production-lifecycle-runner:containment"].replace(" && SOURCE_CONTAINMENT_CGROUP_TEST=1 node --experimental-strip-types --test ops/deploy/provider-isolation/run-contained-test.test.mts", "") },
+  ])("rejects missing source containment coverage %j", (changed) => {
+    expect(checkLifecycleInventory({ ...packageScripts, ...changed }))
+      .toEqual([expect.stringContaining("typed lifecycle must retain")]);
   });
   it.each([
     "node scripts/check-code-quality.mjs",

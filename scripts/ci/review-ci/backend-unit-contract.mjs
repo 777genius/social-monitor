@@ -114,6 +114,7 @@ const nativePg18 = [
   "done",
   "# One shard runs the source-isolation race on its own disposable cluster.",
   `if [ "${shard}" = 1 ]; then`,
+  "  SOURCE_CONTAINMENT_CGROUP_TEST=1 npm run check:provider-isolation-ledger",
   "  PATH=\"/usr/lib/postgresql/18/bin:$PATH\" timeout 600 python3 -B ops/deploy/provider-isolation/run-source-isolation-e2e.py",
   "fi",
 ].join('\n');

@@ -8,23 +8,43 @@ import os
 from pathlib import Path
 import pwd
 import re
+import signal
 import shutil
 import socket
 import subprocess
 import sys
 import tempfile
+from source_containment import ContainmentCustody, TerminationState, run_contained
 
 REPO = Path(__file__).resolve().parents[3]
 DATABASE = 'test_source_isolation_race'
 
 
-def main():
+def stop_test_cluster(pg_ctl, data, env, root):
+    try:
+        status = subprocess.run([pg_ctl, '-D', str(data), 'status'], cwd=REPO, env=env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=15)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(f'Test cluster status timed out; retained {root}') from error
+    if status.returncode == 0:
+        try:
+            subprocess.run([pg_ctl, '-D', str(data), '-m', 'fast', 'stop'], cwd=REPO, env=env,
+                           stdout=subprocess.DEVNULL, check=True, timeout=120)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            raise RuntimeError(f'Test cluster did not stop; retained {root}') from error
+    elif status.returncode != 3:
+        raise RuntimeError(f'Could not establish test cluster status; retained {root}')
+
+
+def main(termination):
     if os.geteuid() == 0:
         raise RuntimeError('run as an unprivileged operating-system user')
+    if sys.platform != 'linux':
+        raise RuntimeError('source-isolation E2E requires Linux cgroup v2 containment')
     tools = {name: shutil.which(name) for name in ('initdb', 'pg_ctl', 'createdb', 'psql', 'node', 'npm')}
     if any(value is None for value in tools.values()) or not (REPO / 'node_modules/prisma/build/index.js').is_file():
         raise RuntimeError('PostgreSQL tools, Node, npm and repository dependencies are required')
-    major = subprocess.check_output([tools['node'], '-p', 'process.versions.node.split(".")[0]'], text=True).strip()
+    major = subprocess.check_output([tools['node'], '-p', 'process.versions.node.split(".")[0]'], text=True, timeout=15).strip()
     if not major.isdigit() or int(major) != 24:
         raise RuntimeError('Node 24 is required')
     env = {key: value for key, value in os.environ.items() if not key.startswith('PG')}
@@ -41,10 +61,22 @@ def main():
     os.chmod(root, 0o700)
     data = root / 'data'
     start_attempted = False
+    start_confirmed = False
     safe_to_remove = True
+    custody = ContainmentCustody()
+    cleaning = False
 
     def run(args, **kwargs):
-        return subprocess.run(args, cwd=REPO, env=env, check=True, **kwargs)
+        result = subprocess.run(args, cwd=REPO, env=env, check=True, timeout=120, **kwargs)
+        if not cleaning:
+            termination.check()
+        return result
+
+    def contained(kind):
+        termination.check()
+        run_contained([tools['node'], '--experimental-strip-types',
+                       'ops/deploy/provider-isolation/run-contained-test.mts', kind],
+                      cwd=REPO, env=env, timeout=300, custody=custody, termination=termination)
 
     try:
         with socket.socket() as listener:
@@ -54,7 +86,8 @@ def main():
             stdout=subprocess.DEVNULL)
         start_attempted = True
         run([tools['pg_ctl'], '-D', str(data), '-l', str(root / 'postgres.log'), '-o',
-             f'-h 127.0.0.1 -p {port} -k {root}', 'start'], stdout=subprocess.DEVNULL)
+             f'-h 127.0.0.1 -p {port} -k {root}', 'start'], stdout=subprocess.DEVNULL, start_new_session=True)
+        start_confirmed = True
         run([tools['createdb'], '-h', str(root), '-p', port, DATABASE])
         sql = [tools['psql'], '-X', '-v', 'ON_ERROR_STOP=1', '-h', '127.0.0.1', '-p', port, '-d', DATABASE]
         identity = run(sql + ['-At', '-c', "SELECT current_setting('data_directory'),current_database(),current_setting('server_version_num')"],
@@ -66,8 +99,8 @@ def main():
             raise RuntimeError('unsupported operating-system user name')
         url = f'postgresql://{username}@127.0.0.1:{port}/{DATABASE}'
         env.update(DATABASE_URL=url, SOURCE_ISOLATION_TEST_DATABASE_URL=url, SOURCE_ISOLATION_TEST_PG_ROOT=str(root))
-        run([tools['node'], 'node_modules/prisma/build/index.js', 'generate'], stdout=subprocess.DEVNULL)
-        run([tools['node'], 'node_modules/prisma/build/index.js', 'db', 'push'], stdout=subprocess.DEVNULL)
+        contained('prisma-generate')
+        contained('prisma-push')
         # db push initializes the new schema; reconstruct the legacy cursor
         # shape and seed synthetic pre-migration state before applying SQL.
         run(sql + ['-c', 'DROP INDEX cursor_checkpoints_tenant_binding_provider_key; '
@@ -104,15 +137,11 @@ def main():
                      stdout=subprocess.PIPE, text=True).stdout.strip()
         if legacy != 't':
             raise RuntimeError('legacy cursor migration did not preserve unassigned state')
-        run([tools['npm'], 'run', 'check:collection-outage-lifecycle'])
+        contained('lifecycle')
         # Legacy article-capture regressions use isolated schemas in this same
         # verified private cluster, never an inherited database URL.
         env['INGESTION_CAPTURE_TEST_DATABASE_URL'] = url
-        run([tools['node'], 'node_modules/jest/bin/jest.js', '--config', 'jest.config.ts', '--runInBand',
-             '--runTestsByPath',
-             'libs/ingestion/adapters/persistence/prisma/prisma-article-capture.postgres.spec.ts',
-             'libs/ingestion/adapters/persistence/prisma/prisma-google-article-capture.postgres.spec.ts',
-             'scripts/lib/x-historical-missing-only.postgres.spec.ts'])
+        contained('articles')
         env.pop('INGESTION_CAPTURE_TEST_DATABASE_URL', None)
         # Exercise the existing retry ownership contract on a second, fresh
         # database in this same verified disposable cluster.
@@ -127,25 +156,22 @@ def main():
             raise RuntimeError('retry test database identity mismatch')
         env['DATABASE_URL'] = retry_url
         env['SCAN_RETRY_TEST_DATABASE_URL'] = retry_url
-        run([tools['node'], 'node_modules/prisma/build/index.js', 'db', 'push'], stdout=subprocess.DEVNULL)
-        run([tools['npm'], 'run', 'check:scan-retry-claims:postgres'])
+        contained('prisma-push')
+        contained('retry')
     finally:
-        if start_attempted:
-            status = subprocess.run([tools['pg_ctl'], '-D', str(data), 'status'], cwd=REPO, env=env,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-            if status.returncode == 0:
-                try:
-                    run([tools['pg_ctl'], '-D', str(data), '-m', 'fast', 'stop'], stdout=subprocess.DEVNULL)
-                except subprocess.CalledProcessError:
-                    safe_to_remove = False
-                    print(f'Test cluster did not stop; retained {root}', file=sys.stderr)
-                    raise
-            elif status.returncode != 3:
-                safe_to_remove = False
-                raise RuntimeError(f'Could not establish test cluster status; retained {root}')
+        cleaning = True
+        if custody.unproven or (start_attempted and not start_confirmed):
+            safe_to_remove = False
+            print(f'Test containment or cluster startup unproven; retained {root}', file=sys.stderr)
+        if start_attempted and safe_to_remove:
+            stop_test_cluster(tools['pg_ctl'], data, env, root)
         if safe_to_remove:
             shutil.rmtree(root)
 
 
 if __name__ == '__main__':
-    main()
+    termination = TerminationState()
+    signal.signal(signal.SIGTERM, termination.handle)
+    signal.signal(signal.SIGINT, termination.handle)
+    main(termination)
+    termination.check()

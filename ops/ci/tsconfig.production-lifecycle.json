@@ -19,6 +19,9 @@
   "include": [
     "production-lifecycle-runner.mts",
     "production-lifecycle-keeper.mts",
-    "production-lifecycle-runner.test.mts"
+    "production-lifecycle-runner.test.mts",
+    "../deploy/provider-isolation/run-contained-test.mts",
+    "../deploy/provider-isolation/run-contained-test.test.mts",
+    "../deploy/provider-isolation/test-cgroup-wrapper.mts"
   ]
 }

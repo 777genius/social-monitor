@@ -280,19 +280,22 @@ const collectionOutageCommand = "node scripts/run-with-timeout.mjs --timeout-ms 
   "jest --config test/jest-e2e.config.ts --runInBand --runTestsByPath test/e2e/source-failure-isolation.e2e-spec.ts test/e2e/provider-nest-initialization.e2e-spec.ts test/e2e/source-queue-parallelism.e2e-spec.ts test/e2e/source-staging-failure-isolation.e2e-spec.ts test/e2e/source-cursor-race.e2e-spec.ts test/e2e/source-provider-cursor-isolation.e2e-spec.ts";
 if (packageJson.scripts?.["check:telegram-channel-native"] !== telegramNativeCommand ||
     packageJson.scripts?.["check:collector-coordination-native"] !== collectorCoordinationCommand ||
+    packageJson.scripts?.["check:provider-isolation-ledger"] !== "python3 -B -m unittest discover -s ops/deploy/provider-isolation -p 'test_*.py'" ||
     packageJson.scripts?.["check:collection-outage-lifecycle"] !== collectionOutageCommand) {
   violations.push("package.json: retain Telegram native commands and mandatory collector coordination scratch checks");
 }
 if (lifecycleUsesRunner || preservedLifecycleSerial !== undefined) {
   const typedCheck = "tsc --project ops/ci/tsconfig.production-lifecycle.json && " +
-    "node --experimental-strip-types --test --test-name-pattern='actual registry' ops/ci/production-lifecycle-runner.test.mts";
+    "node --experimental-strip-types --test --test-name-pattern='actual registry' ops/ci/production-lifecycle-runner.test.mts && " +
+    "node --experimental-strip-types --test ops/deploy/provider-isolation/run-contained-test.test.mts";
   if (!lifecycleUsesRunner || typeof preservedLifecycleSerial !== "string" ||
       preservedLifecycleSerial.split(" && ").length !== 29 ||
       preservedLifecycleSerial.split(" && ").filter((command) =>
         command === "bash ops/deploy/reader-posts-proxy-readiness.test.sh").length !== 1 ||
       packageJson.scripts?.["check:production-lifecycle-runner"] !== typedCheck ||
       packageJson.scripts?.["check:production-lifecycle-runner:containment"] !==
-        "node --experimental-strip-types --test ops/ci/production-lifecycle-runner.test.mts" ||
+        "node --experimental-strip-types --test ops/ci/production-lifecycle-runner.test.mts && " +
+        "SOURCE_CONTAINMENT_CGROUP_TEST=1 node --experimental-strip-types --test ops/deploy/provider-isolation/run-contained-test.test.mts" ||
       packageJson.scripts?.["check:code-quality"] !==
         "node scripts/check-code-quality.mjs && npm run check:production-lifecycle-runner && npm run check:telegram-channel-native && npm run check:collection-outage-lifecycle") {
     violations.push("package.json: typed lifecycle must retain all 29 serial commands and run portable registry checks plus mandatory native containment and Telegram native checks, including the collection outage lifecycle");
