@@ -208,6 +208,21 @@ lossless production content revisions, real deduplication, retry classification,
 cursor recovery, role provisioning, privileges and retention remain unresolved.
 The synthetic materializer role and superuser-owned functions are not deployable.
 
+## Experimental queue concurrency
+
+The queue drain can experimentally run up to four different source bindings in
+one batch with `INGESTION_SCAN_QUEUE_DRAIN_CONCURRENCY`; the default remains one.
+Two commands for the same tenant, workspace and binding are serialized within
+that worker. An E2E stalls one synthetic provider in the real queue loop and
+checks that a second binding is persisted, projected and acknowledged first.
+This is not full source isolation: a stalled command keeps the batch and its
+retry claims open, preventing the next tick from draining further work, and a
+finite set of occupied lanes can prevent other sources from starting. Source
+ordering across workers, shared canonical writes, resource budgets, process
+fencing, shutdown and production pool sizing are not solved by this setting.
+Do not enable it in production until these are addressed and the actual broker,
+retry queue and production-equivalent database gates have been verified.
+
 ## Unresolved worker cursor race
 
 The worker regression at `test/e2e/source-cursor-race.e2e-spec.ts` pauses one

@@ -33,6 +33,7 @@ export type IngestionScanSchedulerLoopOptions = {
   readonly workspaceId?: string;
 };
 export type IngestionScanQueueDrainLoopOptions = {
+  readonly concurrency?: number;
   readonly enabled: boolean;
   readonly intervalMs: number;
   readonly limit: number;
@@ -318,6 +319,7 @@ export const resolveIngestionScanQueueDrainLoopOptions = (
       1,
       100,
     ),
+    concurrency: parseBoundedInteger(env.INGESTION_SCAN_QUEUE_DRAIN_CONCURRENCY, 1, 1, 4),
     runOnStart: parseBoolean(env.INGESTION_SCAN_QUEUE_DRAIN_RUN_ON_START, true),
   };
 };
