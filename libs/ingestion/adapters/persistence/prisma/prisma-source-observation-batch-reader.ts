@@ -4,7 +4,7 @@ import { verifyObservationBatch } from './source-observation-batch-integrity';
 export type SourceObservationBatchScope = Pick<StageSourceObservationsCommand, 'tenantId' | 'workspaceId' | 'sourceBindingId' | 'scanJobId' | 'providerKey'>;
 export type SourceObservationBatchTransaction = {
   readonly sourceObservationBatch: { findMany(args: { readonly where: SourceObservationBatchScope }): Promise<readonly {
-    readonly sealed: boolean; readonly itemCount: number; readonly payloadDigest: string; readonly observedAt: Date;
+    readonly sealed: boolean; readonly itemCount: number; readonly payloadDigest: string; readonly projectionContextDigest: string | null; readonly observedAt: Date;
   }[]> };
   readonly sourceObservationInbox: { findMany(args: { readonly where: SourceObservationBatchScope }): Promise<readonly {
     readonly externalId: string; readonly observedAt: Date; readonly payload: unknown;
@@ -33,9 +33,9 @@ export class PrismaSourceObservationBatchReader {
 export const readSourceObservationBatchWithinTransaction = async (
   transaction: SourceObservationBatchTransaction,
   scope: SourceObservationBatchScope,
-): Promise<{ readonly observedAt: Date; readonly observations: readonly SourceObservationInboxEntry[] }> => {
+): Promise<{ readonly observedAt: Date; readonly projectionContextDigest: string | null; readonly observations: readonly SourceObservationInboxEntry[] }> => {
   const batches = await transaction.sourceObservationBatch.findMany({ where: scope });
   if (batches.length !== 1) throw new Error('Source observation batch unavailable');
   const rows = await transaction.sourceObservationInbox.findMany({ where: scope });
-  return { observedAt: batches[0]!.observedAt, observations: verifyObservationBatch(batches[0]!, rows) };
+  return { observedAt: batches[0]!.observedAt, projectionContextDigest: batches[0]!.projectionContextDigest, observations: verifyObservationBatch(batches[0]!, rows) };
 };

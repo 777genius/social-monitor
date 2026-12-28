@@ -26,3 +26,5 @@ export {
 export { legacySourceSnapshotSha256 } from './value-objects/legacy-source-capture';
 
 export * from "./value-objects/rss-feed-diagnostics";
+
+export * from "./value-objects/source-projection-context-digest";

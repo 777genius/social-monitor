@@ -19,6 +19,8 @@ export type StageSourceObservationsCommand = {
   readonly providerKey: string;
   /** Fixed for the attempt; replaying the same item with another time is rejected. */
   readonly observedAt: Date;
+  /** Absent when the original context cannot safely be bound for replay. */
+  readonly projectionContextDigest?: string;
   readonly observations: readonly SourceObservationInboxEntry[];
 };
 

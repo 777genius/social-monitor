@@ -364,6 +364,7 @@ CREATE TABLE "source_observation_batches" (
   "observed_at" TIMESTAMPTZ(6) NOT NULL,
   "item_count" INTEGER NOT NULL CHECK ("item_count">=0),
   "payload_digest" TEXT NOT NULL CHECK ("payload_digest" ~ '^[0-9a-f]{64}$'),
+  "projection_context_digest" TEXT CHECK ("projection_context_digest" ~ '^[0-9a-f]{64}$'),
   "binding_epoch" UUID NOT NULL DEFAULT gen_random_uuid(),
   "catalog_epoch" UUID NOT NULL DEFAULT gen_random_uuid(),
   "profile_epoch" UUID NOT NULL DEFAULT gen_random_uuid(),
@@ -432,10 +433,10 @@ BEGIN
     IF NEW.sealed THEN RAISE EXCEPTION 'batch must start unsealed' USING ERRCODE='23514'; END IF;
   ELSIF OLD.sealed OR NOT NEW.sealed OR
       (NEW.id,NEW.tenant_id,NEW.workspace_id,NEW.source_binding_id,NEW.scan_job_id,NEW.provider_key,
-       NEW.observed_at,NEW.item_count,NEW.payload_digest,NEW.binding_epoch,NEW.catalog_epoch,NEW.profile_epoch,NEW.created_at)
+       NEW.observed_at,NEW.item_count,NEW.payload_digest,NEW.projection_context_digest,NEW.binding_epoch,NEW.catalog_epoch,NEW.profile_epoch,NEW.created_at)
       IS DISTINCT FROM
       (OLD.id,OLD.tenant_id,OLD.workspace_id,OLD.source_binding_id,OLD.scan_job_id,OLD.provider_key,
-       OLD.observed_at,OLD.item_count,OLD.payload_digest,OLD.binding_epoch,OLD.catalog_epoch,OLD.profile_epoch,OLD.created_at) THEN
+       OLD.observed_at,OLD.item_count,OLD.payload_digest,OLD.projection_context_digest,OLD.binding_epoch,OLD.catalog_epoch,OLD.profile_epoch,OLD.created_at) THEN
     RAISE EXCEPTION 'only sealing an unchanged batch is permitted' USING ERRCODE='23514';
   ELSIF current_setting('transaction_isolation') <> 'read committed' THEN
     RAISE EXCEPTION 'batch sealing requires read committed isolation' USING ERRCODE='23514';

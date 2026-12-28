@@ -17,5 +17,7 @@ export const stageSourceObservations = async (
   });
   await inbox.stage({ tenantId: command.tenantId, workspaceId: command.workspaceId,
     sourceBindingId: command.sourceBindingId, scanJobId: command.scanJobId, providerKey: command.providerKey,
-    observedAt: command.observedAt, observations });
+    observedAt: command.observedAt,
+    ...(command.projectionContextDigest === undefined ? {} : { projectionContextDigest: command.projectionContextDigest }),
+    observations });
 };

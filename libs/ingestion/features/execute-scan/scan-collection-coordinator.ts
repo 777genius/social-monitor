@@ -1,5 +1,5 @@
 import { DomainError, type Clock, type IdGenerator } from "@social-monitor/shared-kernel";
-import { githubTrendingSnapshotBatchObservedAt, type SourceBinding } from "../../domain";
+import { githubTrendingSnapshotBatchObservedAt, sourceProjectionContextDigest, type SourceBinding } from "../../domain";
 import type {
   ConversationProjectionPort,
   FeedProjectionPort,
@@ -79,6 +79,10 @@ export async function collectAndProjectScan(
       tenantId: command.tenantId, workspaceId: command.workspaceId,
       sourceBindingId: sourceBinding.sourceBindingId, scanJobId: command.scanJobId,
       providerKey: sourceBinding.providerKey, observedAt: ingestedAt, items: fetched.items,
+      projectionContextDigest: sourceProjectionContextDigest({ tenantId: command.tenantId, workspaceId: command.workspaceId,
+        sourceBindingId: sourceBinding.sourceBindingId, providerKey: sourceBinding.providerKey, interestId: sourceBinding.interestId,
+        interestQuery: command.interestQuerySnapshot ?? command.sourceQuery.query,
+        sourceQueryMode: command.sourceQuery.mode, sourceQuery: command.sourceQuery.query }),
     });
   }
   const { sanitizedFetchedItems, liveArticleFetchUrls } =

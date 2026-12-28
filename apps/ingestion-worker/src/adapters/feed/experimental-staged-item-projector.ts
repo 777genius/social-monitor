@@ -1,12 +1,10 @@
-import { createHash } from 'node:crypto';
 import { PrismaFeedProjectionAdapter } from '@social-monitor/feed/adapters/persistence/prisma/prisma-feed-projection.adapter';
 import type { PrismaFeedClient } from '@social-monitor/feed/adapters/persistence/prisma/prisma-feed-client';
 import { PrismaSourceItemRepository } from '@social-monitor/ingestion/adapters/persistence/prisma/prisma-source-item.repository';
 import type { PrismaIngestionClient } from '@social-monitor/ingestion/adapters/persistence/prisma/prisma-ingestion-client';
 import { readSourceObservationBatchWithinTransaction, type SourceObservationBatchScope,
   type SourceObservationBatchTransaction } from '@social-monitor/ingestion/adapters/persistence/prisma/prisma-source-observation-batch-reader';
-import { SourceItem } from '@social-monitor/ingestion/domain';
-import { stableObservationJson } from '@social-monitor/ingestion/adapters/persistence/prisma/source-observation-batch-integrity';
+import { SourceItem, sourceProjectionContextDigest } from '@social-monitor/ingestion/domain';
 import { rehydratePersistedSourceItems } from '@social-monitor/ingestion/features/execute-scan/execute-scan-persisted-source-items';
 import type { FeedProjectionSnapshots } from '@social-monitor/ingestion/ports';
 import type { IdGenerator } from '@social-monitor/shared-kernel';
@@ -49,8 +47,12 @@ export class ExperimentalStagedItemProjector {
         scope.snapshots.workspaceScopeSnapshot.workspaceId !== scope.workspaceId) {
       throw new Error('Staged projection snapshot scope mismatch');
     }
-    const contextDigest = createHash('sha256').update(stableObservationJson({ interestId: scope.interestId,
-      snapshots: scope.snapshots })).digest('hex');
+    const contextDigest = sourceProjectionContextDigest({ tenantId: scope.tenantId, workspaceId: scope.workspaceId,
+      sourceBindingId: scope.sourceBindingId, providerKey: scope.providerKey, interestId: scope.interestId,
+      interestQuery: scope.snapshots.interestQuerySnapshot.query,
+      sourceQueryMode: scope.snapshots.sourceBindingSnapshot.sourceQuery.mode,
+      sourceQuery: scope.snapshots.sourceBindingSnapshot.sourceQuery.query });
+    if (contextDigest === undefined) throw new Error('Staged projection context unavailable');
     return client.$transaction(async (transaction) => {
       // A held shared identity must not occupy this worker indefinitely. A
       // timeout aborts the transaction; callers may retry the same staged item.
@@ -61,6 +63,7 @@ export class ExperimentalStagedItemProjector {
       } });
       if (binding === null) throw new Error('Staged projection binding unavailable');
       const batch = await readSourceObservationBatchWithinTransaction(transaction, key);
+      if (batch.projectionContextDigest !== contextDigest) throw new Error('Staged projection context mismatch');
       const observation = batch.observations.find((entry) => entry.externalId === scope.externalId);
       if (observation === undefined) throw new Error('Staged projection item unavailable');
       const receiptKey = { ...key, externalId: scope.externalId };

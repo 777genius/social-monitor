@@ -28,6 +28,10 @@ export const checkObservationSealRace = async (admin: Client, databaseUrl: strin
     await sealer.query('INSERT INTO source_observation_batches(id,tenant_id,workspace_id,source_binding_id,scan_job_id,provider_key,observed_at,item_count,payload_digest) '
       + "VALUES ($1,$2,$3,$4,$5,'fake-source',$6,0,$7)",
     [randomUUID(), scope.tenant, scope.workspace, scope.binding, scope.job, observed, digest]);
+    await sealer.query('BEGIN');
+    await expect(sealer.query('UPDATE source_observation_batches SET sealed=true,projection_context_digest=$2 WHERE scan_job_id=$1',
+      [scope.job, '0'.repeat(64)])).rejects.toMatchObject({ code: '23514' });
+    await sealer.query('ROLLBACK');
     await sealer.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
     await expect(sealer.query('UPDATE source_observation_batches SET sealed=true WHERE scan_job_id=$1', [scope.job]))
       .rejects.toMatchObject({ code: '23514' });

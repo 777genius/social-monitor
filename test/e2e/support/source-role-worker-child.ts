@@ -155,7 +155,10 @@ const run = async (): Promise<void> => {
         item, { ...item, externalId: 'must-not-append' },
       ] })); } catch { supersetRejected = true; }
       const verified = await runWithTenantDatabaseAccess(scope, () => new PrismaSourceObservationBatchReader(client).read(command));
-      process.send!({ kind: 'staged', mismatchRejected, subsetRejected, supersetRejected, verifiedCount: verified.length });
+      let contextRejected = false;
+      try { await runWithTenantDatabaseAccess(scope, () => stageSourceObservations(inbox, { ...command,
+        projectionContextDigest: '0'.repeat(64) })); } catch { contextRejected = true; }
+      process.send!({ kind: 'staged', mismatchRejected, subsetRejected, supersetRejected, contextRejected, verifiedCount: verified.length });
       return;
     }
     if (fixture.mode === 'hold-after-projection') {

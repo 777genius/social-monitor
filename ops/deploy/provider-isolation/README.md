@@ -125,13 +125,18 @@ for one verified staged post. A local lock timeout lets a conflicting item fail
 without blocking a different item; a disposable PostgreSQL E2E checks rollback
 on a feed lock, retry, idempotent feed identity and no cursor advance. It records
 an immutable, source-scoped per-item receipt in the same transaction as both
-writes, and rejects replay with a different context. The test also injects a
-receipt insertion failure and checks all three effects roll back. The receipt
+writes. The scan coordinator binds a versioned digest of the original projection
+scope and query to the immutable batch, without storing the raw query in the
+batch; a detected credential makes the context ineligible for replay. The
+projector checks the digest even on the first projection and rejects a different
+context. The caller must still recover the original context from an authorized
+source; the digest itself is not independent proof of that context. The test
+also injects a receipt insertion failure and checks all three effects roll back. The receipt
 is not independently authoritative: scan and projection now use distinct
 source-scoped roles, and a scan role cannot create receipts even if accidentally
 granted table access. An authorized projector can still fabricate a receipt for
 otherwise valid identities, and later data changes are not reconciled. It has no completion protocol, trusted replay
-context, conversation/enrichment workflow, production authority or scheduler;
+context recovery, conversation/enrichment workflow, production authority or scheduler;
 a caller must not treat its return as proof of a completed scan. Both SQL functions use a test-cluster superuser owner and are unsuitable
 for production deployment.
 
