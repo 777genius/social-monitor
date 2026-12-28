@@ -208,15 +208,24 @@ lossless production content revisions, real deduplication, retry classification,
 cursor recovery, role provisioning, privileges and retention remain unresolved.
 The synthetic materializer role and superuser-owned functions are not deployable.
 
-## Retry claim renewal
+## Retry claim acquisition and renewal
+
+Retry acquisition uses one atomic `FOR UPDATE SKIP LOCKED` statement, with a
+fresh database-generated token per row. A locked row no longer blocks another
+available retry in the tested PostgreSQL scenario. An invalid source query is
+counted without logging its payload and remains claimed until expiry while
+healthy rows are returned. Concurrent acquisition and stale-token behavior are
+also checked on disposable databases. This does not isolate table-level locks,
+exhausted connections, permanently malformed entries or an inaccurate caller
+clock, and deployment and production grants are not verified.
 
 Retry claims are renewed with a bounded pool of two operations and at most one
 in-flight renewal per source binding. In a disposable PostgreSQL test, a row
 lock blocks source A's renewal while source B renews and releases its claim,
 and a stale claim token cannot alter B after it is reclaimed. This reduces coupling but is
 not a general isolation guarantee: the queue tick still waits for stuck work,
-two distinct blocked renewals can occupy both slots, acquisition remains
-sequential, and a shared database pool can itself be exhausted. The production
+two distinct blocked renewals can occupy both slots, and a shared database pool
+can itself be exhausted. The production
 rollout and pool sizing for this change are not verified.
 
 ## Experimental queue concurrency

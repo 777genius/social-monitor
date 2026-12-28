@@ -58,7 +58,7 @@ describe("background tenant database access", () => {
       } as never);
     const scanRetries = new PrismaScanFailureQueueAdapter(
       {
-        scanFailureQueueEntry: { findMany },
+        scanFailureQueueEntry: { findMany }, $queryRaw: queryRaw,
       } as never,
       new InMemoryMetricsRecorder(),
       new CryptoIdGenerator(),

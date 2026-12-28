@@ -494,6 +494,9 @@ class SequenceIdGenerator implements IdGenerator {
 class FakePrismaIngestionFeedClient
   implements PrismaIngestionClient, PrismaFeedClient
 {
+  readonly $queryRaw: PrismaIngestionClient['$queryRaw'] = async () => {
+    throw new Error('Raw SQL is not supported by this persistence fixture');
+  };
   private readonly sourceItems = new Map<string, PrismaSourceItemRecord>();
   private readonly cursors = new Map<string, PrismaCursorCheckpointRecord>();
   private readonly feedItems = new Map<string, PrismaFeedItemRecord>();

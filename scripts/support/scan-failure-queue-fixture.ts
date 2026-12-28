@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Clock } from '@social-monitor/shared-kernel';
 import type { PrismaIngestionClient, PrismaScanRetryWhere } from '@social-monitor/ingestion/adapters/persistence/prisma/prisma-ingestion-client';
 import type { PrismaScanFailureQueueEntryRecord } from '@social-monitor/ingestion/adapters/persistence/prisma/prisma-ingestion-records';
@@ -51,3 +52,19 @@ PrismaIngestionClient['scanFailureQueueEntry'] => ({
   },
   count: async ({ where }) => records.filter((record) => scanRetryRecordMatches(record, where)).length,
 });
+
+/** In-memory ownership fixture; PostgreSQL locking is verified separately. */
+export function createScanRetryClaimFixture(records: PrismaScanFailureQueueEntryRecord[]): PrismaIngestionClient['$queryRaw'] {
+  return async <T>(_query: TemplateStringsArray, ...values: unknown[]): Promise<T> => {
+    const [now, limit, claimedUntil] = values as [Date, number, Date];
+    const eligible = records.filter((record) => record.status === 'RETRY_ENQUEUED' &&
+      (record.claimedUntil == null || record.claimedUntil <= now))
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id)).slice(0, limit);
+    const claimed = eligible.map((record) => {
+      const next = { ...record, claimToken: randomUUID(), claimedUntil };
+      records[records.indexOf(record)] = next;
+      return next;
+    });
+    return claimed as T;
+  };
+}

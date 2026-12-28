@@ -5,7 +5,7 @@ import { PrismaScanFailureQueueAdapter } from '@social-monitor/ingestion/adapter
 import type { PrismaScanFailureQueueEntryRecord } from '@social-monitor/ingestion/adapters/persistence/prisma/prisma-ingestion-records';
 import type { RetryScanCommand, ScanRetryQueuePort, ScanFailureInspectionPort, ScanFailureQueuePort } from '@social-monitor/ingestion/ports';
 
-import { createScanFailureQueueFixture } from '../../scripts/support/scan-failure-queue-fixture';
+import { createScanFailureQueueFixture, createScanRetryClaimFixture } from '../../scripts/support/scan-failure-queue-fixture';
 
 const scope = {
   tenantId: tenantId('00000000-0000-7000-8000-000000000101'),
@@ -24,7 +24,7 @@ const factories: Record<string, () => Queue> = {
   prisma: () => {
     const records: PrismaScanFailureQueueEntryRecord[] = [];
     const scanFailureQueueEntry = createScanFailureQueueFixture(records, new FixedClock(new Date(0)));
-    return new PrismaScanFailureQueueAdapter({ scanFailureQueueEntry }, new InMemoryMetricsRecorder(), new CryptoIdGenerator());
+    return new PrismaScanFailureQueueAdapter({ scanFailureQueueEntry, $queryRaw: createScanRetryClaimFixture(records) }, new InMemoryMetricsRecorder(), new CryptoIdGenerator());
   },
 };
 const claim = (queue: ScanRetryQueuePort, milliseconds = 0) => queue.claimRetries({

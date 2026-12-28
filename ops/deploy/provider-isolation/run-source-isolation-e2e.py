@@ -105,6 +105,21 @@ def main():
         if legacy != 't':
             raise RuntimeError('legacy cursor migration did not preserve unassigned state')
         run([tools['npm'], 'run', 'check:collection-outage-lifecycle'])
+        # Exercise the existing retry ownership contract on a second, fresh
+        # database in this same verified disposable cluster.
+        retry_database = 'architecture_reliability_test_source_claims'
+        run([tools['createdb'], '-h', str(root), '-p', port, retry_database])
+        retry_url = f'postgresql://{username}@127.0.0.1:{port}/{retry_database}'
+        retry_sql = [tools['psql'], '-X', '-v', 'ON_ERROR_STOP=1', '-h', '127.0.0.1', '-p', port, '-d', retry_database]
+        retry_identity = run(retry_sql + ['-At', '-c',
+            "SELECT current_setting('data_directory'),current_database()"],
+            stdout=subprocess.PIPE, text=True).stdout.strip().split('|')
+        if len(retry_identity) != 2 or Path(retry_identity[0]).resolve() != data.resolve() or retry_identity[1] != retry_database:
+            raise RuntimeError('retry test database identity mismatch')
+        env['DATABASE_URL'] = retry_url
+        env['SCAN_RETRY_TEST_DATABASE_URL'] = retry_url
+        run([tools['node'], 'node_modules/prisma/build/index.js', 'db', 'push'], stdout=subprocess.DEVNULL)
+        run([tools['npm'], 'run', 'check:scan-retry-claims:postgres'])
     finally:
         if start_attempted:
             status = subprocess.run([tools['pg_ctl'], '-D', str(data), 'status'], cwd=REPO, env=env,

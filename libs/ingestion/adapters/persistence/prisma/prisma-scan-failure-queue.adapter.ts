@@ -15,16 +15,17 @@ import {
   type ScanRetryQueuePort,
 } from '../../../ports';
 import type { PrismaIngestionClient } from './prisma-ingestion-client';
-import { failedScanCommandFromPrisma } from './prisma-ingestion-records';
+import { failedScanCommandFromPrisma, type PrismaScanFailureQueueEntryRecord } from './prisma-ingestion-records';
 import { prismaScanRetryDelivery } from './prisma-scan-retry-delivery';
 import { scanFailureEntryKey } from '../scan-failure-entry-key';
 
 export class PrismaScanFailureQueueAdapter implements ScanFailureQueuePort, ScanFailureInspectionPort, ScanRetryQueuePort {
   constructor(
-    private readonly prisma: Pick<PrismaIngestionClient, 'scanFailureQueueEntry'>,
+    private readonly prisma: Pick<PrismaIngestionClient, 'scanFailureQueueEntry' | '$queryRaw'>,
     private readonly metrics: MetricsRecorderPort,
-    private readonly ids: IdGenerator,
-  ) {}
+    // Retained for existing composition roots; each token is generated atomically by PostgreSQL.
+    ids: IdGenerator,
+  ) { void ids; }
 
   async enqueueRetry(command: RetryScanCommand): Promise<void> {
     await this.persist(command, 'RETRY_ENQUEUED', command.nextAttemptNumber);
@@ -57,30 +58,45 @@ export class PrismaScanFailureQueueAdapter implements ScanFailureQueuePort, Scan
     return runWithSystemDatabaseAccess(
       'cross-tenant scan retry queue claim',
       async () => {
-        const available = { OR: [{ claimedUntil: null }, { claimedUntil: { lte: params.now } }] } as const;
-        const pending = await this.prisma.scanFailureQueueEntry.findMany({
-          where: {
-            status: 'RETRY_ENQUEUED',
-            ...available,
-          },
-          orderBy: { createdAt: 'asc' },
-          take: params.limit,
-        });
+        const claimedUntil = new Date(params.now.getTime() + params.visibilityTimeoutSeconds * 1000);
+        type Claimed = PrismaScanFailureQueueEntryRecord & { readonly claimToken: string };
+        const records = await withPrismaWriteRetry(() => this.prisma.$queryRaw<readonly Claimed[]>`
+          WITH eligible AS (
+            SELECT "id" FROM public."scan_failure_queue_entries"
+            WHERE "status" = 'RETRY_ENQUEUED'
+              AND ("claimed_until" IS NULL OR "claimed_until" <= ${params.now})
+            ORDER BY "created_at", "id"
+            LIMIT ${params.limit}
+            FOR UPDATE SKIP LOCKED
+          )
+          UPDATE public."scan_failure_queue_entries" AS entry
+          SET "claim_token" = gen_random_uuid(), "claimed_until" = ${claimedUntil}
+          FROM eligible WHERE entry."id" = eligible."id"
+          RETURNING entry."id", entry."tenant_id" AS "tenantId", entry."workspace_id" AS "workspaceId",
+            entry."scan_job_id" AS "scanJobId", entry."interest_id" AS "interestId",
+            entry."source_binding_id" AS "sourceBindingId", entry."scan_policy_id" AS "scanPolicyId",
+            entry."provider_key" AS "providerKey", entry."source_query" AS "sourceQuery",
+            entry."correlation_id" AS "correlationId", entry."causation_id" AS "causationId",
+            entry."attempt_number" AS "attemptNumber", entry."retry_budget" AS "retryBudget",
+            entry."next_attempt_number" AS "nextAttemptNumber", entry."failure_reason" AS "failureReason",
+            entry."status", entry."claim_token" AS "claimToken", entry."claimed_until" AS "claimedUntil",
+            entry."created_at" AS "createdAt"
+        `);
         const deliveries: ScanRetryDelivery[] = [];
-        for (const record of pending) {
-          const claimToken = this.ids.generate();
-          const claimed = await withPrismaWriteRetry(() => this.prisma.scanFailureQueueEntry.updateMany({
-            where: { id: record.id, tenantId: record.tenantId, workspaceId: record.workspaceId,
-              status: 'RETRY_ENQUEUED', ...available },
-            data: { claimToken, claimedUntil: new Date(params.now.getTime() + params.visibilityTimeoutSeconds * 1000) },
-          }));
-          if (claimed.count === 0) continue;
-          deliveries.push(prismaScanRetryDelivery({
-            prisma: this.prisma, record, claimToken,
-            visibilityTimeoutSeconds: params.visibilityTimeoutSeconds,
-            settled: () => this.recordBacklogMetric(
-              tenantId(record.tenantId), workspaceId(record.workspaceId), 'scan-retry', 'RETRY_ENQUEUED'),
-          }));
+        for (const record of [...records].sort((left, right) =>
+          left.createdAt.getTime() - right.createdAt.getTime() || left.id.localeCompare(right.id))) {
+          try {
+            deliveries.push(prismaScanRetryDelivery({
+              prisma: this.prisma, record, claimToken: record.claimToken,
+              visibilityTimeoutSeconds: params.visibilityTimeoutSeconds,
+              settled: () => this.recordBacklogMetric(
+                tenantId(record.tenantId), workspaceId(record.workspaceId), 'scan-retry', 'RETRY_ENQUEUED'),
+            }));
+          } catch {
+            // Keep a malformed entry claimed until expiry; do not expose its payload or drop healthy siblings.
+            this.metrics.incrementCounter({ name: 'scan_retry_claim_decode_failures_total',
+              labels: { queue: 'scan-retry' } });
+          }
         }
         return deliveries;
       },

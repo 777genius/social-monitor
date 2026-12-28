@@ -137,6 +137,7 @@ export type PrismaSourceCandidateMemoryClient = {
 };
 
 export type PrismaIngestionClient = {
+  $queryRaw<T>(query: TemplateStringsArray, ...values: unknown[]): Promise<T>;
   readonly sourceItem: {
     findMany?(args: {
       readonly where: {
