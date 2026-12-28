@@ -88,6 +88,15 @@ SOURCE_FENCE_FULL_SCHEMA=1 SOURCE_FENCE_PRISMA_NODE="$(command -v node)" \
   python3 -B -m unittest discover -s ops/deploy/provider-isolation -p 'test_postgres_fence_prototype.py' -v
 ```
 
+The full-schema experiment also applies the candidate migration to a separate
+synthetic database and checks policy-only and job admission locks, independent
+progress and denial after revocation. It reconstructs a subset of tenant
+policies after Prisma `db push`; it is not the full ordered migration chain or
+a production privilege test. PostgreSQL 17 passed this scenario locally before
+the Prisma subprocess was moved behind the Linux cgroup keeper; the contained
+version still needs Linux CI verification. Full-schema runs require Linux,
+cgroup v2 and the keeper's noninteractive privilege setup.
+
 The same test applies a restrictive policy to the real `source_items` schema.
 Two bindings then attempt the same provider/item identity, whose unique key
 does not include the binding. The second binding cannot read the first row;

@@ -3,13 +3,16 @@ import os
 from pathlib import Path
 import pwd
 import shutil
+import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unittest
 from urllib.parse import quote
+from source_containment import ContainmentCustody, TerminationState, run_contained
 
 try:
     import psycopg2
@@ -32,6 +35,8 @@ class PostgresFencePrototype(unittest.TestCase):
     def setUpClass(cls):
         if psycopg2 is None or os.geteuid() == 0:
             raise RuntimeError('enabled PostgreSQL test requires psycopg2 and an unprivileged OS user')
+        if FULL_SCHEMA and sys.platform != 'linux':
+            raise RuntimeError('full-schema test requires Linux cgroup v2 containment')
         tools = {name: shutil.which(name) for name in ('initdb', 'pg_ctl')}
         if any(value is None for value in tools.values()):
             raise RuntimeError('enabled PostgreSQL test requires PostgreSQL server binaries')
@@ -41,11 +46,20 @@ class PostgresFencePrototype(unittest.TestCase):
         cls.data = cls.root / 'data'
         cls.user = pwd.getpwuid(os.geteuid()).pw_name
         cls.started = False
+        cls.start_attempted = False
+        cls.cleaning = False
+        cls.custody = ContainmentCustody()
+        cls.termination = TerminationState()
+        cls.old_signals = {}
+        if FULL_SCHEMA:
+            for sig in (signal.SIGTERM, signal.SIGINT):
+                cls.old_signals[sig] = signal.signal(sig, cls.termination.handle)
         try:
             with socket.socket() as sock:
                 sock.bind(('127.0.0.1', 0))
                 cls.port = sock.getsockname()[1]
             cls.run_tool('initdb', '-D', str(cls.data), '--auth=trust', '--encoding=UTF8', '--no-locale')
+            cls.start_attempted = True
             cls.run_tool('pg_ctl', '-D', str(cls.data), '-l', str(cls.root / 'postgres.log'),
                          '-o', f'-h 127.0.0.1 -p {cls.port} -k {cls.root}', 'start')
             cls.started = True
@@ -67,8 +81,7 @@ class PostgresFencePrototype(unittest.TestCase):
                     raise RuntimeError('full schema test requires SOURCE_FENCE_PRISMA_NODE and installed dependencies')
                 env = os.environ.copy()
                 env['DATABASE_URL'] = f'postgresql://{quote(cls.user)}@127.0.0.1:{cls.port}/test_source_fence'
-                subprocess.run([node, str(prisma), 'db', 'push'], cwd=REPO, env=env,
-                               check=True, capture_output=True, text=True, timeout=90)
+                cls.run_prisma(node, env)
             db = cls.connect(cls.user)
             try:
                 with db.cursor() as cur:
@@ -81,21 +94,46 @@ class PostgresFencePrototype(unittest.TestCase):
             finally:
                 db.close()
         except BaseException:
-            cls.cleanup_cluster()
+            try:
+                cls.cleanup_cluster()
+            finally:
+                cls.restore_signals()
             raise
 
     @classmethod
     def run_tool(cls, name, *args):
+        if not cls.cleaning:
+            cls.termination.check()
         subprocess.run([cls.tools[name], *args], check=True, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.PIPE, text=True, timeout=30)
+                       stderr=subprocess.PIPE, text=True, timeout=30,
+                       start_new_session=name == 'pg_ctl' and args[-1] == 'start')
+        if not cls.cleaning:
+            cls.termination.check()
+
+    @classmethod
+    def run_prisma(cls, node, env):
+        cls.termination.check()
+        run_contained([node, '--experimental-strip-types',
+                       'ops/deploy/provider-isolation/run-contained-test.mts', 'prisma-push'],
+                      cwd=REPO, env=env, timeout=120, custody=cls.custody, termination=cls.termination)
+
+    @classmethod
+    def restore_signals(cls):
+        for sig, handler in cls.old_signals.items():
+            signal.signal(sig, handler)
 
     @classmethod
     def connect(cls, user, dbname='test_source_fence'):
         return psycopg2.connect(host='127.0.0.1', port=cls.port, dbname=dbname, user=user,
-                                connect_timeout=5)
+                                connect_timeout=5, options='-c statement_timeout=20000')
 
     @classmethod
     def cleanup_cluster(cls):
+        cls.cleaning = True
+        if cls.custody.unproven or (cls.start_attempted and not cls.started):
+            cls.tmp._finalizer.detach()
+            print(f'Synthetic PostgreSQL containment or startup unconfirmed; retained {cls.root}')
+            return
         try:
             if cls.started:
                 cls.run_tool('pg_ctl', '-D', str(cls.data), '-m', 'immediate', 'stop')
@@ -107,7 +145,22 @@ class PostgresFencePrototype(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        cls.cleanup_cluster()
+        try:
+            cls.cleanup_cluster()
+        finally:
+            cls.restore_signals()
+        cls.termination.check()
+
+    def setUp(self):
+        self.termination.check()
+
+    def tearDown(self):
+        self.termination.check()
+
+    @unittest.skipUnless(FULL_SCHEMA, 'set SOURCE_FENCE_FULL_SCHEMA=1 for the candidate migration case')
+    def test_z_candidate_job_and_policy_admissions_are_source_scoped(self):
+        from candidate_scan_rls_check import check_candidate_scan_rls
+        check_candidate_scan_rls(self)
 
     def test_revocation_waits_for_only_its_own_transactions(self):
         admin, a, b, stale = (self.connect(user) for user in
@@ -505,7 +558,7 @@ class PostgresFencePrototype(unittest.TestCase):
             a.rollback()
             a.autocommit = True
             with b.cursor() as cur:
-                cur.execute('RESET statement_timeout')
+                cur.execute("SET statement_timeout='20s'")
         from materializer_experiment_checks import check_materialization
         check_materialization(self, admin, a, b, HERE)
         from scan_cursor_experiment_checks import check_scan_cursor

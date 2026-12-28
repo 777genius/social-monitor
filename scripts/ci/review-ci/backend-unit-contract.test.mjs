@@ -70,6 +70,7 @@ for (const [regression, mutate] of [
     ['missing PG18 major verification', '[[ "$pg18_version" =~'],
     ['missing source-isolation race', 'ops/deploy/provider-isolation/run-source-isolation-e2e.py'],
     ['missing source containment tests', 'npm run check:provider-isolation-ledger'],
+    ['missing actual candidate migration race', 'SOURCE_FENCE_FULL_SCHEMA=1'],
   ].map(([label, fragment]) => [label, (w) => {
     const step = prerequisites(w);
     assert.ok(step.run.includes(fragment), `missing mutation target: ${fragment}`);

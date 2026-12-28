@@ -104,7 +104,7 @@ const nativePg18 = [
   "sudo env DEBIAN_FRONTEND=noninteractive timeout 300 apt-get -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=2 install --yes --no-install-recommends postgresql-common",
   "# Install executables only: do not create or start a package-managed cluster.",
   "printf 'create_main_cluster = false\\n' | sudo tee /etc/postgresql-common/createcluster.conf > /dev/null",
-  "sudo env DEBIAN_FRONTEND=noninteractive timeout 300 apt-get -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=2 install --yes --no-install-recommends postgresql-18 postgresql-client-18",
+  "sudo env DEBIAN_FRONTEND=noninteractive timeout 300 apt-get -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=2 install --yes --no-install-recommends postgresql-18 postgresql-client-18 python3-psycopg2",
   "for pg18_tool in initdb pg_ctl postgres psql; do",
   "  pg18_executable=\"/usr/lib/postgresql/18/bin/$pg18_tool\"",
   "  test -x \"$pg18_executable\"",
@@ -115,6 +115,7 @@ const nativePg18 = [
   "# One shard runs the source-isolation race on its own disposable cluster.",
   `if [ "${shard}" = 1 ]; then`,
   "  SOURCE_CONTAINMENT_CGROUP_TEST=1 npm run check:provider-isolation-ledger",
+  "  SOURCE_FENCE_FULL_SCHEMA=1 SOURCE_FENCE_PRISMA_NODE=\"$(command -v node)\" PATH=\"/usr/lib/postgresql/18/bin:$PATH\" timeout 600 /usr/bin/python3 -B -m unittest discover -s ops/deploy/provider-isolation -p 'test_postgres_fence_prototype.py'",
   "  PATH=\"/usr/lib/postgresql/18/bin:$PATH\" timeout 600 python3 -B ops/deploy/provider-isolation/run-source-isolation-e2e.py",
   "fi",
 ].join('\n');

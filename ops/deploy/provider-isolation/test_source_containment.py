@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from source_containment import ContainmentCustody, ContainmentUnproven, TerminationState, run_contained
 
@@ -86,6 +86,24 @@ class ContainmentReceiptTests(unittest.TestCase):
         with patch.object(runner.subprocess, 'run', side_effect=subprocess.TimeoutExpired('synthetic', 1)):
             with self.assertRaisesRegex(RuntimeError, 'retained'):
                 runner.stop_test_cluster('synthetic-pg-ctl', '/synthetic-data', {}, '/synthetic-root')
+
+    def test_unconfirmed_prototype_start_or_containment_retains_cluster(self):
+        from test_postgres_fence_prototype import PostgresFencePrototype
+        for pending_start in (False, True):
+            with self.subTest(pending_start=pending_start):
+                class SyntheticPrototype(PostgresFencePrototype):
+                    pass
+                SyntheticPrototype.tmp = Mock()
+                SyntheticPrototype.root = Path('/synthetic-root')
+                SyntheticPrototype.started = False
+                SyntheticPrototype.start_attempted = pending_start
+                SyntheticPrototype.custody = ContainmentCustody()
+                SyntheticPrototype.custody.unproven = not pending_start
+                with patch.object(SyntheticPrototype, 'run_tool') as run:
+                    SyntheticPrototype.cleanup_cluster()
+                SyntheticPrototype.tmp._finalizer.detach.assert_called_once()
+                SyntheticPrototype.tmp.cleanup.assert_not_called()
+                run.assert_not_called()
 
     def test_sigterm_waits_for_wrapper_receipt_before_cleanup(self):
         with tempfile.TemporaryDirectory(prefix='TEST-source-custody-signal-') as root:
