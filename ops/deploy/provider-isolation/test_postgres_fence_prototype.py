@@ -506,6 +506,8 @@ class PostgresFencePrototype(unittest.TestCase):
             a.autocommit = True
             with b.cursor() as cur:
                 cur.execute('RESET statement_timeout')
+        from materializer_experiment_checks import check_materialization
+        check_materialization(self, admin, a, b, HERE)
 
 
 if __name__ == '__main__':

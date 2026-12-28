@@ -95,12 +95,32 @@ duplicate means this shape does **not** meet the no-source-blocking contract.
 The alternative staged inbox keys observations by binding and has no canonical
 foreign key or cross-binding uniqueness. With source A's same-item transaction
 still open, source B commits its own observation and retains it when A rolls
-back. This only proves isolated durable staging; no materializer, cursor
-protocol, feed projection, retention, migration, complete write authorization
+back. This only proves isolated durable staging; no production materializer,
+cursor protocol, feed projection, retention, migration, complete write authorization
 or recovery is implemented. Staging success must not be reported as published
 coverage or authorize cursor advancement before the missing durable protocol is
 proven. Both SQL functions use a test-cluster superuser owner and are unsuitable
 for production deployment.
+
+`postgres-materializer-prototype.sql` adds a **test-only** materialization
+transaction using the actual Prisma `source_items` and `feed_items` schema. It
+locks one staged row, creates or reuses synthetic canonical and feed identities,
+and records that stage's projected revision in the same transaction. A
+conflicting canonical row produces bounded `deferred`, leaving that source's
+stage pending while a separate staged item is processed. The tests roll back a
+transaction after projection, inject a feed insert failure, retry, and verify
+idempotency and that a later source can still be projected. The result named
+`projected_in_transaction` is not evidence of commit; only a successful caller
+commit makes those changes durable.
+
+This remains an experiment, not an implemented end-to-end solution. A
+permanently locked shared identity can still defer that particular item. The
+stage overwrites older versions, uses synthetic identity, metadata and dedupe
+rules, cannot process newer revisions after a prior projection, and does not
+handle a complete scan, cursor, outbox, read-model provenance, observation
+retention, service isolation or production credentials. The single synthetic
+materializer role and superuser-owned function are not an acceptable rollout
+authorization model. No installed runtime uses this SQL.
 
 This uses `prisma db push`, not the migration history or deployed grants; it
 recreates the relevant tenant policy on one table, not every production policy.
@@ -109,7 +129,7 @@ this experiment. A production cutover would need to prove scoped roles cannot
 assume that authority, and ensure old shared writers cannot overlap the new
 writers. This test passed on a disposable PostgreSQL 17 cluster.
 
-This only validates a mechanism for one artificial table. Production currently
+These checks cover only a subset of the actual schema. Production currently
 has tenant RLS, shared deduplication keys, triggers and multiple related write
 tables. Adding permissive policies beside existing policies can silently widen
 access, and mapping rows by source alone cannot solve cross-binding deduplication.
