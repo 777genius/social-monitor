@@ -6,7 +6,7 @@ import { tenantId, workspaceId } from '@social-monitor/shared-kernel';
 
 import { ArticleContentSourceItemEnrichmentAdapter } from '../../apps/ingestion-worker/src/article-content-enrichment.module';
 import { IngestionWorkerModule } from '../../apps/ingestion-worker/src/ingestion-worker.module';
-import { INGESTION_FEED_PROJECTION, INGESTION_SCAN_LEASE } from '../../apps/ingestion-worker/src/ingestion-worker-provider-tokens';
+import { INGESTION_FEED_PROJECTION, INGESTION_SCAN_LEASE, INGESTION_WORKER_PRISMA_CLIENT } from '../../apps/ingestion-worker/src/ingestion-worker-provider-tokens';
 import { InMemoryFeedItemReadRepository } from '../../libs/feed/adapters/persistence/in-memory-feed-item-read.repository';
 import { InMemoryScanAttemptRepository } from '../../libs/ingestion/adapters/persistence/in-memory-scan-attempt.repository';
 import { InMemoryScanCursorRepository } from '../../libs/ingestion/adapters/persistence/in-memory-scan-cursor.repository';
@@ -17,6 +17,8 @@ import { SourceFetchError, noopSourceItemEnrichment, type FeedProjectionPort, ty
 import { runWithTenantDatabaseAccess } from '@social-monitor/platform-persistence';
 import { deterministicTestUuid } from './support/deterministic-test-uuid';
 import { checkSourceAdmissionTenantRls } from './support/source-admission-rls-check';
+import { checkCandidateMemoryRefreshRace } from './support/candidate-memory-refresh-race';
+import type { PrismaSourceCandidateMemoryClient } from '../../libs/ingestion/adapters/persistence/prisma/prisma-ingestion-client';
 
 class OneUnavailableSource implements SourceFetcherPort {
   constructor(private readonly unavailable = 'source-unavailable') {}
@@ -275,6 +277,8 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       const stillHeld = await client.query('SELECT source_binding_id FROM source_scan_admissions WHERE tenant_id=$1 AND source_binding_id=$2',
         [tenant, healthyBinding]);
       expect(stillHeld.rows).toEqual([{ source_binding_id: healthyBinding }]);
+      await checkCandidateMemoryRefreshRace(client, moduleRef.get<PrismaSourceCandidateMemoryClient>(INGESTION_WORKER_PRISMA_CLIENT),
+        { tenant, workspace, interest, binding: healthyBinding, otherBinding: laterBinding });
       await checkSourceAdmissionTenantRls(client, databaseUrl!);
       const restarted = await Test.createTestingModule({ imports: [IngestionWorkerModule] })
         .overrideProvider(RegistrySourceFetcherAdapter).useValue(new OneUnavailableSource(failedBinding))
