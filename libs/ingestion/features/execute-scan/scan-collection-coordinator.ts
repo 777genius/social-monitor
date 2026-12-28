@@ -85,6 +85,8 @@ export async function collectAndProjectScan(
         interestQuery: command.interestQuerySnapshot ?? command.sourceQuery.query,
         sourceQueryMode: command.sourceQuery.mode, sourceQuery: command.sourceQuery.query }),
       fetchEvidence: summarizeStagedFetch(fetched, existingCursor?.cursor !== undefined),
+      cursorWindow: { ...(existingCursor?.cursor === undefined ? {} : { baseCursor: existingCursor.cursor }),
+        ...(fetched.nextCursor === undefined ? {} : { nextCursor: fetched.nextCursor }) },
     });
   }
   const { sanitizedFetchedItems, liveArticleFetchUrls } =

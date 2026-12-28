@@ -1,14 +1,15 @@
 import { withPrismaWriteRetry } from '@social-monitor/platform-persistence';
 import type { IdGenerator } from '@social-monitor/shared-kernel';
 
-import type { SourceObservationInboxEntry, SourceObservationInboxPort, StageSourceObservationsCommand } from '../../../ports';
+import type { SourceObservationInboxEntry, SourceObservationInboxPort, StageSourceObservationsCommand,
+  StagedCursorBinding, StagedCursorProtectorPort } from '../../../ports';
 import { observationBatchDigest, stableObservationJson } from './source-observation-batch-integrity';
 import { validateStagedFetchEvidence } from '../../../features/execute-scan/staged-fetch-evidence';
 
 type InboxKey = Pick<StageSourceObservationsCommand, 'tenantId' | 'workspaceId' | 'sourceBindingId' | 'scanJobId' | 'providerKey'>;
 type InboxRow = InboxKey & { readonly id: string; readonly externalId: string; readonly observedAt: Date;
   readonly payload: SourceObservationInboxEntry };
-type BatchRow = InboxKey & { readonly id: string; readonly observedAt: Date; readonly itemCount: number; readonly payloadDigest: string; readonly projectionContextDigest: string | null; readonly fetchEvidence?: unknown; readonly sealed?: boolean };
+type BatchRow = InboxKey & { readonly id: string; readonly observedAt: Date; readonly itemCount: number; readonly payloadDigest: string; readonly projectionContextDigest: string | null; readonly fetchEvidence?: unknown; readonly cursorEnvelope?: unknown; readonly sealed?: boolean };
 type InboxTransaction = { readonly sourceObservationBatch: {
   createMany(args: { readonly data: readonly BatchRow[]; readonly skipDuplicates: true }): Promise<{ readonly count: number }>;
   findMany(args: { readonly where: InboxKey }): Promise<readonly BatchRow[]>;
@@ -23,7 +24,8 @@ type InboxClient = { $transaction<T>(operation: (transaction: InboxTransaction) 
 
 /** Atomically persist one sanitized batch. Not a projection or cursor commit. */
 export class PrismaSourceObservationInbox implements SourceObservationInboxPort {
-  constructor(private readonly prisma: unknown, private readonly ids: IdGenerator) {}
+  constructor(private readonly prisma: unknown, private readonly ids: IdGenerator,
+    private readonly cursorProtector?: StagedCursorProtectorPort) {}
 
   async stage(command: StageSourceObservationsCommand): Promise<void> {
     if (!command.sourceBindingId.trim() || !command.scanJobId.trim() || !command.providerKey.trim() ||
@@ -44,9 +46,16 @@ export class PrismaSourceObservationInbox implements SourceObservationInboxPort 
     const rows: InboxRow[] = [...byId].map(([externalId, payload]) => ({ ...key, id: this.ids.generate(),
       externalId, observedAt: command.observedAt, payload }));
     const payloadDigest = observationBatchDigest([...byId.entries()]);
+    let cursorBinding: StagedCursorBinding | undefined;
+    if (command.cursorWindow !== undefined) {
+      if (fetchEvidence === null || this.cursorProtector === undefined) throw new Error('Staged cursor protection unavailable');
+      cursorBinding = { ...key, observedAt: command.observedAt, payloadDigest,
+        projectionContextDigest: command.projectionContextDigest ?? null, fetchEvidence };
+    }
+    const cursorEnvelope = cursorBinding === undefined ? undefined : this.cursorProtector!.seal(cursorBinding, command.cursorWindow!);
     const batch: BatchRow = { ...key, id: this.ids.generate(), observedAt: command.observedAt,
       itemCount: byId.size, payloadDigest, projectionContextDigest: command.projectionContextDigest ?? null,
-      ...(fetchEvidence === null ? {} : { fetchEvidence }) };
+      ...(fetchEvidence === null ? {} : { fetchEvidence }), ...(cursorEnvelope === undefined ? {} : { cursorEnvelope }) };
     await withPrismaWriteRetry(() => client.$transaction!(async (transaction) => {
       const created = await transaction.sourceObservationBatch.createMany({ data: [batch], skipDuplicates: true });
       const batches = await transaction.sourceObservationBatch.findMany({ where: key });
@@ -55,6 +64,16 @@ export class PrismaSourceObservationInbox implements SourceObservationInboxPort 
           stableObservationJson(batches[0]!.fetchEvidence ?? null) !== stableObservationJson(batch.fetchEvidence ?? null) ||
           batches[0]!.observedAt.getTime() !== batch.observedAt.getTime()) {
         throw new Error('Conflicting source observation batch replay');
+      }
+      const storedEnvelope = batches[0]!.cursorEnvelope ?? null;
+      if (cursorBinding === undefined) {
+        if (storedEnvelope !== null) throw new Error('Conflicting staged cursor replay');
+      } else {
+        if (storedEnvelope === null) throw new Error('Staged cursor envelope unavailable');
+        const recovered = this.cursorProtector!.open(cursorBinding, storedEnvelope);
+        if (recovered.baseCursor !== command.cursorWindow!.baseCursor || recovered.nextCursor !== command.cursorWindow!.nextCursor) {
+          throw new Error('Conflicting staged cursor replay');
+        }
       }
       if (created.count === 0 && batches[0]!.sealed !== true) throw new Error('Unsealed source observation batch');
       if (created.count === 1 && rows.length > 0) {

@@ -120,11 +120,15 @@ Nest workers and exercises two bindings observing the same item and a separate
 staging failure. This shadow capture does not replace shared projection or
 establish isolation there. The batch now records only allowlisted fetch counts,
 provider completeness flags, partial/rate-limit signals, conversation-unit
-count and cursor-presence flags. It does not store cursor values, warning text or
-provider payloads. Missing, contradictory or malformed telemetry stays marked
-absent or invalid; a provider's completeness flag is still only a report, not
-proof that the entire scan can be committed. Conversation bodies, stable retry
-identity and live article credentials are not captured. An unwired experimental projector now
+count and cursor-presence flags; warning text and provider payloads are excluded.
+An optional AES-GCM cursor envelope stores base and next cursors encrypted and
+binds them to the source, attempt, observation digest, context and evidence.
+The test-only worker injects a synthetic key; absent keys fail closed, and a
+reader can recover the cursor without advancing it. No production key custody,
+rotation procedure, retention/offboarding or restore protocol exists, and the
+source process remains trusted not to bypass the adapter. Missing, contradictory
+or malformed telemetry stays marked absent or invalid; a provider's completeness flag is still only a report, not
+proof that the entire scan can be committed. Conversation bodies, stable retry identity and live article credentials are not captured. An unwired experimental projector now
 reuses the actual source-item and feed adapters within one database transaction
 for one verified staged post. A local lock timeout lets a conflicting item fail
 without blocking a different item; a disposable PostgreSQL E2E checks rollback

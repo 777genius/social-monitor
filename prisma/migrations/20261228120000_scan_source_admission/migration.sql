@@ -366,6 +366,21 @@ CREATE TABLE "source_observation_batches" (
   "payload_digest" TEXT NOT NULL CHECK ("payload_digest" ~ '^[0-9a-f]{64}$'),
   "projection_context_digest" TEXT CHECK ("projection_context_digest" ~ '^[0-9a-f]{64}$'),
   "fetch_evidence" JSONB CHECK ("fetch_evidence" IS NULL OR jsonb_typeof("fetch_evidence")='object'),
+  "cursor_envelope" JSONB CHECK ("cursor_envelope" IS NULL OR (
+    "fetch_evidence" IS NOT NULL AND jsonb_typeof("cursor_envelope")='object'
+    AND octet_length("cursor_envelope"::text) <= 1100000
+    AND "cursor_envelope" ?& ARRAY['schemaVersion','algorithm','keyId','nonce','ciphertext','tag']
+    AND ("cursor_envelope" - ARRAY['schemaVersion','algorithm','keyId','nonce','ciphertext','tag'])='{}'::jsonb
+    AND jsonb_typeof("cursor_envelope"->'schemaVersion')='number' AND "cursor_envelope"->>'schemaVersion'='1'
+    AND "cursor_envelope"->>'algorithm'='aes-256-gcm'
+    AND jsonb_typeof("cursor_envelope"->'algorithm')='string' AND jsonb_typeof("cursor_envelope"->'keyId')='string'
+    AND jsonb_typeof("cursor_envelope"->'nonce')='string' AND jsonb_typeof("cursor_envelope"->'tag')='string'
+    AND jsonb_typeof("cursor_envelope"->'ciphertext')='string'
+    AND "cursor_envelope"->>'keyId' ~ '^[A-Za-z0-9._-]{1,64}$'
+    AND "cursor_envelope"->>'nonce' ~ '^[A-Za-z0-9_-]{16}$'
+    AND "cursor_envelope"->>'tag' ~ '^[A-Za-z0-9_-]{22}$'
+    AND "cursor_envelope"->>'ciphertext' ~ '^[A-Za-z0-9_-]+$'
+  )),
   "binding_epoch" UUID NOT NULL DEFAULT gen_random_uuid(),
   "catalog_epoch" UUID NOT NULL DEFAULT gen_random_uuid(),
   "profile_epoch" UUID NOT NULL DEFAULT gen_random_uuid(),
@@ -434,10 +449,10 @@ BEGIN
     IF NEW.sealed THEN RAISE EXCEPTION 'batch must start unsealed' USING ERRCODE='23514'; END IF;
   ELSIF OLD.sealed OR NOT NEW.sealed OR
       (NEW.id,NEW.tenant_id,NEW.workspace_id,NEW.source_binding_id,NEW.scan_job_id,NEW.provider_key,
-       NEW.observed_at,NEW.item_count,NEW.payload_digest,NEW.projection_context_digest,NEW.fetch_evidence,NEW.binding_epoch,NEW.catalog_epoch,NEW.profile_epoch,NEW.created_at)
+       NEW.observed_at,NEW.item_count,NEW.payload_digest,NEW.projection_context_digest,NEW.fetch_evidence,NEW.cursor_envelope,NEW.binding_epoch,NEW.catalog_epoch,NEW.profile_epoch,NEW.created_at)
       IS DISTINCT FROM
       (OLD.id,OLD.tenant_id,OLD.workspace_id,OLD.source_binding_id,OLD.scan_job_id,OLD.provider_key,
-       OLD.observed_at,OLD.item_count,OLD.payload_digest,OLD.projection_context_digest,OLD.fetch_evidence,OLD.binding_epoch,OLD.catalog_epoch,OLD.profile_epoch,OLD.created_at) THEN
+       OLD.observed_at,OLD.item_count,OLD.payload_digest,OLD.projection_context_digest,OLD.fetch_evidence,OLD.cursor_envelope,OLD.binding_epoch,OLD.catalog_epoch,OLD.profile_epoch,OLD.created_at) THEN
     RAISE EXCEPTION 'only sealing an unchanged batch is permitted' USING ERRCODE='23514';
   ELSIF current_setting('transaction_isolation') <> 'read committed' THEN
     RAISE EXCEPTION 'batch sealing requires read committed isolation' USING ERRCODE='23514';

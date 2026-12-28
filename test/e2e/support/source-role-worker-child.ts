@@ -10,6 +10,8 @@ import { stageSourceObservations } from '../../../libs/ingestion/features/execut
 import { ArticleContentSourceItemEnrichmentAdapter } from '../../../apps/ingestion-worker/src/article-content-enrichment.module';
 import { IngestionWorkerModule } from '../../../apps/ingestion-worker/src/ingestion-worker.module';
 import { ExperimentalStagedItemProjector } from '../../../apps/ingestion-worker/src/adapters/feed/experimental-staged-item-projector';
+import { ExperimentalStagedCursorReader } from '../../../apps/ingestion-worker/src/adapters/feed/experimental-staged-cursor-reader';
+import { AesGcmStagedCursorProtector } from '../../../libs/ingestion/adapters/security/aes-gcm-staged-cursor-protector';
 import { ExperimentalStagedProjectionProgress } from '../../../apps/ingestion-worker/src/adapters/feed/experimental-staged-projection-progress';
 import { INGESTION_EXPERIMENTAL_SOURCE_OBSERVATION_INBOX, INGESTION_FEED_PROJECTION, INGESTION_WORKER_PRISMA_CLIENT } from '../../../apps/ingestion-worker/src/ingestion-worker-provider-tokens';
 import { RegistrySourceFetcherAdapter } from '../../../libs/ingestion/adapters/source/registry-source-fetcher.adapter';
@@ -80,9 +82,11 @@ const run = async (): Promise<void> => {
       } } : {}) };
   } };
   let activePrisma: unknown;
+  // Deliberately synthetic key, used only by this verified disposable cluster.
+  const cursorProtector = new AesGcmStagedCursorProtector('fixture-v1', new Map([['fixture-v1', Buffer.alloc(32, 7)]]));
   const inbox: SourceObservationInboxPort | null = fixture.mode !== 'stage-run' ? null : {
     stage: async (command) => {
-      await new PrismaSourceObservationInbox(activePrisma, new CryptoIdGenerator()).stage(command);
+      await new PrismaSourceObservationInbox(activePrisma, new CryptoIdGenerator(), cursorProtector).stage(command);
       process.send!({ kind: 'worker-staged' });
       await new Promise<void>((resolve) => {
         process.on('message', (message: unknown) => { if (message === 'resume') resolve(); });
@@ -114,7 +118,9 @@ const run = async (): Promise<void> => {
         const result = await runWithTenantDatabaseAccess(scope, () =>
           new ExperimentalStagedItemProjector(activePrisma, new CryptoIdGenerator()).project(command));
         const after = await runWithTenantDatabaseAccess(scope, () => new ExperimentalStagedProjectionProgress(activePrisma).check(command));
-        process.send!({ kind: 'projected-stage', feedItemId: result.feedItemId, before, after });
+        const cursor = await runWithTenantDatabaseAccess(scope, () => new ExperimentalStagedCursorReader(activePrisma, cursorProtector).read(command));
+        process.send!({ kind: 'projected-stage', feedItemId: result.feedItemId, before, after,
+          cursorRecovered: cursor.baseCursor === 'synthetic-cursor' && cursor.nextCursor === 'synthetic-cursor' });
       } catch (error) {
         process.send!({ kind: 'project-stage-failed', lockTimeout: error instanceof Error && /lock timeout|55P03/i.test(error.message) });
       }

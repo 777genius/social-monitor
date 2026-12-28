@@ -20,5 +20,6 @@ export const stageSourceObservations = async (
     observedAt: command.observedAt,
     ...(command.projectionContextDigest === undefined ? {} : { projectionContextDigest: command.projectionContextDigest }),
     ...(command.fetchEvidence === undefined ? {} : { fetchEvidence: command.fetchEvidence }),
+    ...(command.cursorWindow === undefined ? {} : { cursorWindow: command.cursorWindow }),
     observations });
 };

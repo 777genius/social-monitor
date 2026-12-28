@@ -1,5 +1,6 @@
 import type { JsonObject, TenantId, WorkspaceId } from '@social-monitor/shared-kernel';
 import type { SourcePaginationStopReason } from './source-fetcher.port';
+import type { StagedCursorWindow } from './staged-cursor-protector.port';
 
 /** A sanitized observation only; storing it does not mean feed projection or scan completion. */
 export type SourceObservationInboxEntry = {
@@ -37,6 +38,8 @@ export type StageSourceObservationsCommand = {
   /** Absent when the original context cannot safely be bound for replay. */
   readonly projectionContextDigest?: string;
   readonly fetchEvidence?: StagedFetchEvidence;
+  /** Ephemeral input; a durable adapter must encrypt it or reject the write. */
+  readonly cursorWindow?: StagedCursorWindow;
   readonly observations: readonly SourceObservationInboxEntry[];
 };
 
