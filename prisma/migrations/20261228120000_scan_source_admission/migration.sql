@@ -149,4 +149,43 @@ CREATE POLICY "source_scope" ON "scan_failure_queue_entries" AS RESTRICTIVE
   WITH CHECK (EXISTS (SELECT 1 FROM "source_scan_admissions" a
     WHERE a."tenant_id"="scan_failure_queue_entries"."tenant_id" AND a."workspace_id"="scan_failure_queue_entries"."workspace_id"
       AND a."source_binding_id"="scan_failure_queue_entries"."source_binding_id" AND a."scan_job_id"="scan_failure_queue_entries"."scan_job_id"));
+-- Candidate memory belongs to the binding. The owner exception exists solely
+-- for tightly controlled SECURITY DEFINER maintenance and trusted migrations;
+-- scoped worker roles must never inherit or SET ROLE to the schema owner.
+ALTER TABLE "source_candidate_memory" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "source_candidate_memory" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "maintenance_owner_access" ON "source_candidate_memory"
+  TO "social_monitor_public_schema_owner" USING (true) WITH CHECK (true);
+CREATE POLICY "source_scope" ON "source_candidate_memory" AS RESTRICTIVE
+  USING (current_user='social_monitor_public_schema_owner' OR EXISTS (
+    SELECT 1 FROM "source_scan_admissions" a WHERE a."tenant_id"="source_candidate_memory"."tenant_id"
+      AND a."workspace_id"="source_candidate_memory"."workspace_id"
+      AND a."source_binding_id"="source_candidate_memory"."source_binding_id"))
+  WITH CHECK (current_user='social_monitor_public_schema_owner' OR EXISTS (
+    SELECT 1 FROM "source_scan_admissions" a WHERE a."tenant_id"="source_candidate_memory"."tenant_id"
+      AND a."workspace_id"="source_candidate_memory"."workspace_id"
+      AND a."source_binding_id"="source_candidate_memory"."source_binding_id"));
+
+-- No source role receives EXECUTE. A separately provisioned maintenance
+-- principal may only remove bounded expired rows and cannot read payloads.
+-- SKIP LOCKED ensures an in-flight refresh does not block maintenance or get
+-- deleted by this transaction. The scheduler/grant are not implemented yet.
+CREATE FUNCTION public."purge_expired_source_candidate_memory"(p_before timestamptz, p_limit integer)
+RETURNS integer LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE deleted integer;
+BEGIN
+  IF p_before IS NULL OR p_before>clock_timestamp() OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 500 THEN
+    RAISE EXCEPTION 'invalid candidate memory purge bounds' USING ERRCODE='22023';
+  END IF;
+  WITH victims AS (
+    SELECT c.id FROM public.source_candidate_memory c WHERE c.expires_at<=p_before
+      ORDER BY c.expires_at,c.id FOR UPDATE SKIP LOCKED LIMIT p_limit
+  )
+  DELETE FROM public.source_candidate_memory c USING victims v
+    WHERE c.id=v.id AND c.expires_at<=p_before;
+  GET DIAGNOSTICS deleted=ROW_COUNT;
+  RETURN deleted;
+END;
+$$;
+REVOKE ALL ON FUNCTION public."purge_expired_source_candidate_memory"(timestamptz,integer) FROM PUBLIC;
 COMMIT;

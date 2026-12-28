@@ -187,13 +187,21 @@ a second A job is refused and B writes its feed item and cursor. It then kills
 A after a feed projection committed but before its cursor advances: A's durable
 admission remains, a repeat A is refused, and B completes another scan. The test
 uses broad table grants but adds restrictive policies to cursor checkpoints,
-scan attempts and failure-queue rows in addition to admission and job leases.
-A's role cannot read or alter B's cursor or attempt, nor forge B's attempt or
-failure row. Revoking A's role also denies its previously opened connection
+scan attempts, failure-queue rows and candidate memory in addition to admission
+and job leases. A's role cannot read or alter B's cursor, attempt or candidate
+memory, nor forge B's attempt or failure row. Revoking A's role also denies its previously opened connection
 access to A's guarded workflow rows. These checks do not fence source, feed or
 other tables, establish cgroup/watchdog closure, or reconcile A's admission.
 The restrictive policies also deny unscoped API and retry-queue roles; separate
-least-privilege authorities are not implemented. The tests apply the new
+least-privilege authorities are not implemented. The candidate-memory policy
+prevents a worker from clearing other bindings' expired records; a separate
+SECURITY DEFINER function can delete bounded expired rows without reading their
+payloads, skipping locks. The test verifies that a separately granted synthetic
+maintenance role cannot read the table, that worker roles cannot invoke the
+function or assume the schema owner, and that in-flight renewals and unexpired
+records survive cleanup. The maintenance principal, scheduling, production
+owner-membership and SECURITY DEFINER privilege audit are not implemented; the
+policy must not be deployed without them. The tests apply the new
 migration and selected existing tenant policy functions, not the complete
 migration history or production grants. Run the opt-in worker E2E with Node 24,
 PostgreSQL 17 tools on `PATH`, and repository dependencies installed:

@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
+import { checkCandidateRetentionIsolation } from './source-candidate-retention-check';
 
 type Source = { binding: string; policy: string; role: 'source_worker_fixture_a' | 'source_worker_fixture_b' };
 type Fixture = { tenant: string; workspace: string; interest: string; a: Source; b: Source };
@@ -66,6 +67,15 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     const cursors = await admin.query('SELECT source_binding_id FROM cursor_checkpoints '
       + 'WHERE tenant_id=$1 AND source_binding_id IN ($2,$3)', [fixture.tenant, fixture.a.binding, fixture.b.binding]);
     expect(cursors.rows).toEqual([{ source_binding_id: fixture.b.binding }]);
+    const memoryA = randomUUID(), memoryB = randomUUID(), memoryFuture = randomUUID(), memoryRefreshed = randomUUID();
+    for (const [id, binding, expiry] of [[memoryA, fixture.a.binding, -3600],
+      [memoryB, fixture.b.binding, -3600], [memoryFuture, fixture.b.binding, 3600],
+      [memoryRefreshed, fixture.a.binding, -3600]]) {
+      await admin.query('INSERT INTO source_candidate_memory(id,tenant_id,workspace_id,interest_id,source_binding_id,provider_key,'
+        + 'provider_item_id,scope_fingerprint,fingerprint,policy_version,decision,reason_code,expires_at,first_seen_at,last_seen_at,updated_at) '
+        + "VALUES ($1,$2,$3,$4,$5,'synthetic',$1::uuid::text,'fixture','fixture','fixture','processed','already_processed',"
+        + "now()+($6::int * interval '1 second'),now(),now(),now())", [id, fixture.tenant, fixture.workspace, fixture.interest, binding, expiry]);
+    }
     // A's role still has its admission. Check actual RLS against B's rows in
     // the same workspace, including a forged insert using A's live job id.
     const scopedUrl = new URL(databaseUrl);
@@ -76,6 +86,16 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
       await scoped.query('BEGIN');
       await scoped.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",
         [fixture.tenant, fixture.workspace]);
+      expect((await scoped.query('SELECT id FROM source_candidate_memory WHERE id=$1', [memoryA])).rows).toEqual([{ id: memoryA }]);
+      expect((await scoped.query('SELECT id FROM source_candidate_memory WHERE id=$1', [memoryB])).rows).toEqual([]);
+      expect((await scoped.query('DELETE FROM source_candidate_memory WHERE id=$1', [memoryB])).rowCount).toBe(0);
+      await scoped.query('SAVEPOINT forbidden_owner');
+      await expect(scoped.query('SET LOCAL ROLE social_monitor_public_schema_owner')).rejects.toMatchObject({ code: '42501' });
+      await scoped.query('ROLLBACK TO SAVEPOINT forbidden_owner');
+      await scoped.query('SAVEPOINT forbidden_purge');
+      await expect(scoped.query('SELECT public.purge_expired_source_candidate_memory(now(),1)'))
+        .rejects.toMatchObject({ code: '42501' });
+      await scoped.query('ROLLBACK TO SAVEPOINT forbidden_purge');
       expect((await scoped.query('SELECT id FROM cursor_checkpoints WHERE tenant_id=$1 AND source_binding_id=$2',
         [fixture.tenant, fixture.b.binding])).rows).toEqual([]);
       expect((await scoped.query("UPDATE cursor_checkpoints SET cursor_payload='{}' WHERE tenant_id=$1 AND source_binding_id=$2",
@@ -96,6 +116,7 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
       await scoped.query('ROLLBACK TO SAVEPOINT forged_failure');
       await scoped.query('ROLLBACK');
     } finally { await scoped.end(); }
+    await checkCandidateRetentionIsolation(admin, databaseUrl, { locked: memoryA, expired: memoryB, future: memoryFuture, refreshed: memoryRefreshed });
     a.child.send('resume');
     expect(await a.receive()).toEqual({ kind: 'succeeded', fetched: 1, projected: 1 });
     expect(await a.exited).toBe(0);
