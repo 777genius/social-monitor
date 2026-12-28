@@ -27,6 +27,29 @@ export async function checkScanJobAdmissionIsolation(admin: Client, databaseUrl:
       await client.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",
         [fixture.tenant, fixture.workspace]);
     };
+    // Exercise the policy path before reading any job: its own write must
+    // retain admission authority and must not be movable to another binding.
+    await begin(a); aOpen = true;
+    expect((await a.query('UPDATE scan_policies SET freshness_seconds=freshness_seconds WHERE id=$1 RETURNING id',
+      [fixture.a.policy])).rows).toEqual([{ id: fixture.a.policy }]);
+    await a.query('SAVEPOINT wrong_binding');
+    await expect(a.query('UPDATE scan_policies SET source_binding_id=$1 WHERE id=$2', [fixture.b.binding, fixture.a.policy]))
+      .rejects.toMatchObject({ code: '42501' });
+    await a.query('ROLLBACK TO SAVEPOINT wrong_binding');
+    const revokePid = (await revoker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+    pending = revoker.query('DELETE FROM source_scan_admissions WHERE id=$1', [aAdmission])
+      .then((result) => result.rowCount === 1 ? 'deleted' as const : 'failed' as const, () => 'failed' as const);
+    await waitForLock(admin, revokePid);
+    await begin(b); bOpen = true;
+    const independentPolicy = b.query('UPDATE scan_policies SET freshness_seconds=freshness_seconds WHERE id=$1 RETURNING id', [fixture.b.policy]);
+    const policyDeadline = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Independent policy write stalled')), 4_000); });
+    expect((await Promise.race([independentPolicy, policyDeadline])).rows).toEqual([{ id: fixture.b.policy }]);
+    clearTimeout(timer); timer = undefined;
+    await b.query('COMMIT'); bOpen = false;
+    await a.query('COMMIT'); aOpen = false;
+    expect(await pending).toBe('deleted'); pending = undefined;
+    await admin.query('INSERT INTO source_scan_admissions(id,tenant_id,workspace_id,source_binding_id,provider_key,scan_job_id,acquired_at) '
+      + "VALUES ($1,$2,$3,$4,'fake-source',$5,now())", [aAdmission, fixture.tenant, fixture.workspace, fixture.a.binding, aJob]);
     await begin(a); aOpen = true;
     expect((await a.query('SELECT id FROM scan_jobs WHERE id=$1', [aJob])).rows).toEqual([{ id: aJob }]);
     expect((await a.query('SELECT id FROM scan_jobs WHERE id=$1', [bJob])).rows).toEqual([]);
@@ -43,7 +66,6 @@ export async function checkScanJobAdmissionIsolation(admin: Client, databaseUrl:
     [randomUUID(), fixture.tenant, fixture.workspace, fixture.a.binding, fixture.a.policy, `synthetic-${randomUUID()}`]))
       .rejects.toMatchObject({ code: '42501' });
     await a.query('ROLLBACK TO SAVEPOINT other_job');
-    const revokePid = (await revoker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
     pending = revoker.query('DELETE FROM source_scan_admissions WHERE id=$1', [aAdmission])
       .then((result) => result.rowCount === 1 ? 'deleted' as const : 'failed' as const, () => 'failed' as const);
     await waitForLock(admin, revokePid);
