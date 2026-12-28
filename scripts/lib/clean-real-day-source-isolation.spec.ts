@@ -7,7 +7,7 @@ import { AcquisitionDatabaseFixture } from "./clean-real-day-engagement.spec-sup
 import { executeCleanRealDayProviderAcquisition, type CleanRealDaySourceBindingTarget } from "./clean-real-day-provider-acquisition";
 import type { GitHubTrendingDurableSnapshotReader } from "./github-trending-durable-snapshot-reuse";
 
-it("records one provider failure and persists a later source through the scheduled collection composition", async () => {
+it.each(["hacker-news", "reddit"] as const)("records a source failure and persists a later %s source", async (healthyProvider) => {
   const db = new AcquisitionDatabaseFixture();
   const now = new Date("2026-09-04T12:00:00.000Z");
   const scope = { tenantId: "11111111-1111-4111-8111-111111111111",
@@ -16,7 +16,7 @@ it("records one provider failure and persists a later source through the schedul
   const failed: CleanRealDaySourceBindingTarget = { ...scope, providerKey: "reddit",
     sourceBindingId: "44444444-4444-4444-8444-444444444444", scanPolicyId: "55555555-5555-4555-8555-555555555555",
     config: { mode: "search", limit: 1 }, sourceQuery: { mode: "search", query: "synthetic" } };
-  const healthy: CleanRealDaySourceBindingTarget = { ...failed, providerKey: "hacker-news",
+  const healthy: CleanRealDaySourceBindingTarget = { ...failed, providerKey: healthyProvider,
     sourceBindingId: "66666666-6666-4666-8666-666666666666", scanPolicyId: "77777777-7777-4777-8777-777777777777" };
   jest.spyOn(SystemClock.prototype, "now").mockReturnValue(now);
   jest.spyOn(HttpReadabilityArticleContentExtractor.prototype, "extract")
@@ -36,8 +36,8 @@ it("records one provider failure and persists a later source through the schedul
       targetWindowEndedAt: new Date("2026-09-05T00:00:00Z"), runStartedAt: now, waitForXReadiness: false });
     expect(fetch.mock.calls[0]?.[0].sourceBindingId).toBe(failed.sourceBindingId);
     expect(fetch.mock.calls.map(([command]) => command.sourceBindingId)).toContain(healthy.sourceBindingId);
-    expect(results.find((result) => result.providerKey === "reddit")?.status).toBe("failed");
-    expect(results.find((result) => result.providerKey === "hacker-news")?.status).toBe("succeeded");
+    expect(results[0]).toMatchObject({ providerKey: "reddit", status: "failed" });
+    expect(results[1]).toMatchObject({ providerKey: healthyProvider, status: "succeeded" });
     expect(db.rows("sourceItem")).toEqual([expect.objectContaining({ sourceBindingId: healthy.sourceBindingId })]);
     expect(db.rows("scanAttempt")).toEqual(expect.arrayContaining([
       expect.objectContaining({ sourceBindingId: failed.sourceBindingId, status: "FAILED" }),
@@ -45,7 +45,7 @@ it("records one provider failure and persists a later source through the schedul
     ]));
     expect(db.rows("feedItem")).toHaveLength(1);
     expect(db.rows("cursorCheckpoint")).toEqual([expect.objectContaining({ sourceBindingId: healthy.sourceBindingId,
-      providerKey: "hacker-news", cursorPayload: { cursor: "synthetic-hn-cursor" } })]);
+      providerKey: healthyProvider, cursorPayload: { cursor: "synthetic-hn-cursor" } })]);
     expect(db.rows("sourceScanAdmission")).toEqual([expect.objectContaining({ sourceBindingId: failed.sourceBindingId })]);
   } finally {
     jest.restoreAllMocks();
