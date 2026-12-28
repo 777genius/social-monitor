@@ -10,6 +10,8 @@ import observation_admission_race_check as observation
 
 DB = 'test_observation_api'
 AT = '2026-01-01T00:00:00Z'
+NEXT_ADMISSION = '60000000-0000-4000-8000-000000000001'
+NEXT_JOB = '60000000-0000-4000-8000-000000000002'
 
 
 def call(cur, operation, binding, job, admission, provider='fake-source', count=1):
@@ -21,7 +23,7 @@ def call(cur, operation, binding, job, admission, provider='fake-source', count=
 
 def check(case):
     bootstrap = case.connect(case.user, 'postgres'); bootstrap.autocommit = True
-    admin = a = b = revoke = sealer = None
+    admin = a = b = revoke = sealer = successor = None
     roles = []; created = False
     try:
         with bootstrap.cursor() as cur:
@@ -39,16 +41,22 @@ def check(case):
             cur.execute(f'SET ROLE {f.OWNER}')
             cur.execute((Path(__file__).parent / 'observation_api_prototype.sql').read_text())
             cur.execute('RESET ROLE')
-            for role in (f.OLD, f.OTHER):
+            for role, binding, job, admission in ((f.OLD, f.A, f.JOB_A, f.ADMISSION_A),
+                                                   (f.OTHER, f.B, f.JOB_B, f.ADMISSION_B),
+                                                   (f.ROTATED, f.A, NEXT_JOB, NEXT_ADMISSION)):
+                cur.execute("INSERT INTO test_observation_attempts(role_oid,role_name,admission_id,tenant_id,workspace_id,binding_id,job_id,provider_key) SELECT oid,rolname,%s,%s,%s,%s,%s,'fake-source' FROM pg_roles WHERE rolname=%s",
+                            (admission, f.TENANT, f.WORKSPACE, binding, job, role))
                 cur.execute(f'REVOKE ALL ON source_observation_inbox,source_observation_batches FROM {role}')
                 for signature in ('batch(uuid,uuid,uuid,uuid,text,uuid,uuid,timestamptz,int,text)', 'item(uuid,uuid,uuid,uuid,text,uuid,uuid,text,timestamptz,jsonb)', 'seal(uuid,uuid,uuid,uuid,text,uuid)'):
                     cur.execute(f'GRANT EXECUTE ON FUNCTION public.test_observation_{signature} TO {role}')
         a = case.connect(f.OLD, DB); b = case.connect(f.OTHER, DB); revoke = case.connect(case.user, DB)
         sealer = case.connect(f.OTHER, DB)
+        successor = case.connect(f.ROTATED, DB)
         _run(case, admin, a, b, revoke, sealer)
+        _replacement(case, admin, a, successor)
     finally:
         failures = []
-        for conn in (a, b, revoke, sealer, admin):
+        for conn in (a, b, revoke, sealer, successor, admin):
             if conn is not None:
                 try: conn.close()
                 except BaseException as exc: failures.append(exc)
@@ -66,9 +74,16 @@ def check(case):
 
 
 def _run(case, admin, a, b, revoke, sealer):
+    with admin.cursor() as cur:
+        for statement in ('UPDATE test_observation_attempts SET job_id=job_id',
+                          'DELETE FROM test_observation_attempts', 'TRUNCATE test_observation_attempts'):
+            with case.assertRaises(psycopg2.errors.CheckViolation): cur.execute(statement)
     f._scope(a)
     with a.cursor() as cur:
         cur.execute("SET LOCAL statement_timeout='3s'; SET LOCAL lock_timeout='2s'")
+        cur.execute('SAVEPOINT denied')
+        with case.assertRaises(psycopg2.errors.InsufficientPrivilege): cur.execute('SELECT * FROM test_observation_attempts')
+        cur.execute('ROLLBACK TO SAVEPOINT denied')
         for op in ('batch', 'item'):
             cur.execute('SAVEPOINT denied')
             with case.assertRaises(psycopg2.errors.InsufficientPrivilege):
@@ -195,3 +210,49 @@ def _race_seal(case, admin, inserter, sealer):
         except BaseException:
             type(case).custody.unproven = True
             raise
+
+
+def _replacement(case, admin, old, successor):
+    with admin.cursor() as cur:
+        cur.execute("INSERT INTO source_scan_admissions(id,tenant_id,workspace_id,source_binding_id,provider_key,scan_job_id,acquired_at) VALUES (%s,%s,%s,%s,'fake-source',%s,now())", (f.ADMISSION_A, f.TENANT, f.WORKSPACE, f.A, f.JOB_A))
+        # Replace admission atomically but leave old scope active momentarily:
+        # this isolates the per-attempt check from source-scope retirement.
+        cur.execute('BEGIN')
+        try:
+            cur.execute('DELETE FROM source_scan_admissions WHERE id=%s', (f.ADMISSION_A,))
+            case.assertEqual(cur.rowcount, 1)
+            cur.execute("INSERT INTO source_scan_admissions(id,tenant_id,workspace_id,source_binding_id,provider_key,scan_job_id,acquired_at) VALUES (%s,%s,%s,%s,'fake-source',%s,now())", (NEXT_ADMISSION, f.TENANT, f.WORKSPACE, f.A, NEXT_JOB))
+            cur.execute('COMMIT')
+        except BaseException:
+            cur.execute('ROLLBACK')
+            raise
+    f._scope(old)
+    with old.cursor() as cur:
+        # Knowing the successor's exact admission and job is insufficient.
+        for op in ('batch', 'item', 'seal'):
+            cur.execute('SAVEPOINT denied')
+            with case.assertRaises(psycopg2.errors.InsufficientPrivilege): call(cur, op, f.A, NEXT_JOB, NEXT_ADMISSION)
+            cur.execute('ROLLBACK TO SAVEPOINT denied')
+    old.rollback()
+    with admin.cursor() as cur:
+        cur.execute('BEGIN')
+        try:
+            cur.execute('UPDATE source_scan_role_scopes SET active=false WHERE role_name=%s', (f.OLD,))
+            case.assertEqual(cur.rowcount, 1)
+            f._role(cur, f.ROTATED, f.A)
+            cur.execute('COMMIT')
+        except BaseException:
+            cur.execute('ROLLBACK')
+            raise
+    f._scope(successor)
+    with successor.cursor() as cur:
+        cur.execute("SET LOCAL statement_timeout='3s'; SET LOCAL lock_timeout='2s'")
+        for op in ('batch', 'item', 'seal'): call(cur, op, f.A, NEXT_JOB, NEXT_ADMISSION)
+    successor.commit()
+    f._scope(old)
+    with old.cursor() as cur:
+        for op in ('batch', 'item', 'seal'):
+            cur.execute('SAVEPOINT denied')
+            with case.assertRaises(psycopg2.errors.InsufficientPrivilege): call(cur, op, f.A, NEXT_JOB, NEXT_ADMISSION)
+            cur.execute('ROLLBACK TO SAVEPOINT denied')
+    old.rollback()

@@ -102,9 +102,11 @@ it is not a successful isolation test. Inbox insertion already locks the batch
 in a BEFORE trigger, so blindly adding an admission lock to its RLS check can
 invert lock order. A separate disposable SQL API experiment takes the admission
 lock before batch operations and denies direct source DML; its tests cover
-revocation and seal races. It uses a broad synthetic owner and caller-supplied
-admission ID, and provides neither production authority nor per-attempt
-credentials. This change is not a complete workflow fence. Admission rows cannot be updated in place, so a
+revocation and seal races. The experiment also binds each synthetic LOGIN to
+one immutable admission and job; an old live session cannot borrow its
+successor's known ID. It uses a broad synthetic owner and does not implement
+production provisioning, credential delivery or fencing of other write paths.
+This change is not a complete workflow fence. Admission rows cannot be updated in place, so a
 column-level UPDATE grant needed for row locking cannot rewrite their identity;
 the candidate also rejects table truncation;
 deletion and recreation still require per-attempt authority to be safe.
