@@ -166,8 +166,10 @@ describe("quality gate lifecycle and Telegram native inventory", () => {
     "scripts/lib/clean-real-day-provider-initialization.spec.ts",
     "scripts/lib/provider-collection-observability.spec.ts",
     "libs/ingestion/interfaces/source/source-provider-registry.providers.spec.ts",
+    "libs/ingestion/adapters/source/circuit-breaker-source-fetcher.adapter.spec.ts",
     "test/e2e/provider-initialization-isolation.e2e-spec.ts",
     "test/e2e/provider-nest-initialization.e2e-spec.ts",
+    "test/e2e/provider-circuit-isolation.e2e-spec.ts",
   ])("rejects missing provider isolation test %s", (testPath) => {
     const command = packageScripts["check:provider-initialization-isolation"].replace(` ${testPath}`, "");
     expect(checkLifecycleInventory({ ...packageScripts, "check:provider-initialization-isolation": command }))
