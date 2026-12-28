@@ -3,6 +3,8 @@ import { SystemClock, tenantId, workspaceId } from '@social-monitor/shared-kerne
 import { IngestionWorkerModule } from '../../apps/ingestion-worker/src/ingestion-worker.module';
 import { InMemoryScanAttemptRepository } from '../../libs/ingestion/adapters/persistence/in-memory-scan-attempt.repository';
 import { InMemorySourceItemRepository } from '../../libs/ingestion/adapters/persistence/in-memory-source-item.repository';
+import { InMemoryScanCursorRepository } from '../../libs/ingestion/adapters/persistence/in-memory-scan-cursor.repository';
+import { InMemoryFeedItemReadRepository } from '../../libs/feed/adapters/persistence/in-memory-feed-item-read.repository';
 import { RegistrySourceFetcherAdapter } from '../../libs/ingestion/adapters/source/registry-source-fetcher.adapter';
 import { ExecuteScanCommandHandler } from '../../libs/ingestion/interfaces/queue/execute-scan-command.handler';
 import { useProviderInitializationTestEnvironment } from './support/provider-initialization-test-env';
@@ -40,6 +42,12 @@ it('starts the worker and ingests a later source when Reddit initialization fail
     expect((await attempts.findByScanJob({ ...scope, scanJobId: 'job-healthy-hn' }))?.toSnapshot())
       .toMatchObject({ status: 'succeeded', inserted: 1, projected: 1 });
     expect(sourceItems.all()).toHaveLength(1);
+    const cursors = moduleRef.get(InMemoryScanCursorRepository);
+    expect(await cursors.findBySourceBinding({ ...scope, sourceBindingId: 'failed-reddit' })).toBeNull();
+    expect(await cursors.findBySourceBinding({ ...scope, sourceBindingId: 'healthy-hn' }))
+      .toMatchObject({ cursor: 'synthetic-next' });
+    const feed = moduleRef.get(InMemoryFeedItemReadRepository);
+    expect((await feed.list({ ...scope, interestId: 'interest-fixture', limit: 10 })).items).toHaveLength(1);
     expect(network).not.toHaveBeenCalled();
   } finally {
     try { await moduleRef?.close(); } finally {
