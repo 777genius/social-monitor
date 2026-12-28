@@ -18,6 +18,7 @@ import {
 } from "@social-monitor/ingestion/domain";
 
 import type { PrismaFeedClient } from "./prisma-feed-client";
+import { lockFeedScanAdmission } from "./feed-scan-admission-fence";
 import { feedItemFromPrisma } from "./prisma-feed-records";
 import { feedSignalBaselineSampleFromItem } from "../../../domain";
 import { feedDedupeKeyForItem } from "../feed-dedupe-key";
@@ -53,6 +54,9 @@ export class PrismaFeedProjectionAdapter implements FeedProjectionPort {
       providerKey: command.providerKey,
       items: command.sourceItems.map((item) => item.toSnapshot()),
     });
+    if (command.scan !== undefined && this.transaction() === undefined) {
+      throw new Error("Scan feed projection requires a database transaction");
+    }
     const plans = command.sourceItems.map((sourceItem) => {
       const snapshot = sourceItem.toSnapshot();
       assertFeedProjectionSourceItemBinding(command, snapshot);
@@ -78,6 +82,9 @@ export class PrismaFeedProjectionAdapter implements FeedProjectionPort {
     const execute = () =>
       withPrismaWriteRetry(() =>
         this.inSerializableTransaction(async (transaction) => {
+          if (command.scan !== undefined && !await lockFeedScanAdmission(transaction, command)) {
+            throw new Error("Scan feed admission unavailable");
+          }
           const projectedItems: ProjectedFeedItemRef[] = [];
           for (const plan of plans) {
             const existingFeedItem = await transaction.feedItem.findFirst({

@@ -6,7 +6,7 @@ import { tenantId, workspaceId } from '@social-monitor/shared-kernel';
 
 import { ArticleContentSourceItemEnrichmentAdapter } from '../../apps/ingestion-worker/src/article-content-enrichment.module';
 import { IngestionWorkerModule } from '../../apps/ingestion-worker/src/ingestion-worker.module';
-import { INGESTION_FEED_PROJECTION, INGESTION_SCAN_CURSOR_REPOSITORY, INGESTION_SCAN_FAILURE_QUEUE, INGESTION_SCAN_LEASE, INGESTION_WORKER_PRISMA_CLIENT } from '../../apps/ingestion-worker/src/ingestion-worker-provider-tokens';
+import { INGESTION_FEED_PROJECTION, INGESTION_SCAN_CURSOR_REPOSITORY, INGESTION_SCAN_FAILURE_QUEUE, INGESTION_SCAN_LEASE, INGESTION_SOURCE_ENGAGEMENT_PROJECTION, INGESTION_WORKER_PRISMA_CLIENT } from '../../apps/ingestion-worker/src/ingestion-worker-provider-tokens';
 import { InMemoryFeedItemReadRepository } from '../../libs/feed/adapters/persistence/in-memory-feed-item-read.repository';
 import { InMemoryScanAttemptRepository } from '../../libs/ingestion/adapters/persistence/in-memory-scan-attempt.repository';
 import { InMemoryScanCursorRepository } from '../../libs/ingestion/adapters/persistence/in-memory-scan-cursor.repository';
@@ -24,7 +24,9 @@ import { checkExpiredRetryLock } from './support/retry-expired-lock-isolation';
 import { checkRetryPreflightIsolation } from './support/retry-preflight-isolation';
 import { checkCursorAdmissionIsolation } from './support/cursor-admission-isolation';
 import { checkSourceAdmissionArticle } from './support/source-admission-article-isolation';
-import type { ScanCursorRepositoryPort, ScanFailureQueuePort, ScanRetryQueuePort } from '../../libs/ingestion/ports';
+import { checkFeedAdmissionIsolation } from './support/feed-admission-isolation';
+import { checkEngagementAdmissionIsolation } from './support/engagement-admission-isolation';
+import type { ScanCursorRepositoryPort, ScanFailureQueuePort, ScanRetryQueuePort, SourceEngagementProjectionPort } from '../../libs/ingestion/ports';
 import { checkScopedWorkerProcesses } from './support/source-role-worker-race';
 import type { PrismaIngestionClient, PrismaSourceCandidateMemoryClient } from '../../libs/ingestion/adapters/persistence/prisma/prisma-ingestion-client';
 
@@ -305,6 +307,13 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
         { tenant, workspace, a: healthyBinding, b: cursorBinding });
       await checkSourceAdmissionArticle(client, moduleRef.get<PrismaIngestionClient>(INGESTION_WORKER_PRISMA_CLIENT),
         moduleRef.get<ScanLeasePort>(INGESTION_SCAN_LEASE), { tenant, workspace, a: healthyBinding, b: cursorBinding });
+      await checkFeedAdmissionIsolation(client, moduleRef.get<PrismaIngestionClient>(INGESTION_WORKER_PRISMA_CLIENT),
+        moduleRef.get<ScanLeasePort>(INGESTION_SCAN_LEASE), moduleRef.get<FeedProjectionPort>(INGESTION_FEED_PROJECTION),
+        { tenant, workspace, interest, a: healthyBinding, b: cursorBinding });
+      await checkEngagementAdmissionIsolation(client, moduleRef.get<PrismaIngestionClient>(INGESTION_WORKER_PRISMA_CLIENT),
+        moduleRef.get<ScanLeasePort>(INGESTION_SCAN_LEASE), moduleRef.get<FeedProjectionPort>(INGESTION_FEED_PROJECTION),
+        moduleRef.get<SourceEngagementProjectionPort>(INGESTION_SOURCE_ENGAGEMENT_PROJECTION),
+        { tenant, workspace, interest, a: healthyBinding, b: cursorBinding });
       // If the ordinary job lease disappears, release must roll back rather
       // than silently delete the still-authoritative source admission.
       const sourceScope = { tenantId: tenantId(tenant), workspaceId: workspaceId(workspace) };
@@ -355,5 +364,5 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       }
       await client.end();
     }
-  }, 85_000);
+  }, 105_000);
 });

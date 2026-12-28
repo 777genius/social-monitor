@@ -159,6 +159,7 @@ export async function collectAndProjectScan(
           },
         },
         sourceItems: sourceItemsForFullProjection,
+        scan: { scanJobId: lease.scanJobId, admissionId: lease.sourceAdmissionId },
       });
   if (sourceItemsForFullProjection.length > 0 || (fetched.conversationUnits?.length ?? 0) > 0) {
     const conversationResult = await deps.conversationProjection.project({
@@ -206,6 +207,7 @@ export async function collectAndProjectScan(
       workspaceId: command.workspaceId,
       sourceBindingId: sourceBinding.sourceBindingId,
       scanJobId: command.scanJobId,
+      scan: { scanJobId: lease.scanJobId, admissionId: lease.sourceAdmissionId },
       providerKey: sourceBinding.providerKey,
       observedAt: projectionObservedAt,
       samples: engagementSamples,

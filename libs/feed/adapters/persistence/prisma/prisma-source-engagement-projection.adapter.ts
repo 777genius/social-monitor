@@ -2,6 +2,7 @@ import {
   feedSignalBaselineSampleFromItem,
 } from "@social-monitor/feed/domain";
 import { feedItemFromPrisma } from "@social-monitor/feed/adapters/persistence/prisma/prisma-feed-records";
+import { lockFeedScanAdmission } from "./feed-scan-admission-fence";
 import type {
   PrismaSourceEngagementClient,
   PrismaSourceEngagementTransactionClient,
@@ -57,6 +58,9 @@ export class PrismaSourceEngagementProjectionAdapter
   async project(
     command: ProjectSourceEngagementCommand,
   ): Promise<ProjectSourceEngagementResult> {
+    if (command.scan !== undefined && command.scan.scanJobId !== command.scanJobId) {
+      throw new Error("Scan engagement job mismatch");
+    }
     if (command.samples.length === 0) {
       return {
         ...emptyResult(),
@@ -72,6 +76,9 @@ export class PrismaSourceEngagementProjectionAdapter
       const chunkResult = await withPrismaWriteRetry(() =>
         this.prisma.$transaction(
           async (transaction) => {
+            if (command.scan !== undefined && !await lockFeedScanAdmission(transaction, command)) {
+              throw new Error("Scan engagement admission unavailable");
+            }
             let current = emptyResult();
             for (const sample of samples) {
               current = addResults(
@@ -115,6 +122,9 @@ export class PrismaSourceEngagementProjectionAdapter
       const purged = await withPrismaWriteRetry(() =>
         this.prisma.$transaction(
           async (prisma) => {
+            if (command.scan !== undefined && !await lockFeedScanAdmission(prisma, command)) {
+              throw new Error("Scan engagement admission unavailable");
+            }
             // Observations and their daily rollups are committed atomically in
             // projectSample, so an aged observation has verified rollup coverage.
             const observations =

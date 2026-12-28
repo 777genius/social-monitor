@@ -236,6 +236,23 @@ identities and the feed can still be updated across bindings or block one
 another; this guard does not isolate those writes, fence old processes, supply
 recovery, or make the candidate migration deployable.
 
+## Scan feed admission
+
+A worker scan passes its source admission to feed projection. The Prisma
+adapter locks that admission in the same transaction as feed and baseline
+writes, and fails closed if it is missing or mismatched. In a disposable
+PostgreSQL test, a blocked A admission does not prevent B's independent feed
+write; after revocation A cannot write. A separate scoped worker is paused
+between source persistence and feed projection, then rejected after its
+admission is removed while B completes. Tagged engagement projection also locks
+the admission in each metrics chunk and its separate retention transaction. A
+disposable PostgreSQL test checks that B updates its metrics while A's admission
+is blocked, and A cannot update after revocation. Untagged writers,
+conversations and other metadata paths remain outside this guard. Shared feed
+and canonical source identities can still block or modify each other; retention
+can affect the whole workspace even under a valid source admission. Physical
+fencing, reconciliation, production roles and rollout remain open.
+
 ## Retry claim acquisition and renewal
 
 Retry acquisition uses one atomic `FOR UPDATE SKIP LOCKED` statement, with a

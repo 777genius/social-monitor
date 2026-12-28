@@ -9,7 +9,7 @@ import type { StagedProjectionProgress } from '../../../apps/ingestion-worker/sr
 
 type Source = { binding: string; policy: string; role: 'source_worker_fixture_a' | 'source_worker_fixture_b' };
 type Fixture = { tenant: string; workspace: string; interest: string; a: Source; b: Source };
-type Message = { kind: 'held' | 'cursor-held' | 'projected-and-held' | 'rejected' | 'succeeded' | 'staged' | 'empty-staged' | 'read-staged' | 'worker-staged' | 'projected-stage' | 'project-stage-failed' | 'progress' | 'progress-failed'; leaseHeld?: boolean; fetched?: number; projected?: number; mismatchRejected?: boolean; subsetRejected?: boolean; supersetRejected?: boolean; contextRejected?: boolean; evidenceRejected?: boolean; changedRejected?: boolean; verifiedCount?: number; feedItemId?: string; lockTimeout?: boolean; before?: StagedProjectionProgress; after?: StagedProjectionProgress; progress?: StagedProjectionProgress; cursorRecovered?: boolean };
+type Message = { kind: 'held' | 'cursor-held' | 'projection-held' | 'projected-and-held' | 'rejected' | 'succeeded' | 'staged' | 'empty-staged' | 'read-staged' | 'worker-staged' | 'projected-stage' | 'project-stage-failed' | 'progress' | 'progress-failed'; leaseHeld?: boolean; fetched?: number; projected?: number; mismatchRejected?: boolean; subsetRejected?: boolean; supersetRejected?: boolean; contextRejected?: boolean; evidenceRejected?: boolean; changedRejected?: boolean; verifiedCount?: number; feedItemId?: string; lockTimeout?: boolean; before?: StagedProjectionProgress; after?: StagedProjectionProgress; progress?: StagedProjectionProgress; cursorRecovered?: boolean };
 
 /** Caller has already established that admin is connected to its private synthetic cluster. */
 export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: string, fixture: Fixture): Promise<void> => {
@@ -43,7 +43,7 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     await admin.query('UPDATE source_scan_role_scopes SET active=true WHERE role_name=$1', [projector]);
   }
   const children: ChildProcess[] = [];
-  const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'hold-before-cursor' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' | 'project-conflict' | 'project-progress', existingJob?: string) => {
+  const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'hold-before-projection' | 'hold-before-cursor' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' | 'project-conflict' | 'project-progress', existingJob?: string) => {
     const job = existingJob ?? randomUUID();
     const child = spawn(process.execPath, ['-r', 'ts-node/register', '-r', 'tsconfig-paths/register',
       'test/e2e/support/source-role-worker-child.ts'], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], env: {
@@ -474,6 +474,25 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     expect((await admin.query('SELECT id FROM source_items WHERE tenant_id=$1 AND provider_key=$2 AND provider_item_id=$3',
       [fixture.tenant, 'fake-source', `synthetic-${beforeNative.job}`])).rows).toEqual([]);
     await admin.query('DELETE FROM scan_leases WHERE tenant_id=$1 AND scan_job_id=$2', [fixture.tenant, beforeNative.job]);
+
+    // Stop A after its source item is durable but before feed projection.
+    // Revocation must prevent A's feed write while B continues normally.
+    const beforeProjection = start(fixture.a, 'hold-before-projection');
+    expect(await beforeProjection.receive()).toEqual({ kind: 'projection-held' });
+    const savedSource = await admin.query('SELECT id FROM source_items WHERE tenant_id=$1 AND provider_key=$2 AND provider_item_id=$3',
+      [fixture.tenant, 'fake-source', `synthetic-${beforeProjection.job}`]);
+    expect(savedSource.rows).toHaveLength(1);
+    await admin.query('DELETE FROM source_scan_admissions WHERE tenant_id=$1 AND source_binding_id=$2 AND scan_job_id=$3',
+      [fixture.tenant, fixture.a.binding, beforeProjection.job]);
+    const otherDuringProjection = start(fixture.b, 'run');
+    expect(await otherDuringProjection.receive()).toMatchObject({ kind: 'succeeded', fetched: 1 });
+    expect(await otherDuringProjection.exited).toBe(0);
+    beforeProjection.child.send('resume');
+    expect(await beforeProjection.receive()).toEqual({ kind: 'rejected', leaseHeld: false });
+    expect(await beforeProjection.exited).toBe(0);
+    expect((await admin.query('SELECT id FROM feed_items WHERE tenant_id=$1 AND source_item_id=$2',
+      [fixture.tenant, savedSource.rows[0]!.id])).rows).toEqual([]);
+    await admin.query('DELETE FROM scan_leases WHERE tenant_id=$1 AND scan_job_id=$2', [fixture.tenant, beforeProjection.job]);
 
     // Simulate an unsafe revocation while a real scoped worker is paused at
     // cursor persistence. The old writer must not advance its checkpoint.

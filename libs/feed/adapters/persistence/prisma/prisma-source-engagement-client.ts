@@ -80,7 +80,7 @@ export type PrismaSourceEngagementDailyRollupRecord = {
 
 export type PrismaSourceEngagementTransactionClient =
   PrismaEngagementSourceItemClient &
-  Pick<PrismaFeedClient, "feedItem" | "feedSignalBaselineSample"> & {
+  Pick<PrismaFeedClient, "$queryRaw" | "feedItem" | "feedSignalBaselineSample"> & {
     readonly sourceItemEngagementSnapshot: {
       findUnique(args: {
         readonly where: {

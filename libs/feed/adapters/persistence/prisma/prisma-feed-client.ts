@@ -15,6 +15,7 @@ export type PrismaFeedSignalBaselineSampleRecord = {
 };
 
 export type PrismaFeedClient = {
+  readonly $queryRaw?: <Result>(query: TemplateStringsArray, ...values: readonly unknown[]) => Promise<Result>;
   readonly $executeRawUnsafe?: (query: string) => Promise<number>;
   readonly $queryRawUnsafe?: <Result>(
     query: string,
