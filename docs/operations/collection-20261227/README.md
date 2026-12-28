@@ -53,8 +53,9 @@ invocation started at 04:47 UTC on 2026-12-28, the first channel,
 `machinelearningresearchnews`, subsequently reported `COMPLETED_VALIDATED`,
 and its selected ticket reached `COMPLETED`. The service selected an older
 queued ticket; the tickets enqueued by the same invocation are not evidence of
-that outcome. At 05:00 UTC the second channel's native admission was still
-running, with no active or UNKNOWN coordinator tickets. The full service result
-and the second channel's outcome were not yet available. The candidate still
-has the shared-writer and UNKNOWN limitations above; CI and release qualification
-remain open.
+that outcome. By 05:05 UTC the second channel, `tldrtech`, had also reported
+`COMPLETED_VALIDATED` at the native layer; its selected coordinator ticket was
+`PARTIAL`, not `COMPLETED`. The service exited successfully and no active or
+UNKNOWN tickets remained. This does not establish full coverage for the partial
+channel. The candidate still has the shared-writer and UNKNOWN limitations
+above; CI and release qualification remain open.
