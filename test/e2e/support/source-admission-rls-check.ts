@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import type { Client } from 'pg';
 
 /** Called only after the enclosing test verifies the private cluster identity. */
-export const checkSourceAdmissionTenantRls = async (admin: Client, databaseUrl: string): Promise<void> => {
+export const checkSourceAdmissionTenantRls = async (admin: Client, databaseUrl: string, scope: { tenant: string; workspace: string; binding: string; catalog: string }): Promise<void> => {
   const migration = readFileSync('prisma/migrations/20260723153000_tenant_row_level_security/migration.sql', 'utf8');
   const start = migration.indexOf('CREATE OR REPLACE FUNCTION public.social_monitor_rls_system_access()');
   const end = migration.indexOf('DO $tenant_root_rls$');
@@ -23,17 +23,17 @@ export const checkSourceAdmissionTenantRls = async (admin: Client, databaseUrl: 
   }
   await admin.query('GRANT USAGE ON SCHEMA public TO source_admission_fixture');
   await admin.query('GRANT SELECT, INSERT, DELETE ON source_scan_admissions, scan_leases TO source_admission_fixture');
-  await admin.query('GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid) TO source_admission_fixture');
-  const fixture = { tenant: randomUUID(), workspace: randomUUID(), binding: randomUUID(),
+  await admin.query('GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid,text) TO source_admission_fixture');
+  const fixture = { tenant: scope.tenant, workspace: scope.workspace, binding: scope.binding, catalog: scope.catalog,
     otherBinding: randomUUID(), otherAdmission: randomUUID(), otherJob: randomUUID(),
     crossTenant: randomUUID(), crossWorkspace: randomUUID(), crossBinding: randomUUID(),
     crossAdmission: randomUUID(), crossJob: randomUUID() };
-  await admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id) '
-    + "SELECT oid::bigint,rolname,$1,$2,$3 FROM pg_roles WHERE rolname='source_admission_fixture'",
+  await admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key) '
+    + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source' FROM pg_roles WHERE rolname='source_admission_fixture'",
   [fixture.tenant, fixture.workspace, fixture.binding]);
   await admin.query("UPDATE source_scan_role_scopes SET active=true WHERE role_name='source_admission_fixture'");
-  await admin.query('INSERT INTO source_scan_admissions(id,tenant_id,workspace_id,source_binding_id,scan_job_id,acquired_at) '
-    + 'VALUES ($1,$2,$3,$4,$5,now()),($6,$7,$8,$9,$10,now())',
+  await admin.query('INSERT INTO source_scan_admissions(id,tenant_id,workspace_id,source_binding_id,scan_job_id,provider_key,acquired_at) '
+    + "VALUES ($1,$2,$3,$4,$5,'fake-source',now()),($6,$7,$8,$9,$10,'fake-source',now())",
   [fixture.otherAdmission, fixture.tenant, fixture.workspace, fixture.otherBinding, fixture.otherJob,
     fixture.crossAdmission, fixture.crossTenant, fixture.crossWorkspace, fixture.crossBinding, fixture.crossJob]);
   await admin.query('INSERT INTO scan_leases(id,tenant_id,workspace_id,scan_job_id,worker_id,fencing_token,leased_at,expires_at) '

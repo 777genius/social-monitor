@@ -175,8 +175,13 @@ process with a non-superuser synthetic role tests the migration's restrictive
 role-bound policies on the admission and job-lease tables: another source's
 rows within the same workspace cannot be seen or deleted, spoofing a source
 setting has no effect, and role revocation waits for a transaction holding its
-authority row. The role map is private and uses both role OID and name. Its
-candidate lifecycle requires an initially inactive role, permits only one
+authority row. The role map is private and uses both role OID and name, plus
+the exact provider. Each admission validates that provider against the active,
+non-deleted binding and live source catalog, and retains SHARE locks on those
+authority rows until transaction end. A source cannot stage an observation or
+candidate-memory row under another provider. The disposable E2E checks catalog
+changes, paused bindings, a blocked concurrent catalog edit, and B progressing
+while A holds compatible authority locks. Its candidate lifecycle requires an initially inactive role, permits only one
 active role per source, and irreversibly retires an old role on deactivation;
 identity rows cannot be updated, deleted or truncated through ordinary DML.
 The synthetic test holds an old session open during rotation, rejects role
@@ -219,9 +224,11 @@ batch; retries must retain the same observation time. The staging entrypoint
 strips fetch-only fields and sanitizes stored URLs, text and metadata, but the
 adapter itself trusts callers to provide sanitized observations. The worker is
 not wired to use the inbox. The inbox has no
-batch-completeness or cursor-commit protocol, materializer, provider-identity
-binding, production authorization/retention worker, offboarding or tested
-restore; staging does not mean the item is published. Its stored content is
+batch-completeness or cursor-commit protocol, materializer, production
+authorization/retention worker, offboarding or tested restore; staging does not
+mean the item is published. Existing cursor checkpoints are keyed by binding,
+not provider, so changing a binding's provider can still reuse the former
+provider's cursor; this is unresolved. Its stored content is
 user data and must not be deployed without those controls.
 
 The runner creates and verifies its own private local cluster and does not use

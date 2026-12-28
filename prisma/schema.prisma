@@ -698,6 +698,7 @@ model SourceScanAdmission {
   tenantId        String   @map("tenant_id") @db.Uuid
   workspaceId     String   @map("workspace_id") @db.Uuid
   sourceBindingId String   @map("source_binding_id") @db.Uuid
+  providerKey     String   @map("provider_key")
   scanJobId       String   @map("scan_job_id") @db.Uuid
   acquiredAt      DateTime @map("acquired_at") @db.Timestamptz(6)
 
@@ -729,6 +730,7 @@ model SourceScanRoleScope {
   tenantId        String  @map("tenant_id") @db.Uuid
   workspaceId     String  @map("workspace_id") @db.Uuid
   sourceBindingId String  @map("source_binding_id") @db.Uuid
+  providerKey     String  @map("provider_key")
   active          Boolean @default(false)
   retiredAt       DateTime? @map("retired_at") @db.Timestamptz(6)
   @@index([tenantId, workspaceId, sourceBindingId], map: "source_scan_role_scope_lookup_idx")

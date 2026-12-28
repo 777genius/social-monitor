@@ -15,7 +15,7 @@ const run = async (): Promise<void> => {
   if (!input || !root || !rawFixture) throw new Error('A dedicated source-isolation test cluster is required');
   const fixture: Record<string, string> = JSON.parse(rawFixture);
   const expectedKeys = ['tenant', 'workspace', 'binding', 'otherBinding', 'otherAdmission', 'otherJob',
-    'crossTenant', 'crossWorkspace', 'crossBinding', 'crossAdmission', 'crossJob'];
+    'crossTenant', 'crossWorkspace', 'crossBinding', 'crossAdmission', 'crossJob', 'catalog'];
   if (Object.keys(fixture).sort().join(',') !== [...expectedKeys].sort().join(',') ||
       expectedKeys.some((key) => !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(fixture[key] ?? ''))) {
     throw new Error('Synthetic source fixture identity mismatch');
@@ -51,13 +51,17 @@ const run = async (): Promise<void> => {
   try {
     const adapter = new PrismaScanLeaseAdapter(connection, new CryptoIdGenerator());
     const first = { tenantId: tenantId(fixture.tenant!), workspaceId: workspaceId(fixture.workspace!) };
+    await assert.rejects(runWithTenantDatabaseAccess(first, () => adapter.acquire({
+      ...first, sourceBindingId: fixture.binding!, providerKey: 'wrong-provider', scanJobId: randomUUID(),
+      workerId: 'synthetic-worker', leasedAt: new Date(), ttlSeconds: 60,
+    })));
     const collision = await runWithTenantDatabaseAccess(first, () => adapter.acquire({
-      ...first, sourceBindingId: fixture.binding!, scanJobId: fixture.otherJob!, workerId: 'synthetic-worker',
+      ...first, sourceBindingId: fixture.binding!, providerKey: 'fake-source', scanJobId: fixture.otherJob!, workerId: 'synthetic-worker',
       leasedAt: new Date(), ttlSeconds: 60,
     }));
     assert.equal(collision, null, 'another source job identity must not be claimed');
     const a = await runWithTenantDatabaseAccess(first, () => adapter.acquire({
-      ...first, sourceBindingId: fixture.binding!, scanJobId: randomUUID(), workerId: 'synthetic-worker',
+      ...first, sourceBindingId: fixture.binding!, providerKey: 'fake-source', scanJobId: randomUUID(), workerId: 'synthetic-worker',
       leasedAt: new Date(), ttlSeconds: 60,
     }));
     assert.ok(a?.sourceAdmissionId);
@@ -101,10 +105,11 @@ const run = async (): Promise<void> => {
       await assert.rejects(controller.query('TRUNCATE source_scan_role_scopes'), forbidden);
       await assert.rejects(controller.query("UPDATE source_scan_role_scopes SET source_binding_id=$1 WHERE role_name='source_admission_fixture'",
         [fixture.otherBinding]), forbidden);
+      await assert.rejects(controller.query("UPDATE source_scan_role_scopes SET provider_key='wrong-provider' WHERE role_name='source_admission_fixture'"), forbidden);
       await assert.rejects(controller.query("UPDATE source_scan_role_scopes SET retired_at=now() WHERE role_name='source_admission_fixture'"), forbidden);
       await controller.query('CREATE ROLE source_admission_cancelled LOGIN NOINHERIT NOBYPASSRLS');
-      await controller.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id) '
-        + "SELECT oid::bigint,rolname,$1,$2,$3 FROM pg_roles WHERE rolname='source_admission_cancelled'",
+      await controller.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key) '
+        + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source' FROM pg_roles WHERE rolname='source_admission_cancelled'",
       [first.tenantId, first.workspaceId, fixture.binding]);
       await controller.query("UPDATE source_scan_role_scopes SET retired_at=now() WHERE role_name='source_admission_cancelled'");
       await assert.rejects(controller.query("UPDATE source_scan_role_scopes SET active=true WHERE role_name='source_admission_cancelled'"), forbidden);
@@ -112,21 +117,59 @@ const run = async (): Promise<void> => {
       await controller.query('CREATE ROLE source_admission_next LOGIN NOINHERIT NOBYPASSRLS');
       await controller.query('GRANT USAGE ON SCHEMA public TO source_admission_next');
       await controller.query('GRANT SELECT,INSERT,DELETE ON source_scan_admissions,scan_leases TO source_admission_next');
-      await controller.query('GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid) TO source_admission_next');
-      await assert.rejects(controller.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,active) '
-        + "SELECT oid::bigint,rolname,$1,$2,$3,true FROM pg_roles WHERE rolname='source_admission_next'",
+      await controller.query('GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid,text) TO source_admission_next');
+      await assert.rejects(controller.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key,active) '
+        + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source',true FROM pg_roles WHERE rolname='source_admission_next'",
       [first.tenantId, first.workspaceId, fixture.binding]), forbidden);
-      await controller.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id) '
-        + "SELECT oid::bigint,rolname,$1,$2,$3 FROM pg_roles WHERE rolname='source_admission_next'",
+      await controller.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key) '
+        + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source' FROM pg_roles WHERE rolname='source_admission_next'",
       [first.tenantId, first.workspaceId, fixture.binding]);
       await assert.rejects(controller.query("UPDATE source_scan_role_scopes SET active=true WHERE role_name='source_admission_next'"),
         (error: { code?: string }) => error.code === '23505', 'only one role can be active for a source');
+      // Live catalog changes and disabled bindings must invalidate authority;
+      // restoring the synthetic fixture permits the later lock test.
+      const allowed = async () => {
+        await raw.query('BEGIN');
+        try {
+          await raw.query("SELECT set_config('social_monitor.tenant_id',$1,true), set_config('social_monitor.workspace_id',$2,true)",
+            [first.tenantId, first.workspaceId]);
+          return (await raw.query<{ allowed: boolean }>('SELECT public.source_scan_scope_matches($1,$2,$3,$4) AS allowed',
+            [first.tenantId, first.workspaceId, fixture.binding, 'fake-source'])).rows[0]!.allowed;
+        } finally { await raw.query('ROLLBACK'); }
+      };
+      assert.equal(await allowed(), true);
+      await controller.query("UPDATE source_catalog_entries SET provider_key='synthetic-other' WHERE id=$1", [fixture.catalog]);
+      try { assert.equal(await allowed(), false); }
+      finally { await controller.query("UPDATE source_catalog_entries SET provider_key='fake-source' WHERE id=$1", [fixture.catalog]); }
+      await controller.query("UPDATE source_bindings SET status='PAUSED' WHERE id=$1", [fixture.binding]);
+      try { assert.equal(await allowed(), false); }
+      finally { await controller.query("UPDATE source_bindings SET status='ENABLED' WHERE id=$1", [fixture.binding]); }
+      assert.equal(await allowed(), true);
       const pid = (await controller.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
       await raw.query('BEGIN');
       await raw.query("SELECT set_config('social_monitor.tenant_id',$1,true), set_config('social_monitor.workspace_id',$2,true)",
         [first.tenantId, first.workspaceId]);
-      const locked = await raw.query<{ allowed: boolean }>('SELECT public.source_scan_scope_matches($1,$2,$3) AS allowed',
-        [first.tenantId, first.workspaceId, fixture.binding]);
+      assert.equal((await raw.query<{ allowed: boolean }>('SELECT public.source_scan_scope_matches($1,$2,$3,$4) AS allowed',
+        [first.tenantId, first.workspaceId, fixture.binding, 'fake-source'])).rows[0]!.allowed, true);
+      const catalogChange = controller.query("UPDATE source_catalog_entries SET provider_key='synthetic-other' WHERE id=$1", [fixture.catalog])
+        .then(() => null, (error: unknown) => error);
+      let catalogWaiting = false;
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const state = await monitor.query<{ wait: string | null }>('SELECT wait_event_type AS wait FROM pg_stat_activity WHERE pid=$1', [pid]);
+        if (state.rows[0]?.wait === 'Lock') { catalogWaiting = true; break; }
+        await new Promise<void>((resolve) => setTimeout(resolve, 25));
+      }
+      assert.equal(catalogWaiting, true, 'catalog changes must wait for an authorized transaction');
+      await raw.query('ROLLBACK');
+      const catalogError = await catalogChange;
+      if (catalogError !== null) throw catalogError;
+      try { assert.equal(await allowed(), false); }
+      finally { await controller.query("UPDATE source_catalog_entries SET provider_key='fake-source' WHERE id=$1", [fixture.catalog]); }
+      await raw.query('BEGIN');
+      await raw.query("SELECT set_config('social_monitor.tenant_id',$1,true), set_config('social_monitor.workspace_id',$2,true)",
+        [first.tenantId, first.workspaceId]);
+      const locked = await raw.query<{ allowed: boolean }>('SELECT public.source_scan_scope_matches($1,$2,$3,$4) AS allowed',
+        [first.tenantId, first.workspaceId, fixture.binding, 'fake-source']);
       assert.equal(locked.rows[0]!.allowed, true);
       const revocation = controller.query("UPDATE source_scan_role_scopes SET active=false WHERE role_name='source_admission_fixture'")
         .then(() => null, (error: unknown) => error);

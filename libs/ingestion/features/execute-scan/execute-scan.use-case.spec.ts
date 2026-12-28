@@ -93,6 +93,9 @@ describe("ExecuteScanUseCase", () => {
       }),
     ]);
     expect(reporter.failed).toHaveLength(0);
+    expect(leases.acquired).toEqual([expect.objectContaining({
+      sourceBindingId: "source-binding-1", providerKey: "fake-source", scanJobId: "scan-job-1",
+    })]);
     expect(leases.released).toHaveLength(1);
     expect(cursors.saved).toEqual([
       expect.objectContaining({

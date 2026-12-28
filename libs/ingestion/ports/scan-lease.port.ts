@@ -6,6 +6,8 @@ export type AcquireScanLeaseCommand = {
   readonly scanJobId: string;
   /** Admission hint; this field alone is not a distributed writer fence. */
   readonly sourceBindingId?: string;
+  /** Required for a durable source-scoped admission. */
+  readonly providerKey?: string;
   readonly workerId: string;
   readonly leasedAt: Date;
   readonly ttlSeconds: number;

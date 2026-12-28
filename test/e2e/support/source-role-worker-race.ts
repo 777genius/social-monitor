@@ -16,9 +16,9 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     // intentionally demonstrate integration, not full source confinement.
     await admin.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO ${source.role}`);
     await admin.query(`REVOKE ALL ON source_scan_role_scopes FROM ${source.role}`);
-    await admin.query(`GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid) TO ${source.role}`);
-    await admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id) '
-      + 'SELECT oid::bigint,rolname,$1,$2,$3 FROM pg_roles WHERE rolname=$4',
+    await admin.query(`GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid,text) TO ${source.role}`);
+    await admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key) '
+      + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source' FROM pg_roles WHERE rolname=$4",
     [fixture.tenant, fixture.workspace, source.binding, source.role]);
     await admin.query('UPDATE source_scan_role_scopes SET active=true WHERE role_name=$1', [source.role]);
   }
@@ -61,46 +61,69 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     const overlap = start(fixture.a, 'run');
     expect(await overlap.receive()).toEqual({ kind: 'rejected', leaseHeld: true });
     expect(await overlap.exited).toBe(0);
+    // A long-lived authorized transaction holds A's authority, binding and
+    // shared catalog row. B's compatible authority checks must still proceed.
+    const authorityUrl = new URL(databaseUrl);
+    authorityUrl.username = fixture.a.role;
+    const authority = new Client({ connectionString: authorityUrl.toString() });
+    await authority.connect();
+    await authority.query('BEGIN');
+    await authority.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",
+      [fixture.tenant, fixture.workspace]);
+    expect((await authority.query('SELECT public.source_scan_scope_matches($1,$2,$3,$4) AS allowed',
+      [fixture.tenant, fixture.workspace, fixture.a.binding, 'fake-source'])).rows).toEqual([{ allowed: true }]);
     const b = start(fixture.b, 'hold');
-    expect(await b.receive()).toEqual({ kind: 'held' });
-    // Hold an uncommitted A observation while the actual Prisma inbox adapter
-    // commits B's observation of the same external item in another process.
-    const aUrl = new URL(databaseUrl);
-    aUrl.username = fixture.a.role;
-    const stageA = new Client({ connectionString: aUrl.toString() });
-    await stageA.connect();
     try {
-      await stageA.query('BEGIN');
-      await stageA.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",
-        [fixture.tenant, fixture.workspace]);
-      await stageA.query('INSERT INTO source_observation_inbox(id,tenant_id,workspace_id,source_binding_id,scan_job_id,provider_key,'
-        + 'external_id,observed_at,payload) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
-      [randomUUID(), fixture.tenant, fixture.workspace, fixture.a.binding, a.job, 'fake-source',
-        'same-synthetic-item', new Date('2026-12-01T00:00:01Z'), { title: 'A uncommitted' }]);
-      const stager = start(fixture.b, 'stage', b.job);
-      expect(await stager.receive()).toEqual({ kind: 'staged', mismatchRejected: true });
-      expect(await stager.exited).toBe(0);
-      const persisted = await admin.query('SELECT source_binding_id,external_id,payload FROM source_observation_inbox '
-        + 'WHERE tenant_id=$1 AND scan_job_id=$2', [fixture.tenant, b.job]);
-      expect(persisted.rows).toHaveLength(1);
-      expect(persisted.rows[0]).toMatchObject({ source_binding_id: fixture.b.binding, external_id: 'same-synthetic-item' });
-      expect(JSON.stringify(persisted.rows)).not.toContain('fixture-secret-value');
-      const notPublished = await admin.query('SELECT '
-        + '(SELECT count(*)::int FROM cursor_checkpoints WHERE tenant_id=$1 AND source_binding_id=$2) AS cursors, '
-        + '(SELECT count(*)::int FROM feed_items WHERE tenant_id=$1 AND source_binding_id=$2) AS posts',
-      [fixture.tenant, fixture.b.binding]);
-      expect(notPublished.rows).toEqual([{ cursors: 0, posts: 0 }]);
-      expect((await stageA.query('SELECT id FROM source_observation_inbox WHERE scan_job_id=$1', [b.job])).rows).toEqual([]);
-      expect((await stageA.query('UPDATE source_observation_inbox SET payload=$1 WHERE scan_job_id=$2', [{}, a.job])).rowCount).toBe(0);
-      expect((await stageA.query('DELETE FROM source_observation_inbox WHERE scan_job_id=$1', [a.job])).rowCount).toBe(0);
-      await stageA.query('ROLLBACK');
-      const afterRollback = await admin.query('SELECT source_binding_id FROM source_observation_inbox '
-        + 'WHERE tenant_id=$1 AND scan_job_id IN ($2,$3)', [fixture.tenant, a.job, b.job]);
-      expect(afterRollback.rows).toEqual([{ source_binding_id: fixture.b.binding }]);
-    } finally { await stageA.end(); }
-    b.child.send('resume');
-    expect(await b.receive()).toEqual({ kind: 'succeeded', fetched: 1, projected: 1 });
-    expect(await b.exited).toBe(0);
+      expect(await b.receive()).toEqual({ kind: 'held' });
+      // Hold an uncommitted A observation while the actual Prisma inbox adapter
+      // commits B's observation of the same external item in another process.
+      const aUrl = new URL(databaseUrl);
+      aUrl.username = fixture.a.role;
+      const stageA = new Client({ connectionString: aUrl.toString() });
+      await stageA.connect();
+      try {
+        await stageA.query('BEGIN');
+        await stageA.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",
+          [fixture.tenant, fixture.workspace]);
+        await stageA.query('SAVEPOINT forged_provider');
+        await expect(stageA.query('INSERT INTO source_observation_inbox(id,tenant_id,workspace_id,source_binding_id,scan_job_id,provider_key,'
+          + 'external_id,observed_at,payload) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+        [randomUUID(), fixture.tenant, fixture.workspace, fixture.a.binding, a.job, 'wrong-provider',
+          'forged-synthetic-item', new Date('2026-12-01T00:00:01Z'), { title: 'Synthetic' }]))
+          .rejects.toMatchObject({ code: '42501' });
+        await stageA.query('ROLLBACK TO SAVEPOINT forged_provider');
+        await stageA.query('INSERT INTO source_observation_inbox(id,tenant_id,workspace_id,source_binding_id,scan_job_id,provider_key,'
+          + 'external_id,observed_at,payload) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+        [randomUUID(), fixture.tenant, fixture.workspace, fixture.a.binding, a.job, 'fake-source',
+          'same-synthetic-item', new Date('2026-12-01T00:00:01Z'), { title: 'A uncommitted' }]);
+        const stager = start(fixture.b, 'stage', b.job);
+        expect(await stager.receive()).toEqual({ kind: 'staged', mismatchRejected: true });
+        expect(await stager.exited).toBe(0);
+        const persisted = await admin.query('SELECT source_binding_id,external_id,payload FROM source_observation_inbox '
+          + 'WHERE tenant_id=$1 AND scan_job_id=$2', [fixture.tenant, b.job]);
+        expect(persisted.rows).toHaveLength(1);
+        expect(persisted.rows[0]).toMatchObject({ source_binding_id: fixture.b.binding, external_id: 'same-synthetic-item' });
+        expect(JSON.stringify(persisted.rows)).not.toContain('fixture-secret-value');
+        const notPublished = await admin.query('SELECT '
+          + '(SELECT count(*)::int FROM cursor_checkpoints WHERE tenant_id=$1 AND source_binding_id=$2) AS cursors, '
+          + '(SELECT count(*)::int FROM feed_items WHERE tenant_id=$1 AND source_binding_id=$2) AS posts',
+        [fixture.tenant, fixture.b.binding]);
+        expect(notPublished.rows).toEqual([{ cursors: 0, posts: 0 }]);
+        expect((await stageA.query('SELECT id FROM source_observation_inbox WHERE scan_job_id=$1', [b.job])).rows).toEqual([]);
+        expect((await stageA.query('UPDATE source_observation_inbox SET payload=$1 WHERE scan_job_id=$2', [{}, a.job])).rowCount).toBe(0);
+        expect((await stageA.query('DELETE FROM source_observation_inbox WHERE scan_job_id=$1', [a.job])).rowCount).toBe(0);
+        await stageA.query('ROLLBACK');
+        const afterRollback = await admin.query('SELECT source_binding_id FROM source_observation_inbox '
+          + 'WHERE tenant_id=$1 AND scan_job_id IN ($2,$3)', [fixture.tenant, a.job, b.job]);
+        expect(afterRollback.rows).toEqual([{ source_binding_id: fixture.b.binding }]);
+      } finally { await stageA.end(); }
+      b.child.send('resume');
+      expect(await b.receive()).toEqual({ kind: 'succeeded', fetched: 1, projected: 1 });
+      expect(await b.exited).toBe(0);
+    } finally {
+      await authority.query('ROLLBACK');
+      await authority.end();
+    }
     const cursors = await admin.query('SELECT source_binding_id FROM cursor_checkpoints '
       + 'WHERE tenant_id=$1 AND source_binding_id IN ($2,$3)', [fixture.tenant, fixture.a.binding, fixture.b.binding]);
     expect(cursors.rows).toEqual([{ source_binding_id: fixture.b.binding }]);
@@ -110,7 +133,7 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
       [memoryRefreshed, fixture.a.binding, -3600]]) {
       await admin.query('INSERT INTO source_candidate_memory(id,tenant_id,workspace_id,interest_id,source_binding_id,provider_key,'
         + 'provider_item_id,scope_fingerprint,fingerprint,policy_version,decision,reason_code,expires_at,first_seen_at,last_seen_at,updated_at) '
-        + "VALUES ($1,$2,$3,$4,$5,'synthetic',$1::uuid::text,'fixture','fixture','fixture','processed','already_processed',"
+        + "VALUES ($1,$2,$3,$4,$5,'fake-source',$1::uuid::text,'fixture','fixture','fixture','processed','already_processed',"
         + "now()+($6::int * interval '1 second'),now(),now(),now())", [id, fixture.tenant, fixture.workspace, fixture.interest, binding, expiry]);
     }
     // A's role still has its admission. Check actual RLS against B's rows in
@@ -126,6 +149,13 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
       expect((await scoped.query('SELECT id FROM source_candidate_memory WHERE id=$1', [memoryA])).rows).toEqual([{ id: memoryA }]);
       expect((await scoped.query('SELECT id FROM source_candidate_memory WHERE id=$1', [memoryB])).rows).toEqual([]);
       expect((await scoped.query('DELETE FROM source_candidate_memory WHERE id=$1', [memoryB])).rowCount).toBe(0);
+      await scoped.query('SAVEPOINT forged_candidate_provider');
+      await expect(scoped.query('INSERT INTO source_candidate_memory(id,tenant_id,workspace_id,interest_id,source_binding_id,provider_key,'
+        + 'provider_item_id,scope_fingerprint,fingerprint,policy_version,decision,reason_code,expires_at,first_seen_at,last_seen_at,updated_at) '
+        + "VALUES ($1,$2,$3,$4,$5,'wrong-provider','item','fixture','fixture','fixture','processed','already_processed',now(),now(),now(),now())",
+      [randomUUID(), fixture.tenant, fixture.workspace, fixture.interest, fixture.a.binding]))
+        .rejects.toMatchObject({ code: '42501' });
+      await scoped.query('ROLLBACK TO SAVEPOINT forged_candidate_provider');
       await scoped.query('SAVEPOINT forbidden_owner');
       await expect(scoped.query('SET LOCAL ROLE social_monitor_public_schema_owner')).rejects.toMatchObject({ code: '42501' });
       await scoped.query('ROLLBACK TO SAVEPOINT forbidden_owner');

@@ -123,14 +123,15 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       const partialJob = randomUUID(), laterJob = randomUUID();
       const partialPolicy = randomUUID(), laterPolicy = randomUUID();
       const scopedA = randomUUID(), scopedB = randomUUID(), policyA = randomUUID(), policyB = randomUUID();
+      const rlsBinding = randomUUID(), rlsPolicy = randomUUID();
       await client.query('INSERT INTO tenants(id,slug,name,updated_at) VALUES ($1,$2,$3,now())', [tenant, `test-${tenant}`, 'Synthetic tenant']);
       await client.query('INSERT INTO workspaces(id,tenant_id,slug,name,updated_at) VALUES ($1,$2,$3,$4,now())', [workspace, tenant, 'test-workspace', 'Synthetic workspace']);
       await client.query('INSERT INTO interests(id,tenant_id,workspace_id,name,query,updated_at) VALUES ($1,$2,$3,$4,$5,now())',
         [interest, tenant, workspace, 'Synthetic interest', 'synthetic query']);
       await client.query('INSERT INTO source_catalog_entries(id,provider_key,display_name,acquisition_mode,readiness,updated_at) VALUES ($1,$2,$3,$4,$5,now())',
-        [catalog, `fake-${catalog}`, 'Synthetic source', 'fixture', 'test']);
+        [catalog, 'fake-source', 'Synthetic source', 'fixture', 'test']);
       for (const [binding, policy] of [[failedBinding, failedPolicy], [healthyBinding, healthyPolicy],
-        [partialBinding, partialPolicy], [laterBinding, laterPolicy], [scopedA, policyA], [scopedB, policyB]]) {
+        [partialBinding, partialPolicy], [laterBinding, laterPolicy], [scopedA, policyA], [scopedB, policyB], [rlsBinding, rlsPolicy]]) {
         await client.query('INSERT INTO source_bindings(id,tenant_id,workspace_id,interest_id,source_catalog_entry_id,capability_profile_version,status,config,updated_at) VALUES ($1,$2,$3,$4,$5,1,$6,$7,now())',
           [binding, tenant, workspace, interest, catalog, 'ENABLED', {}]);
         await client.query('INSERT INTO scan_policies(id,tenant_id,workspace_id,source_binding_id,interval_seconds,freshness_seconds,retry_budget,next_run_at,updated_at) VALUES ($1,$2,$3,$4,3600,3600,0,now(),now())',
@@ -270,7 +271,7 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       const sourceScope = { tenantId: tenantId(tenant), workspaceId: workspaceId(workspace) };
       const leasePort = moduleRef.get<ScanLeasePort>(INGESTION_SCAN_LEASE);
       const held = await runWithTenantDatabaseAccess(sourceScope, () => leasePort.acquire({ ...sourceScope,
-        sourceBindingId: healthyBinding, scanJobId: randomUUID(), workerId: 'synthetic-worker',
+        sourceBindingId: healthyBinding, providerKey: 'fake-source', scanJobId: randomUUID(), workerId: 'synthetic-worker',
         leasedAt: new Date(), ttlSeconds: 60 }));
       expect(held).not.toBeNull();
       await client.query('DELETE FROM scan_leases WHERE tenant_id=$1 AND scan_job_id=$2', [tenant, held!.scanJobId]);
@@ -281,7 +282,7 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       expect(stillHeld.rows).toEqual([{ source_binding_id: healthyBinding }]);
       await checkCandidateMemoryRefreshRace(client, moduleRef.get<PrismaSourceCandidateMemoryClient>(INGESTION_WORKER_PRISMA_CLIENT),
         { tenant, workspace, interest, binding: healthyBinding, otherBinding: laterBinding });
-      await checkSourceAdmissionTenantRls(client, databaseUrl!);
+      await checkSourceAdmissionTenantRls(client, databaseUrl!, { tenant, workspace, binding: rlsBinding, catalog });
       await checkScopedWorkerProcesses(client, databaseUrl!, { tenant, workspace, interest,
         a: { binding: scopedA, policy: policyA, role: 'source_worker_fixture_a' },
         b: { binding: scopedB, policy: policyB, role: 'source_worker_fixture_b' } });

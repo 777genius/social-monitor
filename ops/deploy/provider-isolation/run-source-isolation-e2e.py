@@ -76,12 +76,13 @@ def main():
         start = migration.index('CREATE OR REPLACE FUNCTION public.social_monitor_rls_system_access()')
         end = migration.index('DO $tenant_root_rls$')
         run(sql + ['-c', migration[start:end]], stdout=subprocess.DEVNULL)
-        for table in ('cursor_checkpoints', 'scan_attempts', 'scan_failure_queue_entries', 'source_candidate_memory'):
+        for table in ('cursor_checkpoints', 'scan_attempts', 'scan_failure_queue_entries', 'source_candidate_memory', 'source_bindings'):
             run(sql + ['-c', f'ALTER TABLE {table} OWNER TO social_monitor_public_schema_owner; '
                        f'ALTER TABLE {table} ENABLE ROW LEVEL SECURITY; CREATE POLICY tenant_isolation ON {table} '
                        'USING (public.social_monitor_rls_workspace_match(tenant_id,workspace_id)) '
                        'WITH CHECK (public.social_monitor_rls_workspace_match(tenant_id,workspace_id))'],
                 stdout=subprocess.DEVNULL)
+        run(sql + ['-c', 'ALTER TABLE source_catalog_entries OWNER TO social_monitor_public_schema_owner'], stdout=subprocess.DEVNULL)
         run(sql + ['-f', 'prisma/migrations/20261228120000_scan_source_admission/migration.sql'], stdout=subprocess.DEVNULL)
         run([tools['npm'], 'run', 'check:collection-outage-lifecycle'])
     finally:

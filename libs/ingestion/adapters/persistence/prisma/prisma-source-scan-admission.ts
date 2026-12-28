@@ -4,7 +4,7 @@ export type SourceScanAdmissionTransaction = Pick<PrismaIngestionClient, 'scanLe
   readonly sourceScanAdmission: {
     create(args: { readonly data: {
       readonly id: string; readonly tenantId: string; readonly workspaceId: string;
-      readonly sourceBindingId: string; readonly scanJobId: string; readonly acquiredAt: Date;
+      readonly sourceBindingId: string; readonly providerKey: string; readonly scanJobId: string; readonly acquiredAt: Date;
     } }): Promise<unknown>;
     deleteMany(args: { readonly where: {
       readonly id: string; readonly tenantId: string; readonly workspaceId: string;

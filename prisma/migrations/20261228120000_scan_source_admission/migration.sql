@@ -10,6 +10,7 @@ CREATE TABLE "source_scan_role_scopes" (
   "tenant_id" UUID NOT NULL,
   "workspace_id" UUID NOT NULL,
   "source_binding_id" UUID NOT NULL,
+  "provider_key" TEXT NOT NULL CHECK (length("provider_key")>0),
   "active" BOOLEAN NOT NULL DEFAULT false,
   "retired_at" TIMESTAMPTZ(6),
   CONSTRAINT "source_scan_role_scopes_pkey" PRIMARY KEY ("role_oid")
@@ -33,8 +34,8 @@ BEGIN
     END IF;
     RETURN NEW;
   END IF;
-  IF (NEW.role_oid,NEW.role_name,NEW.tenant_id,NEW.workspace_id,NEW.source_binding_id)
-      IS DISTINCT FROM (OLD.role_oid,OLD.role_name,OLD.tenant_id,OLD.workspace_id,OLD.source_binding_id) THEN
+  IF (NEW.role_oid,NEW.role_name,NEW.tenant_id,NEW.workspace_id,NEW.source_binding_id,NEW.provider_key)
+      IS DISTINCT FROM (OLD.role_oid,OLD.role_name,OLD.tenant_id,OLD.workspace_id,OLD.source_binding_id,OLD.provider_key) THEN
     RAISE EXCEPTION 'source role identity is immutable' USING ERRCODE='23514';
   END IF;
   IF NEW.retired_at IS DISTINCT FROM OLD.retired_at THEN
@@ -69,23 +70,29 @@ REVOKE ALL ON "source_scan_role_scopes" FROM PUBLIC;
 -- Source roles must authenticate separately. Unmapped sessions fail closed.
 -- A matching authority row is locked until the caller's transaction ends;
 -- revocation must wait for it and must not treat a timeout as closure.
-CREATE FUNCTION public."source_scan_scope_matches"(p_tenant UUID, p_workspace UUID, p_binding UUID)
+CREATE FUNCTION public."source_scan_scope_matches"(p_tenant UUID, p_workspace UUID, p_binding UUID, p_provider TEXT)
 RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog AS $$
 BEGIN
+  -- Check the immutable role mapping and the live source catalog. Hold locks
+  -- on all authority rows so a rebind or catalog edit cannot race this write.
   PERFORM 1 FROM public.source_scan_role_scopes s
     JOIN pg_catalog.pg_roles r ON r.oid::BIGINT=s.role_oid AND r.rolname=s.role_name
+    JOIN public.source_bindings b ON b.id=s.source_binding_id AND b.tenant_id=s.tenant_id
+      AND b.workspace_id=s.workspace_id AND b.status='ENABLED' AND b.deleted_at IS NULL
+    JOIN public.source_catalog_entries c ON c.id=b.source_catalog_entry_id AND c.provider_key=s.provider_key
     WHERE r.rolname=session_user AND s.tenant_id=p_tenant AND s.workspace_id=p_workspace
-      AND s.source_binding_id=p_binding AND s.active FOR SHARE OF s;
+      AND s.source_binding_id=p_binding AND s.provider_key=p_provider AND s.active FOR SHARE OF s,b,c;
   RETURN FOUND;
 END;
 $$;
-REVOKE ALL ON FUNCTION public."source_scan_scope_matches"(UUID, UUID, UUID) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public."source_scan_scope_matches"(UUID, UUID, UUID, TEXT) FROM PUBLIC;
 
 CREATE TABLE "source_scan_admissions" (
   "id" UUID NOT NULL,
   "tenant_id" UUID NOT NULL,
   "workspace_id" UUID NOT NULL,
   "source_binding_id" UUID NOT NULL,
+  "provider_key" TEXT NOT NULL CHECK (length("provider_key")>0),
   "scan_job_id" UUID NOT NULL,
   "acquired_at" TIMESTAMPTZ(6) NOT NULL,
   CONSTRAINT "source_scan_admissions_pkey" PRIMARY KEY ("id")
@@ -100,8 +107,8 @@ CREATE POLICY "tenant_isolation" ON "source_scan_admissions"
   USING (public.social_monitor_rls_workspace_match("tenant_id", "workspace_id"))
   WITH CHECK (public.social_monitor_rls_workspace_match("tenant_id", "workspace_id"));
 CREATE POLICY "source_scope" ON "source_scan_admissions" AS RESTRICTIVE
-  USING (public.source_scan_scope_matches("tenant_id", "workspace_id", "source_binding_id"))
-  WITH CHECK (public.source_scan_scope_matches("tenant_id", "workspace_id", "source_binding_id"));
+  USING (public.source_scan_scope_matches("tenant_id", "workspace_id", "source_binding_id", "provider_key"))
+  WITH CHECK (public.source_scan_scope_matches("tenant_id", "workspace_id", "source_binding_id", "provider_key"));
 
 -- A job lease is usable only through its own source admission. The caller must
 -- insert admission first and delete the job lease before deleting admission.
@@ -145,10 +152,12 @@ ALTER TABLE "scan_failure_queue_entries" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "source_scope" ON "scan_failure_queue_entries" AS RESTRICTIVE
   USING (EXISTS (SELECT 1 FROM "source_scan_admissions" a
     WHERE a."tenant_id"="scan_failure_queue_entries"."tenant_id" AND a."workspace_id"="scan_failure_queue_entries"."workspace_id"
-      AND a."source_binding_id"="scan_failure_queue_entries"."source_binding_id" AND a."scan_job_id"="scan_failure_queue_entries"."scan_job_id"))
+      AND a."source_binding_id"="scan_failure_queue_entries"."source_binding_id" AND a."scan_job_id"="scan_failure_queue_entries"."scan_job_id"
+      AND a."provider_key"="scan_failure_queue_entries"."provider_key"))
   WITH CHECK (EXISTS (SELECT 1 FROM "source_scan_admissions" a
     WHERE a."tenant_id"="scan_failure_queue_entries"."tenant_id" AND a."workspace_id"="scan_failure_queue_entries"."workspace_id"
-      AND a."source_binding_id"="scan_failure_queue_entries"."source_binding_id" AND a."scan_job_id"="scan_failure_queue_entries"."scan_job_id"));
+      AND a."source_binding_id"="scan_failure_queue_entries"."source_binding_id" AND a."scan_job_id"="scan_failure_queue_entries"."scan_job_id"
+      AND a."provider_key"="scan_failure_queue_entries"."provider_key"));
 -- Candidate memory belongs to the binding. The owner exception exists solely
 -- for tightly controlled SECURITY DEFINER maintenance and trusted migrations;
 -- scoped worker roles must never inherit or SET ROLE to the schema owner.
@@ -160,11 +169,11 @@ CREATE POLICY "source_scope" ON "source_candidate_memory" AS RESTRICTIVE
   USING (current_user='social_monitor_public_schema_owner' OR EXISTS (
     SELECT 1 FROM "source_scan_admissions" a WHERE a."tenant_id"="source_candidate_memory"."tenant_id"
       AND a."workspace_id"="source_candidate_memory"."workspace_id"
-      AND a."source_binding_id"="source_candidate_memory"."source_binding_id"))
+      AND a."source_binding_id"="source_candidate_memory"."source_binding_id" AND a."provider_key"="source_candidate_memory"."provider_key"))
   WITH CHECK (current_user='social_monitor_public_schema_owner' OR EXISTS (
     SELECT 1 FROM "source_scan_admissions" a WHERE a."tenant_id"="source_candidate_memory"."tenant_id"
       AND a."workspace_id"="source_candidate_memory"."workspace_id"
-      AND a."source_binding_id"="source_candidate_memory"."source_binding_id"));
+      AND a."source_binding_id"="source_candidate_memory"."source_binding_id" AND a."provider_key"="source_candidate_memory"."provider_key"));
 
 -- No source role receives EXECUTE. A separately provisioned maintenance
 -- principal may only remove bounded expired rows and cannot read payloads.
@@ -217,12 +226,12 @@ CREATE POLICY "source_scope" ON "source_observation_inbox" AS RESTRICTIVE
     WHERE a."tenant_id"="source_observation_inbox"."tenant_id"
       AND a."workspace_id"="source_observation_inbox"."workspace_id"
       AND a."source_binding_id"="source_observation_inbox"."source_binding_id"
-      AND a."scan_job_id"="source_observation_inbox"."scan_job_id"))
+      AND a."scan_job_id"="source_observation_inbox"."scan_job_id" AND a."provider_key"="source_observation_inbox"."provider_key"))
   WITH CHECK (EXISTS (SELECT 1 FROM "source_scan_admissions" a
     WHERE a."tenant_id"="source_observation_inbox"."tenant_id"
       AND a."workspace_id"="source_observation_inbox"."workspace_id"
       AND a."source_binding_id"="source_observation_inbox"."source_binding_id"
-      AND a."scan_job_id"="source_observation_inbox"."scan_job_id"));
+      AND a."scan_job_id"="source_observation_inbox"."scan_job_id" AND a."provider_key"="source_observation_inbox"."provider_key"));
 CREATE POLICY "no_update" ON "source_observation_inbox" AS RESTRICTIVE FOR UPDATE USING (false) WITH CHECK (false);
 CREATE POLICY "no_delete" ON "source_observation_inbox" AS RESTRICTIVE FOR DELETE USING (false);
 COMMIT;

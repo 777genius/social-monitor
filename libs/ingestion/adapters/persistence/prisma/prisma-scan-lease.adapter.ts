@@ -16,6 +16,9 @@ export class PrismaScanLeaseAdapter implements ScanLeasePort {
     const expiresAt = new Date(command.leasedAt.getTime() + command.ttlSeconds * 1000);
     const leaseId = this.ids.generate();
     const admissionId = command.sourceBindingId === undefined ? undefined : this.ids.generate();
+    if (admissionId !== undefined && (command.providerKey === undefined || !command.providerKey.trim())) {
+      throw new Error('Source admission requires a provider identity');
+    }
     const fencingToken = leaseId;
     const createLease = async (client: Pick<PrismaIngestionClient, 'scanLeaseEntry'>) => {
       await client.scanLeaseEntry.deleteMany({ where: {
@@ -35,7 +38,7 @@ export class PrismaScanLeaseAdapter implements ScanLeasePort {
         : withSourceAdmissionTransaction(this.prisma, async (transaction) => {
           await transaction.sourceScanAdmission.create({ data: {
             id: admissionId, tenantId: command.tenantId, workspaceId: command.workspaceId,
-            sourceBindingId: command.sourceBindingId!, scanJobId: command.scanJobId, acquiredAt: command.leasedAt,
+            sourceBindingId: command.sourceBindingId!, providerKey: command.providerKey!, scanJobId: command.scanJobId, acquiredAt: command.leasedAt,
           } });
           return createLease(transaction);
         }));
