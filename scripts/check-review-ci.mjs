@@ -275,7 +275,9 @@ const collectorCoordinationCommand = "python3 -B -m unittest discover -s ops/dep
   "python3 -B docs/operations/collection-20261218/test-install-cascade.py && " +
   "bash -n ops/deploy/collector-coordination/coordinator-hook.sh";
 const collectionOutageCommand = "node scripts/run-with-timeout.mjs --timeout-ms 90000 --node-options --max-old-space-size=1024 -- " +
-  "jest --config jest.config.ts --runInBand --runTestsByPath scripts/lib/collection-provider-outage-lifecycle.spec.ts";
+  "jest --config jest.config.ts --runInBand --runTestsByPath scripts/lib/collection-provider-outage-lifecycle.spec.ts && " +
+  "node scripts/run-with-timeout.mjs --timeout-ms 90000 --node-options --max-old-space-size=1024 -- " +
+  "jest --config test/jest-e2e.config.ts --runInBand --runTestsByPath test/e2e/source-failure-isolation.e2e-spec.ts";
 if (packageJson.scripts?.["check:telegram-channel-native"] !== telegramNativeCommand ||
     packageJson.scripts?.["check:collector-coordination-native"] !== collectorCoordinationCommand ||
     packageJson.scripts?.["check:collection-outage-lifecycle"] !== collectionOutageCommand) {
