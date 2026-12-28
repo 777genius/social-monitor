@@ -40,6 +40,16 @@ several distinct authorities:
 | Event relay | Mark an enqueued job failed if publication exhausts retries, tied to the current outbox claim. This happens before a worker admission. |
 | Source worker | Write its own attempt and terminal outcome under its active source admission; it must not acquire any control-plane authority. |
 
+The PostgreSQL 18 weekly-publication CI failure is one concrete example: its
+fixture inserts a completed scan through the tenant runtime without an admission
+or matching policy. The candidate denies that write. Seeding that fixture with
+a privileged test-only connection would not restore production behavior: the
+weekly publication owner reads historical jobs, and production recovery locks
+and joins historical jobs and attempts after their admissions have ended. The
+recovery connection principal comes from its configured database URL; it must
+not be assumed to be the publication owner. Test both principals and their
+cross-tenant boundaries against the ordered migration chain before any cutover.
+
 The restrictive source policy applies to all roles, so adding a permissive
 scheduler or reader policy alone cannot restore these operations. Separate
 credentials and scoped policy branches or narrowly bounded definer operations
