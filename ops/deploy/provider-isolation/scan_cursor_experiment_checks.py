@@ -123,6 +123,13 @@ def check_scan_cursor(test, admin, a, b, root_sql):
         test.assertEqual(project(NEXT_B, 0), 'projected_in_transaction')
         test.assertEqual(finish(NEXT_B), 'applied_in_transaction')
         test.assertEqual(cursor(B), {'cursor': 'cursor-b-2'})
+        conflict_b = '50000000-0000-4000-8000-000000000007'
+        begin(b, conflict_b, B, 1, 'cursor-b-2', 'must-not-advance')
+        append(b, conflict_b, 0, 'batch-a-0', 'different content')
+        seal(b, conflict_b)
+        test.assertEqual(project(conflict_b, 0), 'unsupported_content_revision')
+        test.assertEqual(finish(conflict_b), 'pending')
+        test.assertEqual(cursor(B), {'cursor': 'cursor-b-2'})
         with b.cursor() as cur:
             with test.assertRaises(psycopg2.errors.InsufficientPrivilege):
                 cur.execute('SELECT source_fence_test.finish_batch(%s)', (STALE_A,))
