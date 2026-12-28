@@ -39,6 +39,13 @@ python3 -B -m unittest discover -s ops/deploy/provider-isolation -p 'test_*.py'
 
 ## Disposable PostgreSQL fencing experiment
 
+The source-isolation E2E runner's external timeout does not yet prove that all
+test descendants have stopped: its nested timeout wrapper starts Jest in a
+separate process group. A timeout can therefore leave a test process alive
+while cluster cleanup starts. Run this experiment only on disposable workers;
+process-group shutdown and verified descendant closure are required before
+relying on its cleanup or running it on a persistent host.
+
 `postgres-fence-prototype.sql` and `test_postgres_fence_prototype.py` are an
 experiment on a synthetic table, not a migration or a production guard. With
 `SOURCE_FENCE_PG_TEST=1`, the test creates its own temporary PostgreSQL cluster,
