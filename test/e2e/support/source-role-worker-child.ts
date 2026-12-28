@@ -10,13 +10,14 @@ import { stageSourceObservations } from '../../../libs/ingestion/features/execut
 import { ArticleContentSourceItemEnrichmentAdapter } from '../../../apps/ingestion-worker/src/article-content-enrichment.module';
 import { IngestionWorkerModule } from '../../../apps/ingestion-worker/src/ingestion-worker.module';
 import { ExperimentalStagedItemProjector } from '../../../apps/ingestion-worker/src/adapters/feed/experimental-staged-item-projector';
+import { ExperimentalStagedProjectionProgress } from '../../../apps/ingestion-worker/src/adapters/feed/experimental-staged-projection-progress';
 import { INGESTION_EXPERIMENTAL_SOURCE_OBSERVATION_INBOX, INGESTION_FEED_PROJECTION, INGESTION_WORKER_PRISMA_CLIENT } from '../../../apps/ingestion-worker/src/ingestion-worker-provider-tokens';
 import { RegistrySourceFetcherAdapter } from '../../../libs/ingestion/adapters/source/registry-source-fetcher.adapter';
 import { ExecuteScanCommandHandler } from '../../../libs/ingestion/interfaces/queue/execute-scan-command.handler';
 import { SourceFetchError, noopSourceItemEnrichment, type FeedProjectionPort, type SourceFetcherPort, type SourceObservationInboxPort } from '../../../libs/ingestion/ports';
 
 type Fixture = { tenant: string; workspace: string; interest: string; binding: string; policy: string; job: string;
-  role: 'source_worker_fixture_a' | 'source_worker_fixture_b' | 'source_projector_fixture_a' | 'source_projector_fixture_b'; mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' | 'project-conflict' };
+  role: 'source_worker_fixture_a' | 'source_worker_fixture_b' | 'source_projector_fixture_a' | 'source_projector_fixture_b'; mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' | 'project-conflict' | 'project-progress' };
 const run = async (): Promise<void> => {
   const input = process.env.SOURCE_ISOLATION_TEST_DATABASE_URL;
   const root = process.env.SOURCE_ISOLATION_TEST_PG_ROOT;
@@ -27,7 +28,7 @@ const run = async (): Promise<void> => {
   if (Object.keys(fixture).sort().join(',') !== 'binding,interest,job,mode,policy,role,tenant,workspace' ||
       ![fixture.tenant, fixture.workspace, fixture.interest, fixture.binding, fixture.policy, fixture.job].every((v) => uuid.test(v)) ||
       !['source_worker_fixture_a', 'source_worker_fixture_b', 'source_projector_fixture_a', 'source_projector_fixture_b'].includes(fixture.role) ||
-      !['hold', 'hold-after-projection', 'run', 'fail', 'stage', 'stage-empty', 'read-staged', 'stage-run', 'project-shared', 'project-independent', 'project-conflict'].includes(fixture.mode)) throw new Error('Invalid synthetic worker scope');
+      !['hold', 'hold-after-projection', 'run', 'fail', 'stage', 'stage-empty', 'read-staged', 'stage-run', 'project-shared', 'project-independent', 'project-conflict', 'project-progress'].includes(fixture.mode)) throw new Error('Invalid synthetic worker scope');
   if (fixture.mode.startsWith('project-') !== fixture.role.startsWith('source_projector_')) {
     throw new Error('Invalid synthetic worker purpose');
   }
@@ -90,14 +91,25 @@ const run = async (): Promise<void> => {
   try {
     await moduleRef.init();
     activePrisma = moduleRef.get<unknown>(INGESTION_WORKER_PRISMA_CLIENT);
+    if (fixture.mode === 'project-progress') {
+      const scope = { tenantId: tenantId(fixture.tenant), workspaceId: workspaceId(fixture.workspace) };
+      try {
+        const progress = await runWithTenantDatabaseAccess(scope, () => new ExperimentalStagedProjectionProgress(activePrisma).check({
+          ...scope, sourceBindingId: fixture.binding, scanJobId: fixture.job, providerKey: 'fake-source' }));
+        process.send!({ kind: 'progress', progress });
+      } catch { process.send!({ kind: 'progress-failed' }); }
+      return;
+    }
     if (fixture.mode === 'project-shared' || fixture.mode === 'project-independent' || fixture.mode === 'project-conflict') {
       const scope = { tenantId: tenantId(fixture.tenant), workspaceId: workspaceId(fixture.workspace) };
       const command = { ...scope, sourceBindingId: fixture.binding, scanJobId: fixture.job, providerKey: 'fake-source',
         externalId: fixture.mode === 'project-shared' ? 'shared-staged-fixture' : 'independent-staged-fixture' };
       try {
+        const before = await runWithTenantDatabaseAccess(scope, () => new ExperimentalStagedProjectionProgress(activePrisma).check(command));
         const result = await runWithTenantDatabaseAccess(scope, () =>
           new ExperimentalStagedItemProjector(activePrisma, new CryptoIdGenerator()).project(command));
-        process.send!({ kind: 'projected-stage', feedItemId: result.feedItemId });
+        const after = await runWithTenantDatabaseAccess(scope, () => new ExperimentalStagedProjectionProgress(activePrisma).check(command));
+        process.send!({ kind: 'projected-stage', feedItemId: result.feedItemId, before, after });
       } catch (error) {
         process.send!({ kind: 'project-stage-failed', lockTimeout: error instanceof Error && /lock timeout|55P03/i.test(error.message) });
       }

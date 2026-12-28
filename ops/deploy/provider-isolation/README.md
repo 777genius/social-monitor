@@ -143,7 +143,12 @@ granted table access. An authorized projector can still fabricate a receipt for
 otherwise valid identities, and later data changes are not reconciled. It has no
 completion protocol, complete replay context recovery, conversation/enrichment
 workflow, production authority or scheduler;
-a caller must not treat its return as proof of a completed scan. Both SQL functions use a test-cluster superuser owner and are unsuitable
+a caller must not treat its return as proof of a completed scan. A read-only
+progress check compares the exact staged IDs and receipt contexts with currently
+visible source and feed identities in one snapshot. It reports a missing or
+inconsistent reference, and never treats an empty response as provider-complete.
+Even when every item is referenced, it does not certify coverage, enrichment,
+conversations, retry identity or a cursor update; those remain separate gates. Both SQL functions use a test-cluster superuser owner and are unsuitable
 for production deployment.
 
 `postgres-materializer-prototype.sql` adds a **test-only** materialization
@@ -272,9 +277,9 @@ the same provider item; B commits independently and survives A's rollback.
 An identical retry is accepted and a conflicting replay rolls back the whole
 batch; retries must retain the same observation time. The staging entrypoint
 strips fetch-only fields and sanitizes stored URLs, text and metadata, but the
-adapter itself trusts callers to provide sanitized observations. The worker is
-not wired to use the inbox. The inbox has no
-batch-completeness or cursor-commit protocol, materializer, production
+adapter itself trusts callers to provide sanitized observations. The worker's
+experimental inbox injection is disabled in normal composition. The inbox has no
+provider-completeness or cursor-commit protocol, production materializer,
 authorization/retention worker, offboarding or tested restore; staging does not
 mean the item is published. The draft also keys cursors by binding and provider.
 Because the historical provider for an existing cursor cannot be established

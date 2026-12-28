@@ -5,10 +5,11 @@ import { checkCandidateRetentionIsolation } from './source-candidate-retention-c
 import { checkObservationSealRace } from './source-observation-seal-race';
 import { checkProjectionReceiptScope, checkProjectorCannotAdmitScan } from './source-projection-receipt-scope';
 import { seedAndCheckProjectionContext } from './source-projection-context-recovery';
+import type { StagedProjectionProgress } from '../../../apps/ingestion-worker/src/adapters/feed/experimental-staged-projection-progress';
 
 type Source = { binding: string; policy: string; role: 'source_worker_fixture_a' | 'source_worker_fixture_b' };
 type Fixture = { tenant: string; workspace: string; interest: string; a: Source; b: Source };
-type Message = { kind: 'held' | 'projected-and-held' | 'rejected' | 'succeeded' | 'staged' | 'empty-staged' | 'read-staged' | 'worker-staged' | 'projected-stage' | 'project-stage-failed'; leaseHeld?: boolean; fetched?: number; projected?: number; mismatchRejected?: boolean; subsetRejected?: boolean; supersetRejected?: boolean; contextRejected?: boolean; changedRejected?: boolean; verifiedCount?: number; feedItemId?: string; lockTimeout?: boolean };
+type Message = { kind: 'held' | 'projected-and-held' | 'rejected' | 'succeeded' | 'staged' | 'empty-staged' | 'read-staged' | 'worker-staged' | 'projected-stage' | 'project-stage-failed' | 'progress' | 'progress-failed'; leaseHeld?: boolean; fetched?: number; projected?: number; mismatchRejected?: boolean; subsetRejected?: boolean; supersetRejected?: boolean; contextRejected?: boolean; changedRejected?: boolean; verifiedCount?: number; feedItemId?: string; lockTimeout?: boolean; before?: StagedProjectionProgress; after?: StagedProjectionProgress; progress?: StagedProjectionProgress };
 
 /** Caller has already established that admin is connected to its private synthetic cluster. */
 export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: string, fixture: Fixture): Promise<void> => {
@@ -42,7 +43,7 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     await admin.query('UPDATE source_scan_role_scopes SET active=true WHERE role_name=$1', [projector]);
   }
   const children: ChildProcess[] = [];
-  const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' | 'project-conflict', existingJob?: string) => {
+  const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' | 'project-conflict' | 'project-progress', existingJob?: string) => {
     const job = existingJob ?? randomUUID();
     const child = spawn(process.execPath, ['-r', 'ts-node/register', '-r', 'tsconfig-paths/register',
       'test/e2e/support/source-role-worker-child.ts'], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], env: {
@@ -388,7 +389,8 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
         [fixture.tenant, stagedB.job])).rows).toEqual([{ count: 0 }]);
       const independentProjection = start(fixture.b, 'project-independent', stagedB.job);
       const firstProjection = await independentProjection.receive();
-      expect(firstProjection).toMatchObject({ kind: 'projected-stage', feedItemId: expect.any(String) });
+      expect(firstProjection).toMatchObject({ kind: 'projected-stage', feedItemId: expect.any(String),
+        before: { state: 'pending', total: 2, referenced: 0 }, after: { state: 'pending', total: 2, referenced: 1 } });
       expect(await independentProjection.exited).toBe(0);
       const receipt = await admin.query('SELECT feed_item_id,source_item_id,context_digest FROM source_observation_projections '
         + 'WHERE tenant_id=$1 AND scan_job_id=$2 AND external_id=$3', [fixture.tenant, stagedB.job, 'independent-staged-fixture']);
@@ -396,15 +398,33 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
       expect(receipt.rows[0]).toMatchObject({ feed_item_id: firstProjection.feedItemId, context_digest: expect.stringMatching(/^[0-9a-f]{64}$/) });
       const priorFeed = await admin.query('SELECT updated_at FROM feed_items WHERE id=$1', [firstProjection.feedItemId]);
       const retryProjection = start(fixture.b, 'project-independent', stagedB.job);
-      expect(await retryProjection.receive()).toEqual(firstProjection);
+      expect(await retryProjection.receive()).toMatchObject({ kind: 'projected-stage', feedItemId: firstProjection.feedItemId,
+        before: { state: 'pending', total: 2, referenced: 1 }, after: { state: 'pending', total: 2, referenced: 1 } });
       expect(await retryProjection.exited).toBe(0);
       expect((await admin.query('SELECT updated_at FROM feed_items WHERE id=$1', [firstProjection.feedItemId])).rows).toEqual(priorFeed.rows);
       expect((await admin.query('SELECT count(*)::int AS count FROM source_items WHERE tenant_id=$1 AND provider_key=$2 AND provider_item_id=$3',
         [fixture.tenant, 'fake-source', 'independent-staged-fixture'])).rows).toEqual([{ count: 1 }]);
       await locked.query('ROLLBACK');
       const recoveredProjection = start(fixture.b, 'project-shared', stagedB.job);
-      expect(await recoveredProjection.receive()).toMatchObject({ kind: 'projected-stage', feedItemId: expect.any(String) });
+      expect(await recoveredProjection.receive()).toMatchObject({ kind: 'projected-stage', feedItemId: expect.any(String),
+        before: { state: 'pending', total: 2, referenced: 1 }, after: { state: 'items_referenced', total: 2, referenced: 2 } });
       expect(await recoveredProjection.exited).toBe(0);
+      const references = await admin.query<{ external_id: string; source_item_id: string; feed_item_id: string }>(
+        'SELECT external_id,source_item_id,feed_item_id FROM source_observation_projections WHERE scan_job_id=$1', [stagedB.job]);
+      const original = references.rows.find((row) => row.external_id === 'independent-staged-fixture')!;
+      const wrong = references.rows.find((row) => row.external_id === 'shared-staged-fixture')!;
+      // A privileged fixture corrupts a receipt with another valid post's IDs;
+      // the read-only progress check must detect identity drift.
+      await admin.query('UPDATE source_observation_projections SET source_item_id=$3,feed_item_id=$4 WHERE scan_job_id=$1 AND external_id=$2',
+        [stagedB.job, original.external_id, wrong.source_item_id, wrong.feed_item_id]);
+      try {
+        const corrupt = start(fixture.b, 'project-progress', stagedB.job);
+        expect(await corrupt.receive()).toEqual({ kind: 'progress-failed' });
+        expect(await corrupt.exited).toBe(0);
+      } finally {
+        await admin.query('UPDATE source_observation_projections SET source_item_id=$3,feed_item_id=$4 WHERE scan_job_id=$1 AND external_id=$2',
+          [stagedB.job, original.external_id, original.source_item_id, original.feed_item_id]);
+      }
       const afterStagedCursor = await admin.query('SELECT updated_at FROM cursor_checkpoints '
         + "WHERE tenant_id=$1 AND source_binding_id=$2 AND provider_key='fake-source'", [fixture.tenant, fixture.b.binding]);
       expect(afterStagedCursor.rows).toEqual(beforeStagedCursor.rows);
