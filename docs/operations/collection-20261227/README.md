@@ -48,6 +48,13 @@ identified the manager-job boundary, and the successful attempt used a simple
 service once its start job cleared. The native guard was not changed.
 
 A scheduled Hia invocation was deferred during the backup at native admission;
-the exact cause of that refusal was not established. No natural post-install
-source outcome has yet been verified. The candidate still has the shared-writer
-and UNKNOWN limitations above, and CI and release qualification remain open.
+the exact cause of that refusal was not established. In the natural extra-service
+invocation started at 04:47 UTC on 2026-12-28, the first channel,
+`machinelearningresearchnews`, subsequently reported `COMPLETED_VALIDATED`,
+and its selected ticket reached `COMPLETED`. The service selected an older
+queued ticket; the tickets enqueued by the same invocation are not evidence of
+that outcome. At 05:00 UTC the second channel's native admission was still
+running, with no active or UNKNOWN coordinator tickets. The full service result
+and the second channel's outcome were not yet available. The candidate still
+has the shared-writer and UNKNOWN limitations above; CI and release qualification
+remain open.
