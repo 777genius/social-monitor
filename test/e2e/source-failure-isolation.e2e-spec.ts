@@ -18,6 +18,7 @@ import { runWithTenantDatabaseAccess } from '@social-monitor/platform-persistenc
 import { deterministicTestUuid } from './support/deterministic-test-uuid';
 import { checkSourceAdmissionTenantRls } from './support/source-admission-rls-check';
 import { checkCandidateMemoryRefreshRace } from './support/candidate-memory-refresh-race';
+import { checkScopedWorkerProcesses } from './support/source-role-worker-race';
 import type { PrismaSourceCandidateMemoryClient } from '../../libs/ingestion/adapters/persistence/prisma/prisma-ingestion-client';
 
 class OneUnavailableSource implements SourceFetcherPort {
@@ -121,6 +122,7 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       const partialBinding = randomUUID(), laterBinding = randomUUID();
       const partialJob = randomUUID(), laterJob = randomUUID();
       const partialPolicy = randomUUID(), laterPolicy = randomUUID();
+      const scopedA = randomUUID(), scopedB = randomUUID(), policyA = randomUUID(), policyB = randomUUID();
       await client.query('INSERT INTO tenants(id,slug,name,updated_at) VALUES ($1,$2,$3,now())', [tenant, `test-${tenant}`, 'Synthetic tenant']);
       await client.query('INSERT INTO workspaces(id,tenant_id,slug,name,updated_at) VALUES ($1,$2,$3,$4,now())', [workspace, tenant, 'test-workspace', 'Synthetic workspace']);
       await client.query('INSERT INTO interests(id,tenant_id,workspace_id,name,query,updated_at) VALUES ($1,$2,$3,$4,$5,now())',
@@ -128,7 +130,7 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       await client.query('INSERT INTO source_catalog_entries(id,provider_key,display_name,acquisition_mode,readiness,updated_at) VALUES ($1,$2,$3,$4,$5,now())',
         [catalog, `fake-${catalog}`, 'Synthetic source', 'fixture', 'test']);
       for (const [binding, policy] of [[failedBinding, failedPolicy], [healthyBinding, healthyPolicy],
-        [partialBinding, partialPolicy], [laterBinding, laterPolicy]]) {
+        [partialBinding, partialPolicy], [laterBinding, laterPolicy], [scopedA, policyA], [scopedB, policyB]]) {
         await client.query('INSERT INTO source_bindings(id,tenant_id,workspace_id,interest_id,source_catalog_entry_id,capability_profile_version,status,config,updated_at) VALUES ($1,$2,$3,$4,$5,1,$6,$7,now())',
           [binding, tenant, workspace, interest, catalog, 'ENABLED', {}]);
         await client.query('INSERT INTO scan_policies(id,tenant_id,workspace_id,source_binding_id,interval_seconds,freshness_seconds,retry_budget,next_run_at,updated_at) VALUES ($1,$2,$3,$4,3600,3600,0,now(),now())',
@@ -280,6 +282,9 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       await checkCandidateMemoryRefreshRace(client, moduleRef.get<PrismaSourceCandidateMemoryClient>(INGESTION_WORKER_PRISMA_CLIENT),
         { tenant, workspace, interest, binding: healthyBinding, otherBinding: laterBinding });
       await checkSourceAdmissionTenantRls(client, databaseUrl!);
+      await checkScopedWorkerProcesses(client, databaseUrl!, { tenant, workspace, interest,
+        a: { binding: scopedA, policy: policyA, role: 'source_worker_fixture_a' },
+        b: { binding: scopedB, policy: policyB, role: 'source_worker_fixture_b' } });
       const restarted = await Test.createTestingModule({ imports: [IngestionWorkerModule] })
         .overrideProvider(RegistrySourceFetcherAdapter).useValue(new OneUnavailableSource(failedBinding))
         .overrideProvider(ArticleContentSourceItemEnrichmentAdapter).useValue(noopSourceItemEnrichment).compile();
@@ -299,5 +304,5 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
       }
       await client.end();
     }
-  }, 30_000);
+  }, 60_000);
 });

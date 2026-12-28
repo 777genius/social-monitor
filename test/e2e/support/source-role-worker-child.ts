@@ -1,0 +1,92 @@
+import { Test } from '@nestjs/testing';
+import { lstatSync, realpathSync } from 'node:fs';
+import { Client } from 'pg';
+
+import { ArticleContentSourceItemEnrichmentAdapter } from '../../../apps/ingestion-worker/src/article-content-enrichment.module';
+import { IngestionWorkerModule } from '../../../apps/ingestion-worker/src/ingestion-worker.module';
+import { INGESTION_FEED_PROJECTION } from '../../../apps/ingestion-worker/src/ingestion-worker-provider-tokens';
+import { RegistrySourceFetcherAdapter } from '../../../libs/ingestion/adapters/source/registry-source-fetcher.adapter';
+import { ExecuteScanCommandHandler } from '../../../libs/ingestion/interfaces/queue/execute-scan-command.handler';
+import { noopSourceItemEnrichment, type FeedProjectionPort, type SourceFetcherPort } from '../../../libs/ingestion/ports';
+
+type Fixture = { tenant: string; workspace: string; interest: string; binding: string; policy: string; job: string;
+  role: 'source_worker_fixture_a' | 'source_worker_fixture_b'; mode: 'hold' | 'hold-after-projection' | 'run' };
+const run = async (): Promise<void> => {
+  const input = process.env.SOURCE_ISOLATION_TEST_DATABASE_URL;
+  const root = process.env.SOURCE_ISOLATION_TEST_PG_ROOT;
+  const raw = process.env.SOURCE_ROLE_WORKER_FIXTURE;
+  if (!input || !root || !raw || !process.send) throw new Error('Missing private test cluster');
+  const fixture = JSON.parse(raw) as Fixture;
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  if (Object.keys(fixture).sort().join(',') !== 'binding,interest,job,mode,policy,role,tenant,workspace' ||
+      ![fixture.tenant, fixture.workspace, fixture.interest, fixture.binding, fixture.policy, fixture.job].every((v) => uuid.test(v)) ||
+      !['source_worker_fixture_a', 'source_worker_fixture_b'].includes(fixture.role) ||
+      !['hold', 'hold-after-projection', 'run'].includes(fixture.mode)) throw new Error('Invalid synthetic worker scope');
+  const url = new URL(input);
+  if (url.protocol !== 'postgresql:' || url.hostname !== '127.0.0.1' || !url.port ||
+      ['5432', '5433'].includes(url.port) || url.password || url.search || url.hash ||
+      !/^test_source_isolation_[a-z0-9_]+$/.test(url.pathname.slice(1)) ||
+      !/^\/tmp\/TEST-source-isolation-pg\.[A-Za-z0-9]+$/.test(root)) throw new Error('Invalid private test cluster');
+  const info = lstatSync(root), dataInfo = lstatSync(`${root}/data`);
+  if (!info.isDirectory() || !dataInfo.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0) {
+    throw new Error('Private test cluster custody mismatch');
+  }
+  const admin = new Client({ connectionString: input });
+  await admin.connect();
+  try {
+    const result = await admin.query<{ data: string; db: string; version: number }>(
+      "SELECT current_setting('data_directory') AS data,current_database() AS db,current_setting('server_version_num')::int AS version");
+    if (realpathSync(result.rows[0]!.data) !== realpathSync(`${root}/data`) ||
+        result.rows[0]!.db !== url.pathname.slice(1) || result.rows[0]!.version < 170000) {
+      throw new Error('Private test cluster identity mismatch');
+    }
+  } finally { await admin.end(); }
+  url.username = fixture.role;
+  process.env.DATABASE_URL = url.toString();
+  process.env.INGESTION_WORKER_PERSISTENCE = 'prisma';
+  process.env.POSTGRES_RUNTIME_PROCESS = 'ingestion-worker';
+  process.env.POSTGRES_RUNTIME_POOL_MIN = '0';
+  process.env.POSTGRES_RUNTIME_POOL_MAX = '2';
+  const fetcher: SourceFetcherPort = { fetch: async () => {
+    if (fixture.mode === 'hold') {
+      process.send!({ kind: 'held' });
+      await new Promise<void>((resolve) => {
+        process.on('message', (message: unknown) => { if (message === 'resume') resolve(); });
+      });
+    }
+    return { items: [{ externalId: `synthetic-${fixture.job}`,
+      canonicalUrl: `https://example.test/${fixture.job}`, title: 'Synthetic post', body: 'Synthetic body',
+      publishedAt: new Date('2026-12-05T10:00:00Z') }], nextCursor: 'synthetic-cursor', warnings: [] };
+  } };
+  const moduleRef = await Test.createTestingModule({ imports: [IngestionWorkerModule] })
+    .overrideProvider(RegistrySourceFetcherAdapter).useValue(fetcher)
+    .overrideProvider(ArticleContentSourceItemEnrichmentAdapter).useValue(noopSourceItemEnrichment).compile();
+  try {
+    await moduleRef.init();
+    if (fixture.mode === 'hold-after-projection') {
+      const projection = moduleRef.get<FeedProjectionPort>(INGESTION_FEED_PROJECTION);
+      const original = projection.project.bind(projection);
+      projection.project = async (command) => {
+        const result = await original(command);
+        process.send!({ kind: 'projected-and-held' });
+        await new Promise<void>((resolve) => {
+          process.on('message', (message: unknown) => { if (message === 'resume') resolve(); });
+        });
+        return result;
+      };
+    }
+    const handler = moduleRef.get(ExecuteScanCommandHandler);
+    try {
+      const result = await handler.handle({ commandId: fixture.job, commandType: 'ingestion.scan.execute', schemaVersion: 1,
+        correlationId: 'synthetic-correlation', causationId: 'synthetic-cause', payload: {
+          tenantId: fixture.tenant, workspaceId: fixture.workspace, interestId: fixture.interest,
+          sourceBindingId: fixture.binding, scanPolicyId: fixture.policy, scanJobId: fixture.job,
+          providerKey: 'fake-source', sourceQuery: { mode: 'search', query: 'synthetic query' }, retryBudget: 0,
+        } });
+      process.send!({ kind: 'succeeded', fetched: result.fetched, projected: result.projected });
+    } catch (error) {
+      process.send!({ kind: 'rejected', leaseHeld: error instanceof Error && error.message === 'Scan job is already leased' });
+    }
+  } finally { await moduleRef.close(); }
+};
+void run().then(() => process.disconnect?.(), () => { process.stderr.write('Synthetic worker fixture failed\n'); process.exitCode = 1; process.disconnect?.(); });

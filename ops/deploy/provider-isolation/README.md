@@ -181,10 +181,17 @@ active role per source, and irreversibly retires an old role on deactivation;
 identity rows cannot be updated, deleted or truncated through ordinary DML.
 The synthetic test holds an old session open during rotation, rejects role
 reactivation and confirms that activating a new role does not restore the old
-session's access. This protects only admission and job-lease rows; it does not
-prove writer closure or fence any other write table. The tests apply the new
-migration and selected existing tenant policy functions, not the complete
-migration history or production grants. The prior in-memory
+session's access. A further disposable PostgreSQL E2E runs actual Nest ingestion
+workers in distinct OS processes and login roles. While A is paused in fetch,
+a second A job is refused and B writes its feed item and cursor. It then kills
+A after a feed projection committed but before its cursor advances: A's durable
+admission remains, a repeat A is refused, and B completes another scan. The test
+uses broad shared table grants for all other worker tables; it does not prove
+that A is unable to write B's data, establish cgroup/watchdog closure, or
+reconcile A's retained admission. This protects only admission and job-lease
+rows; it does not prove writer closure or fence any other write table. The tests
+apply the new migration and selected existing tenant policy functions, not the
+complete migration history or production grants. The prior in-memory
 and Prisma reproductions do not establish that this race caused the December
 incident.
 
