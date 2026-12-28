@@ -1,16 +1,20 @@
 import { Test } from '@nestjs/testing';
 import { lstatSync, realpathSync } from 'node:fs';
 import { Client } from 'pg';
+import { CryptoIdGenerator, tenantId, workspaceId } from '@social-monitor/shared-kernel';
+import { runWithTenantDatabaseAccess } from '@social-monitor/platform-persistence';
+import { PrismaSourceObservationInbox } from '../../../libs/ingestion/adapters/persistence/prisma/prisma-source-observation-inbox';
+import { stageSourceObservations } from '../../../libs/ingestion/features/execute-scan/stage-source-observations';
 
 import { ArticleContentSourceItemEnrichmentAdapter } from '../../../apps/ingestion-worker/src/article-content-enrichment.module';
 import { IngestionWorkerModule } from '../../../apps/ingestion-worker/src/ingestion-worker.module';
-import { INGESTION_FEED_PROJECTION } from '../../../apps/ingestion-worker/src/ingestion-worker-provider-tokens';
+import { INGESTION_FEED_PROJECTION, INGESTION_WORKER_PRISMA_CLIENT } from '../../../apps/ingestion-worker/src/ingestion-worker-provider-tokens';
 import { RegistrySourceFetcherAdapter } from '../../../libs/ingestion/adapters/source/registry-source-fetcher.adapter';
 import { ExecuteScanCommandHandler } from '../../../libs/ingestion/interfaces/queue/execute-scan-command.handler';
 import { SourceFetchError, noopSourceItemEnrichment, type FeedProjectionPort, type SourceFetcherPort } from '../../../libs/ingestion/ports';
 
 type Fixture = { tenant: string; workspace: string; interest: string; binding: string; policy: string; job: string;
-  role: 'source_worker_fixture_a' | 'source_worker_fixture_b'; mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' };
+  role: 'source_worker_fixture_a' | 'source_worker_fixture_b'; mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' };
 const run = async (): Promise<void> => {
   const input = process.env.SOURCE_ISOLATION_TEST_DATABASE_URL;
   const root = process.env.SOURCE_ISOLATION_TEST_PG_ROOT;
@@ -21,7 +25,7 @@ const run = async (): Promise<void> => {
   if (Object.keys(fixture).sort().join(',') !== 'binding,interest,job,mode,policy,role,tenant,workspace' ||
       ![fixture.tenant, fixture.workspace, fixture.interest, fixture.binding, fixture.policy, fixture.job].every((v) => uuid.test(v)) ||
       !['source_worker_fixture_a', 'source_worker_fixture_b'].includes(fixture.role) ||
-      !['hold', 'hold-after-projection', 'run', 'fail'].includes(fixture.mode)) throw new Error('Invalid synthetic worker scope');
+      !['hold', 'hold-after-projection', 'run', 'fail', 'stage'].includes(fixture.mode)) throw new Error('Invalid synthetic worker scope');
   const url = new URL(input);
   if (url.protocol !== 'postgresql:' || url.hostname !== '127.0.0.1' || !url.port ||
       ['5432', '5433'].includes(url.port) || url.password || url.search || url.hash ||
@@ -65,6 +69,26 @@ const run = async (): Promise<void> => {
     .overrideProvider(ArticleContentSourceItemEnrichmentAdapter).useValue(noopSourceItemEnrichment).compile();
   try {
     await moduleRef.init();
+    if (fixture.mode === 'stage') {
+      const client: unknown = moduleRef.get(INGESTION_WORKER_PRISMA_CLIENT);
+      const inbox = new PrismaSourceObservationInbox(client, new CryptoIdGenerator());
+      const scope = { tenantId: tenantId(fixture.tenant), workspaceId: workspaceId(fixture.workspace) };
+      const item = { externalId: 'same-synthetic-item', canonicalUrl: 'https://example.test/post?token=fixture-secret-value',
+        title: 'Synthetic title', body: 'Synthetic body', publishedAt: new Date('2026-12-01T00:00:00Z'),
+        metadata: { accessToken: 'fixture-secret-value' } };
+      const command = { ...scope, sourceBindingId: fixture.binding, scanJobId: fixture.job,
+        providerKey: 'fake-source', observedAt: new Date('2026-12-01T00:00:01Z'), items: [item] };
+      await runWithTenantDatabaseAccess(scope, () => stageSourceObservations(inbox, command));
+      await runWithTenantDatabaseAccess(scope, () => stageSourceObservations(inbox, command));
+      let mismatchRejected = false;
+      try {
+        await runWithTenantDatabaseAccess(scope, () => stageSourceObservations(inbox, { ...command, items: [
+          { ...item, title: 'Conflicting title' }, { ...item, externalId: 'must-roll-back' },
+        ] }));
+      } catch { mismatchRejected = true; }
+      process.send!({ kind: 'staged', mismatchRejected });
+      return;
+    }
     if (fixture.mode === 'hold-after-projection') {
       const projection = moduleRef.get<FeedProjectionPort>(INGESTION_FEED_PROJECTION);
       const original = projection.project.bind(projection);

@@ -5,7 +5,7 @@ import { checkCandidateRetentionIsolation } from './source-candidate-retention-c
 
 type Source = { binding: string; policy: string; role: 'source_worker_fixture_a' | 'source_worker_fixture_b' };
 type Fixture = { tenant: string; workspace: string; interest: string; a: Source; b: Source };
-type Message = { kind: 'held' | 'projected-and-held' | 'rejected' | 'succeeded'; leaseHeld?: boolean; fetched?: number; projected?: number };
+type Message = { kind: 'held' | 'projected-and-held' | 'rejected' | 'succeeded' | 'staged'; leaseHeld?: boolean; fetched?: number; projected?: number; mismatchRejected?: boolean };
 
 /** Caller has already established that admin is connected to its private synthetic cluster. */
 export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: string, fixture: Fixture): Promise<void> => {
@@ -23,8 +23,8 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     await admin.query('UPDATE source_scan_role_scopes SET active=true WHERE role_name=$1', [source.role]);
   }
   const children: ChildProcess[] = [];
-  const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'run' | 'fail') => {
-    const job = randomUUID();
+  const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage', existingJob?: string) => {
+    const job = existingJob ?? randomUUID();
     const child = spawn(process.execPath, ['-r', 'ts-node/register', '-r', 'tsconfig-paths/register',
       'test/e2e/support/source-role-worker-child.ts'], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], env: {
       PATH: process.env.PATH, SOURCE_ISOLATION_TEST_DATABASE_URL: databaseUrl,
@@ -61,7 +61,44 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     const overlap = start(fixture.a, 'run');
     expect(await overlap.receive()).toEqual({ kind: 'rejected', leaseHeld: true });
     expect(await overlap.exited).toBe(0);
-    const b = start(fixture.b, 'run');
+    const b = start(fixture.b, 'hold');
+    expect(await b.receive()).toEqual({ kind: 'held' });
+    // Hold an uncommitted A observation while the actual Prisma inbox adapter
+    // commits B's observation of the same external item in another process.
+    const aUrl = new URL(databaseUrl);
+    aUrl.username = fixture.a.role;
+    const stageA = new Client({ connectionString: aUrl.toString() });
+    await stageA.connect();
+    try {
+      await stageA.query('BEGIN');
+      await stageA.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",
+        [fixture.tenant, fixture.workspace]);
+      await stageA.query('INSERT INTO source_observation_inbox(id,tenant_id,workspace_id,source_binding_id,scan_job_id,provider_key,'
+        + 'external_id,observed_at,payload) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+      [randomUUID(), fixture.tenant, fixture.workspace, fixture.a.binding, a.job, 'fake-source',
+        'same-synthetic-item', new Date('2026-12-01T00:00:01Z'), { title: 'A uncommitted' }]);
+      const stager = start(fixture.b, 'stage', b.job);
+      expect(await stager.receive()).toEqual({ kind: 'staged', mismatchRejected: true });
+      expect(await stager.exited).toBe(0);
+      const persisted = await admin.query('SELECT source_binding_id,external_id,payload FROM source_observation_inbox '
+        + 'WHERE tenant_id=$1 AND scan_job_id=$2', [fixture.tenant, b.job]);
+      expect(persisted.rows).toHaveLength(1);
+      expect(persisted.rows[0]).toMatchObject({ source_binding_id: fixture.b.binding, external_id: 'same-synthetic-item' });
+      expect(JSON.stringify(persisted.rows)).not.toContain('fixture-secret-value');
+      const notPublished = await admin.query('SELECT '
+        + '(SELECT count(*)::int FROM cursor_checkpoints WHERE tenant_id=$1 AND source_binding_id=$2) AS cursors, '
+        + '(SELECT count(*)::int FROM feed_items WHERE tenant_id=$1 AND source_binding_id=$2) AS posts',
+      [fixture.tenant, fixture.b.binding]);
+      expect(notPublished.rows).toEqual([{ cursors: 0, posts: 0 }]);
+      expect((await stageA.query('SELECT id FROM source_observation_inbox WHERE scan_job_id=$1', [b.job])).rows).toEqual([]);
+      expect((await stageA.query('UPDATE source_observation_inbox SET payload=$1 WHERE scan_job_id=$2', [{}, a.job])).rowCount).toBe(0);
+      expect((await stageA.query('DELETE FROM source_observation_inbox WHERE scan_job_id=$1', [a.job])).rowCount).toBe(0);
+      await stageA.query('ROLLBACK');
+      const afterRollback = await admin.query('SELECT source_binding_id FROM source_observation_inbox '
+        + 'WHERE tenant_id=$1 AND scan_job_id IN ($2,$3)', [fixture.tenant, a.job, b.job]);
+      expect(afterRollback.rows).toEqual([{ source_binding_id: fixture.b.binding }]);
+    } finally { await stageA.end(); }
+    b.child.send('resume');
     expect(await b.receive()).toEqual({ kind: 'succeeded', fetched: 1, projected: 1 });
     expect(await b.exited).toBe(0);
     const cursors = await admin.query('SELECT source_binding_id FROM cursor_checkpoints '

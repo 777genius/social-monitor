@@ -188,4 +188,41 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION public."purge_expired_source_candidate_memory"(timestamptz,integer) FROM PUBLIC;
+-- Per-binding durable inbox: no cross-binding canonical identity constraint.
+-- Rows are append-only for all non-bypass roles. A later audited materializer,
+-- completeness protocol and retention operation are still required.
+CREATE TABLE "source_observation_inbox" (
+  "id" UUID NOT NULL PRIMARY KEY,
+  "tenant_id" UUID NOT NULL,
+  "workspace_id" UUID NOT NULL,
+  "source_binding_id" UUID NOT NULL,
+  "scan_job_id" UUID NOT NULL,
+  "provider_key" TEXT NOT NULL CHECK (length("provider_key")>0),
+  "external_id" TEXT NOT NULL CHECK (length("external_id")>0),
+  "observed_at" TIMESTAMPTZ(6) NOT NULL,
+  "payload" JSONB NOT NULL CHECK (jsonb_typeof("payload")='object'),
+  "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX "source_observation_inbox_item_key" ON "source_observation_inbox"
+  ("tenant_id","workspace_id","source_binding_id","scan_job_id","provider_key","external_id");
+CREATE INDEX "source_observation_inbox_scope_idx" ON "source_observation_inbox"
+  ("tenant_id","workspace_id","source_binding_id","scan_job_id");
+ALTER TABLE "source_observation_inbox" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "source_observation_inbox" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "tenant_isolation" ON "source_observation_inbox"
+  USING (public.social_monitor_rls_workspace_match("tenant_id","workspace_id"))
+  WITH CHECK (public.social_monitor_rls_workspace_match("tenant_id","workspace_id"));
+CREATE POLICY "source_scope" ON "source_observation_inbox" AS RESTRICTIVE
+  USING (EXISTS (SELECT 1 FROM "source_scan_admissions" a
+    WHERE a."tenant_id"="source_observation_inbox"."tenant_id"
+      AND a."workspace_id"="source_observation_inbox"."workspace_id"
+      AND a."source_binding_id"="source_observation_inbox"."source_binding_id"
+      AND a."scan_job_id"="source_observation_inbox"."scan_job_id"))
+  WITH CHECK (EXISTS (SELECT 1 FROM "source_scan_admissions" a
+    WHERE a."tenant_id"="source_observation_inbox"."tenant_id"
+      AND a."workspace_id"="source_observation_inbox"."workspace_id"
+      AND a."source_binding_id"="source_observation_inbox"."source_binding_id"
+      AND a."scan_job_id"="source_observation_inbox"."scan_job_id"));
+CREATE POLICY "no_update" ON "source_observation_inbox" AS RESTRICTIVE FOR UPDATE USING (false) WITH CHECK (false);
+CREATE POLICY "no_delete" ON "source_observation_inbox" AS RESTRICTIVE FOR DELETE USING (false);
 COMMIT;

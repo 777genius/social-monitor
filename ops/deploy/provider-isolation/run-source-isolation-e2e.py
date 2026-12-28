@@ -67,7 +67,7 @@ def main():
         url = f'postgresql://{username}@127.0.0.1:{port}/{DATABASE}'
         env.update(DATABASE_URL=url, SOURCE_ISOLATION_TEST_DATABASE_URL=url, SOURCE_ISOLATION_TEST_PG_ROOT=str(root))
         run([tools['node'], 'node_modules/prisma/build/index.js', 'db', 'push'], stdout=subprocess.DEVNULL)
-        run(sql + ['-c', 'DROP TABLE source_scan_admissions,source_scan_role_scopes; '
+        run(sql + ['-c', 'DROP TABLE source_scan_admissions,source_scan_role_scopes,source_observation_inbox; '
                    'CREATE ROLE social_monitor_public_schema_owner NOLOGIN; '
                    'CREATE ROLE social_monitor_tenant_system_runtime NOLOGIN; '
                    'GRANT USAGE,CREATE ON SCHEMA public TO social_monitor_public_schema_owner; '

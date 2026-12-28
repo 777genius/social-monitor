@@ -210,6 +210,20 @@ PostgreSQL 17 tools on `PATH`, and repository dependencies installed:
 python3 -B ops/deploy/provider-isolation/run-source-isolation-e2e.py
 ```
 
+An uninstalled `source_observation_inbox` and Prisma adapter also stage
+sanitized per-binding observations with append-only worker policies. In the
+same disposable E2E, B stages an item while A holds an uncommitted insert of
+the same provider item; B commits independently and survives A's rollback.
+An identical retry is accepted and a conflicting replay rolls back the whole
+batch; retries must retain the same observation time. The staging entrypoint
+strips fetch-only fields and sanitizes stored URLs, text and metadata, but the
+adapter itself trusts callers to provide sanitized observations. The worker is
+not wired to use the inbox. The inbox has no
+batch-completeness or cursor-commit protocol, materializer, provider-identity
+binding, production authorization/retention worker, offboarding or tested
+restore; staging does not mean the item is published. Its stored content is
+user data and must not be deployed without those controls.
+
 The runner creates and verifies its own private local cluster and does not use
 an existing application database. PostgreSQL cases are otherwise skipped when
 their explicit test configuration is absent. The prior in-memory and Prisma

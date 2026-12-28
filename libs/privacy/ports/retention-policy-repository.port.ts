@@ -4,6 +4,7 @@ export type RetentionDeleteMode =
   | 'hard_delete_after_account_closure'
   | 'retain_until_catalog_deprecated'
   | 'retain_until_verified_source_closure'
+  | 'retain_until_projection_and_verified_closure'
   | 'hard_delete_after_source_binding_deleted'
   | 'hard_delete_after_replay_window'
   | 'hard_delete_or_tombstone_if_referenced'

@@ -151,6 +151,7 @@ describe("quality gate lifecycle and Telegram native inventory", () => {
     { "check:collection-outage-lifecycle": "true" },
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].split(" && ")[0] },
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" test/e2e/source-cursor-race.e2e-spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" libs/ingestion/features/execute-scan/stage-source-observations.spec.ts", "") },
   ])("rejects weakened collector integration %j", (changed) => {
     expect(checkLifecycleInventory({ ...packageScripts, ...changed }))
       .toEqual([expect.stringContaining("mandatory collector coordination scratch checks")]);
