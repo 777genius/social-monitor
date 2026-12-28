@@ -6,14 +6,15 @@ import { tenantId, workspaceId } from '@social-monitor/shared-kernel';
 
 import { ArticleContentSourceItemEnrichmentAdapter } from '../../apps/ingestion-worker/src/article-content-enrichment.module';
 import { IngestionWorkerModule } from '../../apps/ingestion-worker/src/ingestion-worker.module';
-import { INGESTION_FEED_PROJECTION } from '../../apps/ingestion-worker/src/ingestion-worker-provider-tokens';
+import { INGESTION_FEED_PROJECTION, INGESTION_SOURCE_CANDIDATE_MEMORY } from '../../apps/ingestion-worker/src/ingestion-worker-provider-tokens';
 import { InMemoryFeedItemReadRepository } from '../../libs/feed/adapters/persistence/in-memory-feed-item-read.repository';
 import { InMemoryScanAttemptRepository } from '../../libs/ingestion/adapters/persistence/in-memory-scan-attempt.repository';
 import { InMemoryScanCursorRepository } from '../../libs/ingestion/adapters/persistence/in-memory-scan-cursor.repository';
 import { InMemorySourceItemRepository } from '../../libs/ingestion/adapters/persistence/in-memory-source-item.repository';
 import { RegistrySourceFetcherAdapter } from '../../libs/ingestion/adapters/source/registry-source-fetcher.adapter';
 import { ExecuteScanCommandHandler } from '../../libs/ingestion/interfaces/queue/execute-scan-command.handler';
-import { SourceFetchError, noopSourceItemEnrichment, type FeedProjectionPort, type FetchSourceItemsCommand, type SourceFetcherPort } from '../../libs/ingestion/ports';
+import { SourceFetchError, noopSourceItemEnrichment, type FeedProjectionPort, type FetchSourceItemsCommand, type SourceCandidateMemoryPort, type SourceFetcherPort } from '../../libs/ingestion/ports';
+import { runWithTenantDatabaseAccess } from '@social-monitor/platform-persistence';
 import { deterministicTestUuid } from './support/deterministic-test-uuid';
 
 class OneUnavailableSource implements SourceFetcherPort {
@@ -187,6 +188,24 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
         { source_binding_id: healthyBinding }, { source_binding_id: laterBinding },
       ]));
       expect(finalCursors.rows).not.toEqual(expect.arrayContaining([{ source_binding_id: partialBinding }]));
+
+      const memory = moduleRef.get<SourceCandidateMemoryPort>(INGESTION_SOURCE_CANDIDATE_MEMORY);
+      const memoryScope = { tenantId: tenantId(tenant), workspaceId: workspaceId(workspace), interestId: interest,
+        providerKey: 'fake-source', scopeFingerprint: 'synthetic-scope', policyVersion: 'synthetic-policy' };
+      const expired = { externalId: 'synthetic-expired', fingerprint: 'synthetic', contentFingerprint: 'synthetic',
+        decision: 'processed' as const, reasonCode: 'already_processed' as const, expiresAt: new Date('2026-01-02T00:00:00Z') };
+      await runWithTenantDatabaseAccess(memoryScope, async () => {
+        for (const sourceBindingId of [failedBinding, healthyBinding]) {
+          await memory.remember({ ...memoryScope, sourceBindingId, rememberedAt: new Date('2026-01-01T00:00:00Z'), candidates: [expired] });
+        }
+        await memory.remember({ ...memoryScope, sourceBindingId: healthyBinding,
+          rememberedAt: new Date('2026-01-03T00:00:00Z'), candidates: [] });
+      });
+      const remainingMemory = await client.query(
+        'SELECT source_binding_id FROM source_candidate_memory WHERE tenant_id=$1 AND scope_fingerprint=$2',
+        [tenant, memoryScope.scopeFingerprint],
+      );
+      expect(remainingMemory.rows).toEqual([{ source_binding_id: failedBinding }]);
     } finally {
       if (moduleRef) await moduleRef.close();
       for (const [name, value] of Object.entries(savedEnvironment)) {

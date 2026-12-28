@@ -193,6 +193,29 @@ describe("PrismaSourceCandidateMemoryRepository", () => {
       "active",
     ]);
   });
+
+  it("purges only this binding and retains records refreshed during cleanup", async () => {
+    const fake = new FakeCandidateMemoryClient();
+    let id = 0;
+    const repository = new PrismaSourceCandidateMemoryRepository(fake.client(), {
+      generate: () => `memory-${++id}`,
+    });
+    const scope = memoryScope();
+    const rememberedAt = new Date("2026-07-11T00:00:00.000Z");
+    const candidate = (externalId: string) => ({
+      externalId, fingerprint: externalId, contentFingerprint: externalId,
+      decision: "processed" as const, reasonCode: "already_processed" as const,
+      expiresAt: new Date("2026-07-11T01:00:00.000Z"),
+    });
+    await repository.remember({ ...scope, rememberedAt, candidates: [candidate("expired"), candidate("refreshed")] });
+    await repository.remember({ ...scope, sourceBindingId: "other-binding", rememberedAt, candidates: [candidate("other")] });
+    fake.beforeDelete = () => {
+      const index = fake.records.findIndex((record) => record.providerItemId === "refreshed");
+      fake.records[index] = { ...fake.records[index]!, expiresAt: new Date("2026-07-11T03:00:00.000Z") };
+    };
+    await repository.remember({ ...scope, rememberedAt: new Date("2026-07-11T02:00:00.000Z"), candidates: [] });
+    expect(fake.records.map((record) => record.providerItemId).sort()).toEqual(["other", "refreshed"]);
+  });
 });
 
 const memoryScope = () => ({
@@ -207,17 +230,22 @@ const memoryScope = () => ({
 
 class FakeCandidateMemoryClient {
   readonly records: PrismaSourceCandidateMemoryRecord[] = [];
+  beforeDelete?: () => void;
 
   client(): PrismaSourceCandidateMemoryClient {
     return {
       sourceCandidateMemory: {
         deleteMany: async (args) => {
+          this.beforeDelete?.();
           const before = this.records.length;
           for (let index = this.records.length - 1; index >= 0; index -= 1) {
             const record = this.records[index]!;
             if (
               record.tenantId === args.where.tenantId &&
               record.workspaceId === args.where.workspaceId &&
+              record.sourceBindingId === args.where.sourceBindingId &&
+              record.providerKey === args.where.providerKey &&
+              record.expiresAt <= args.where.expiresAt.lte &&
               args.where.id.in.includes(record.id)
             ) {
               this.records.splice(index, 1);

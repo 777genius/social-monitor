@@ -66,6 +66,9 @@ export type PrismaSourceCandidateMemoryClient = {
       readonly where: {
         readonly tenantId: string;
         readonly workspaceId: string;
+        readonly sourceBindingId: string;
+        readonly providerKey: string;
+        readonly expiresAt: { readonly lte: Date };
         readonly id: { readonly in: readonly string[] };
       };
     }): Promise<{ readonly count: number }>;
