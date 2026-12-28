@@ -30,6 +30,22 @@ or obtain it through role membership. PostgreSQL superusers and `BYPASSRLS` role
 ignore row security, and table-owner behavior depends on `FORCE ROW LEVEL
 SECURITY`; all are part of the live grant audit.
 
+The scan control plane currently shares the same runtime connection across
+several distinct authorities:
+
+| Consumer | Required operation to preserve |
+| --- | --- |
+| Monitoring scheduler and dispatch | Read due policies, including the system-scoped due list; create or update policies; atomically enqueue a job and its outbox command. |
+| API and summary readers | Read tenant-scoped historical jobs after their source admission has ended; recovery also locks evidence rows. |
+| Event relay | Mark an enqueued job failed if publication exhausts retries, tied to the current outbox claim. This happens before a worker admission. |
+| Source worker | Write its own attempt and terminal outcome under its active source admission; it must not acquire any control-plane authority. |
+
+The restrictive source policy applies to all roles, so adding a permissive
+scheduler or reader policy alone cannot restore these operations. Separate
+credentials and scoped policy branches or narrowly bounded definer operations
+must be designed and tested with the real adapters. Do not grant the shared
+runtime or a source worker a scheduler/owner role merely to restore access.
+
 The candidate role's authorization must cover inserts, updates, deletes,
 upserts and all indirect effects. In particular, prove how an already-committed
 source item shared by two bindings remains readable and correctly deduplicated
