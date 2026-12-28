@@ -23,6 +23,14 @@ binding-restrictive RLS, a second binding cannot read an existing item, an
 test exercises the current Prisma schema with a recreated tenant policy, not
 the deployed migration history, and does not prescribe a deduplication fix.
 
+The retained-metric inventory includes binding and catalog authority epochs in
+its configuration digest, matching the current Prisma scalar projection. Those
+new fields change digests from before the migration and from the earlier raw
+SQL projection. Unfinished refresh manifests can therefore be refused as stale;
+reconcile them before cutover. The digest does not include the capability
+profile epoch. PostgreSQL read/list parity after the full migration still needs
+verification.
+
 The runtime attaches tenant/workspace context using the guarded database pool;
 that context by itself is not evidence of source-specific authority. A writer
 must not be able to choose a wider scope, use the old shared unrestricted role,

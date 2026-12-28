@@ -11,9 +11,9 @@ export function inventoryFixture(size = 1) {
     publishedAt: date, observedAt: date, lastObservedAt: date, contentHash: "fixture-hash", schemaVersion: 1,
     metadata: { kind: "reddit_post", score: 5, provenance: "fixture" }, engagementSnapshot: null }));
   const bindings: Row[] = ["z", "a"].map((suffix) => ({ id: `binding-${suffix}`, ...owned, interestId: `interest-${suffix}`,
-    sourceCatalogEntryId: `catalog-${suffix}`, status: "ENABLED", deletedAt: null, config: { mode: "fixture" } }));
+    sourceCatalogEntryId: `catalog-${suffix}`, sourceAuthorityEpoch: `binding-epoch-${suffix}`, status: "ENABLED", deletedAt: null, config: { mode: "fixture" } }));
   const interests: Row[] = ["z", "a"].map((suffix) => ({ id: `interest-${suffix}`, ...owned, status: "ENABLED", deletedAt: null }));
-  const catalogs: Row[] = ["z", "a"].map((suffix) => ({ id: `catalog-${suffix}`, providerKey: "reddit", displayName: "Fixture" }));
+  const catalogs: Row[] = ["z", "a"].map((suffix) => ({ id: `catalog-${suffix}`, providerKey: "reddit", sourceAuthorityEpoch: `catalog-epoch-${suffix}`, displayName: "Fixture" }));
   const feeds: Row[] = [];
   const observations: Row[] = [];
   const calls: { table: string; args: Row; returned: number }[] = [];
