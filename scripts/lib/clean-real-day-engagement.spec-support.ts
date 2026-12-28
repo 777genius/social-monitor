@@ -20,6 +20,10 @@ export class AcquisitionDatabaseFixture {
 
   readonly connection = {
     ...this.tables,
+    $executeRawUnsafe: async (sql: string) => {
+      if (sql !== "SET LOCAL lock_timeout = '1000ms'") throw new Error('Unexpected experimental fixture SQL');
+      return 0;
+    },
     $queryRaw: async (query: TemplateStringsArray, ...values: unknown[]) => {
       // This engagement fixture has native self-posts only: no article URL,
       // pending capture or legacy opportunity. Still exercise the real due query.

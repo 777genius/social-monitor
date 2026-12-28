@@ -172,6 +172,8 @@ describe("quality gate lifecycle and Telegram native inventory", () => {
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" test/e2e/support/source-isolation-test-env.spec.ts", "") },
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" test/e2e/support/source-cursor-role-router.spec.ts", "") },
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" scripts/lib/targeted-provider-collection.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" scripts/lib/clean-real-day-feed-lock-timeout.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" libs/platform/persistence/src/write-retry.spec.ts", "") },
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" --clean-env", "") },
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace("--timeout-ms 225000 --clean-env", "--timeout-ms 225000") },
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" --copy-env SOURCE_ISOLATION_TEST_DATABASE_URL", "") },

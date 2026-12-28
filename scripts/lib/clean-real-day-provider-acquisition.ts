@@ -216,6 +216,7 @@ export const executeCleanRealDayProviderAcquisition = async (params: {
           includeGitHub: !closedRequestedUtcDay,
           scanExecution: params.scanExecution,
           xMissingOnly: params.xMissingOnly,
+          parallelInitialSources: params.parallelInitialSources,
         });
 
   return runCleanRealDayProviderAcquisitionPlan({
@@ -320,6 +321,7 @@ export const buildLiveRuntime = (params: {
   readonly includeGitHub: boolean;
   readonly scanExecution?: CollectionScanExecution;
   readonly xMissingOnly?: boolean;
+  readonly parallelInitialSources?: boolean;
 }): {
   readonly executeScan: ExecuteScanUseCase;
   readonly scanExecution: CollectionScanExecution;
@@ -346,7 +348,8 @@ export const buildLiveRuntime = (params: {
   const missingOnlyFetcher = params.xMissingOnly ? new XMissingOnlyFetcher(
     fetcher, params.targets, (scope, candidates) => readExistingXIdentities(params.connection, scope, candidates),
   ) : undefined;
-  const feedClient = cleanRealDayFeedProjectionClient(params.connection);
+  const feedClient = cleanRealDayFeedProjectionClient(params.connection,
+    params.parallelInitialSources ? { lockTimeoutMs: 1000 } : undefined);
   const projectionClient = params.xMissingOnly ? {
     ...feedClient,
     $transaction: <T>(operation: (transaction: FeedProjectionClient) => Promise<T>, options: {
@@ -395,11 +398,20 @@ export const runCleanRealDayLiveTargetWithDatabaseAccess = <Result>(
 
 export const cleanRealDayFeedProjectionClient = (
   connection: CleanRealDayFeedProjectionConnection,
+  settings?: { readonly lockTimeoutMs: 1000 },
 ): TransactionalFeedProjectionClient => ({
   feedItem: connection.feedItem,
   feedSignalBaselineSample: connection.feedSignalBaselineSample,
   $transaction: (operation, options) =>
-    connection.$transaction(operation, {
+    connection.$transaction(async (transaction) => {
+      if (settings !== undefined) {
+        if (settings.lockTimeoutMs !== 1000 || typeof transaction.$executeRawUnsafe !== 'function') {
+          throw new Error('Experimental feed lock timeout unavailable');
+        }
+        await transaction.$executeRawUnsafe("SET LOCAL lock_timeout = '1000ms'");
+      }
+      return operation(transaction);
+    }, {
       ...options,
       maxWait: 30_000,
       timeout: 300_000,

@@ -165,3 +165,85 @@ it("persists an independent source while another initial fetch is held", async (
     expect.objectContaining({ providerKey: "hacker-news", status: "succeeded" }),
   ]));
 }, 15_000);
+
+it("reports a feed lock conflict without advancing its cursor while another source succeeds", async () => {
+  const db = new AcquisitionDatabaseFixture();
+  const now = new Date("2026-09-04T12:00:00.000Z");
+  const scope = { tenantId: "11111111-1111-4111-8111-111111111111",
+    workspaceId: "22222222-2222-4222-8222-222222222222",
+    interestId: "33333333-3333-4333-8333-333333333333", interestQuery: "synthetic" };
+  const blocked: CleanRealDaySourceBindingTarget = { ...scope, providerKey: "reddit",
+    sourceBindingId: "44444444-4444-4444-8444-444444444444", scanPolicyId: "55555555-5555-4555-8555-555555555555",
+    config: { mode: "search", limit: 1 }, sourceQuery: { mode: "search", query: "synthetic" } };
+  const independent: CleanRealDaySourceBindingTarget = { ...blocked, providerKey: "hacker-news",
+    sourceBindingId: "66666666-6666-4666-8666-666666666666", scanPolicyId: "77777777-7777-4777-8777-777777777777" };
+  let releaseIndependent!: () => void, markIndependentStarted!: () => void;
+  const conflictObserved = new Promise<void>((resolve) => { releaseIndependent = resolve; });
+  const independentStarted = new Promise<void>((resolve) => { markIndependentStarted = resolve; });
+  let conflicts = 0, timer: NodeJS.Timeout | undefined;
+  jest.spyOn(SystemClock.prototype, "now").mockReturnValue(now);
+  jest.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Synthetic test must not use HTTP"));
+  jest.spyOn(HttpReadabilityArticleContentExtractor.prototype, "extract").mockRejectedValue(new Error("No HTTP"));
+  const feedTable = db.tables.feedItem!;
+  const upsert = feedTable.upsert.bind(feedTable);
+  jest.spyOn(feedTable, "upsert").mockImplementation(async (args) => {
+    if (args.create?.sourceBindingId === blocked.sourceBindingId) {
+      conflicts += 1;
+      releaseIndependent();
+      throw Object.assign(new Error("synthetic feed lock timeout"), { code: "55P03" });
+    }
+    return upsert(args);
+  });
+  jest.spyOn(RegistrySourceFetcherAdapter.prototype, "fetch").mockImplementation(async (command) => {
+    if (command.sourceBindingId === independent.sourceBindingId) {
+      markIndependentStarted();
+      await conflictObserved;
+      // The fixture models rollback by restoring snapshots; wait until the
+      // failing transaction has unwound before the other source writes.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    } else if (command.sourceBindingId === blocked.sourceBindingId) {
+      await independentStarted;
+    } else throw new Error("Unexpected synthetic binding");
+    const isIndependent = command.sourceBindingId === independent.sourceBindingId;
+    return { items: [{ externalId: isIndependent ? "synthetic-feed-c" : "synthetic-feed-b",
+      canonicalUrl: isIndependent ? "https://example.test/feed-c" : "https://example.test/feed-b",
+      title: "Synthetic", body: "Synthetic", publishedAt: now }],
+    nextCursor: isIndependent ? "synthetic-cursor-c" : "synthetic-cursor-b", warnings: [] };
+  });
+  const pending = executeCleanRealDayProviderAcquisition({ targets: [blocked, independent], connection: db.connection,
+    durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader, requestedUtcDay: "2026-09-04",
+    targetWindowEndedAt: new Date("2026-09-05T00:00:00Z"), runStartedAt: now, waitForXReadiness: false,
+    parallelInitialSources: true });
+  const settled = pending.then((value) => ({ value }), (error: unknown) => ({ error }));
+  try {
+    const observed = await Promise.race([
+      settled,
+      new Promise<{ timeout: true }>((resolve) => { timer = setTimeout(() => resolve({ timeout: true }), 5_000); }),
+    ]);
+    if ("timeout" in observed) throw new Error("Synthetic feed conflict test timed out");
+    if ("error" in observed) throw observed.error;
+    expect(conflicts).toBe(1);
+    expect(observed.value).toEqual(expect.arrayContaining([
+      expect.objectContaining({ providerKey: "reddit", status: "failed" }),
+      expect.objectContaining({ providerKey: "hacker-news", status: "succeeded" }),
+    ]));
+    expect(db.rows("sourceItem")).toEqual(expect.arrayContaining([
+      expect.objectContaining({ sourceBindingId: blocked.sourceBindingId }),
+      expect.objectContaining({ sourceBindingId: independent.sourceBindingId }),
+    ]));
+    expect(db.rows("feedItem")).toEqual([expect.objectContaining({ sourceBindingId: independent.sourceBindingId })]);
+    expect(db.rows("cursorCheckpoint")).toEqual([expect.objectContaining({ sourceBindingId: independent.sourceBindingId,
+      providerKey: "hacker-news", cursorPayload: { cursor: "synthetic-cursor-c" } })]);
+    expect(db.rows("scanAttempt")).toEqual(expect.arrayContaining([
+      expect.objectContaining({ sourceBindingId: blocked.sourceBindingId, status: "FAILED" }),
+      expect.objectContaining({ sourceBindingId: independent.sourceBindingId, status: "SUCCEEDED" }),
+    ]));
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    markIndependentStarted();
+    releaseIndependent();
+    await settled;
+    jest.restoreAllMocks();
+  }
+}, 15_000);
