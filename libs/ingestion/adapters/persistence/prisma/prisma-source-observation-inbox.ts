@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { withPrismaWriteRetry } from '@social-monitor/platform-persistence';
 import type { IdGenerator } from '@social-monitor/shared-kernel';
 
@@ -6,15 +7,19 @@ import type { SourceObservationInboxEntry, SourceObservationInboxPort, StageSour
 type InboxKey = Pick<StageSourceObservationsCommand, 'tenantId' | 'workspaceId' | 'sourceBindingId' | 'scanJobId' | 'providerKey'>;
 type InboxRow = InboxKey & { readonly id: string; readonly externalId: string; readonly observedAt: Date;
   readonly payload: SourceObservationInboxEntry };
-type InboxTransaction = { readonly sourceObservationInbox: {
+type BatchRow = InboxKey & { readonly id: string; readonly observedAt: Date; readonly itemCount: number; readonly payloadDigest: string };
+type InboxTransaction = { readonly sourceObservationBatch: {
+  createMany(args: { readonly data: readonly BatchRow[]; readonly skipDuplicates: true }): Promise<{ readonly count: number }>;
+  findMany(args: { readonly where: InboxKey }): Promise<readonly BatchRow[]>;
+}; readonly sourceObservationInbox: {
   createMany(args: { readonly data: readonly InboxRow[]; readonly skipDuplicates: true }): Promise<{ readonly count: number }>;
-  findMany(args: { readonly where: InboxKey & { readonly externalId: { readonly in: readonly string[] } } }):
+  findMany(args: { readonly where: InboxKey }):
     Promise<readonly { readonly externalId: string; readonly observedAt: Date; readonly payload: unknown }[]>;
 } };
 type InboxClient = { $transaction<T>(operation: (transaction: InboxTransaction) => Promise<T>,
   options: { readonly isolationLevel: 'Serializable' }): Promise<T> };
 
-/** Append sanitized observations atomically. Not a projection or cursor commit. */
+/** Atomically persist one sanitized batch. Not a projection or cursor commit. */
 export class PrismaSourceObservationInbox implements SourceObservationInboxPort {
   constructor(private readonly prisma: unknown, private readonly ids: IdGenerator) {}
 
@@ -28,17 +33,26 @@ export class PrismaSourceObservationInbox implements SourceObservationInboxPort 
       if (previous !== undefined && stableJson(previous) !== stableJson(entry)) throw new Error('Conflicting source observation replay');
       byId.set(entry.externalId, entry);
     }
-    if (byId.size === 0) return;
     const key: InboxKey = { tenantId: command.tenantId, workspaceId: command.workspaceId,
       sourceBindingId: command.sourceBindingId, scanJobId: command.scanJobId, providerKey: command.providerKey };
     const client = this.prisma as Partial<InboxClient>;
     if (typeof client.$transaction !== 'function') throw new Error('Source observation inbox requires a transaction');
     const rows: InboxRow[] = [...byId].map(([externalId, payload]) => ({ ...key, id: this.ids.generate(),
       externalId, observedAt: command.observedAt, payload }));
+    const payloadDigest = createHash('sha256').update(stableJson([...byId.entries()]
+      .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))).digest('hex');
+    const batch: BatchRow = { ...key, id: this.ids.generate(), observedAt: command.observedAt,
+      itemCount: byId.size, payloadDigest };
     await withPrismaWriteRetry(() => client.$transaction!(async (transaction) => {
-      await transaction.sourceObservationInbox.createMany({ data: rows, skipDuplicates: true });
-      const persisted = await transaction.sourceObservationInbox.findMany({ where: { ...key,
-        externalId: { in: [...byId.keys()] } } });
+      await transaction.sourceObservationBatch.createMany({ data: [batch], skipDuplicates: true });
+      const batches = await transaction.sourceObservationBatch.findMany({ where: key });
+      if (batches.length !== 1 || batches[0]!.itemCount !== batch.itemCount ||
+          batches[0]!.payloadDigest !== batch.payloadDigest ||
+          batches[0]!.observedAt.getTime() !== batch.observedAt.getTime()) {
+        throw new Error('Conflicting source observation batch replay');
+      }
+      if (rows.length > 0) await transaction.sourceObservationInbox.createMany({ data: rows, skipDuplicates: true });
+      const persisted = await transaction.sourceObservationInbox.findMany({ where: key });
       if (persisted.length !== byId.size || persisted.some((record) => {
         const expected = byId.get(record.externalId);
         return expected === undefined || record.observedAt.getTime() !== command.observedAt.getTime() ||
@@ -54,7 +68,7 @@ const canonical = (value: unknown): unknown => {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (Array.isArray(value)) return value.map(canonical);
   if (typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype) {
-    return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))
+    return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
       .map(([key, nested]) => [key, canonical(nested)]));
   }
   throw new Error('Invalid source observation payload');

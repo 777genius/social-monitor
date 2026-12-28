@@ -99,7 +99,12 @@ back. This only proves isolated durable staging; no production materializer,
 cursor protocol, feed projection, retention, migration, complete write authorization
 or recovery is implemented. Staging success must not be reported as published
 coverage or authorize cursor advancement before the missing durable protocol is
-proven. Both SQL functions use a test-cluster superuser owner and are unsuitable
+proven. The experimental Prisma adapter also records a batch count and digest in
+the same transaction as its rows, including for empty batches, and rejects a
+replay with added or missing observations. This is an adapter-level replay check,
+not proof that the provider returned complete data: direct database inserts can
+bypass the adapter and the future materializer must verify the actual batch before
+using it. No cursor or conversation-unit completeness is captured. Both SQL functions use a test-cluster superuser owner and are unsuitable
 for production deployment.
 
 `postgres-materializer-prototype.sql` adds a **test-only** materialization

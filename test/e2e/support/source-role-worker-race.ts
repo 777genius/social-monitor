@@ -5,7 +5,7 @@ import { checkCandidateRetentionIsolation } from './source-candidate-retention-c
 
 type Source = { binding: string; policy: string; role: 'source_worker_fixture_a' | 'source_worker_fixture_b' };
 type Fixture = { tenant: string; workspace: string; interest: string; a: Source; b: Source };
-type Message = { kind: 'held' | 'projected-and-held' | 'rejected' | 'succeeded' | 'staged'; leaseHeld?: boolean; fetched?: number; projected?: number; mismatchRejected?: boolean };
+type Message = { kind: 'held' | 'projected-and-held' | 'rejected' | 'succeeded' | 'staged' | 'empty-staged'; leaseHeld?: boolean; fetched?: number; projected?: number; mismatchRejected?: boolean; subsetRejected?: boolean; supersetRejected?: boolean; changedRejected?: boolean };
 
 /** Caller has already established that admin is connected to its private synthetic cluster. */
 export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: string, fixture: Fixture): Promise<void> => {
@@ -23,7 +23,7 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     await admin.query('UPDATE source_scan_role_scopes SET active=true WHERE role_name=$1', [source.role]);
   }
   const children: ChildProcess[] = [];
-  const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage', existingJob?: string) => {
+  const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' | 'stage-empty', existingJob?: string) => {
     const job = existingJob ?? randomUUID();
     const child = spawn(process.execPath, ['-r', 'ts-node/register', '-r', 'tsconfig-paths/register',
       'test/e2e/support/source-role-worker-child.ts'], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], env: {
@@ -139,11 +139,15 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
         [randomUUID(), fixture.tenant, fixture.workspace, fixture.a.binding, a.job, 'fake-source',
           'same-synthetic-item', new Date('2026-12-01T00:00:01Z'), { title: 'A uncommitted' }]);
         const stager = start(fixture.b, 'stage', b.job);
-        expect(await stager.receive()).toEqual({ kind: 'staged', mismatchRejected: true });
+        expect(await stager.receive()).toEqual({ kind: 'staged', mismatchRejected: true, subsetRejected: true, supersetRejected: true });
         expect(await stager.exited).toBe(0);
         const persisted = await admin.query('SELECT source_binding_id,external_id,payload FROM source_observation_inbox '
           + 'WHERE tenant_id=$1 AND scan_job_id=$2', [fixture.tenant, b.job]);
         expect(persisted.rows).toHaveLength(1);
+        const batch = await admin.query('SELECT item_count,payload_digest FROM source_observation_batches WHERE tenant_id=$1 AND scan_job_id=$2',
+          [fixture.tenant, b.job]);
+        expect(batch.rows).toHaveLength(1);
+        expect(batch.rows[0]).toMatchObject({ item_count: 1, payload_digest: expect.stringMatching(/^[0-9a-f]{64}$/) });
         expect(persisted.rows[0]).toMatchObject({ source_binding_id: fixture.b.binding, external_id: 'same-synthetic-item' });
         expect(JSON.stringify(persisted.rows)).not.toContain('fixture-secret-value');
         const notPublished = await admin.query('SELECT '
@@ -159,6 +163,11 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
           + 'WHERE tenant_id=$1 AND scan_job_id IN ($2,$3)', [fixture.tenant, a.job, b.job]);
         expect(afterRollback.rows).toEqual([{ source_binding_id: fixture.b.binding }]);
       } finally { await stageA.end(); }
+      const empty = start(fixture.a, 'stage-empty', a.job);
+      expect(await empty.receive()).toEqual({ kind: 'empty-staged', changedRejected: true });
+      expect(await empty.exited).toBe(0);
+      expect((await admin.query('SELECT item_count FROM source_observation_batches WHERE scan_job_id=$1', [a.job])).rows)
+        .toEqual([{ item_count: 0 }]);
       b.child.send('resume');
       expect(await b.receive()).toEqual({ kind: 'succeeded', fetched: 1, projected: 1 });
       expect(await b.exited).toBe(0);

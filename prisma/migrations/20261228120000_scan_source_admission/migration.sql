@@ -316,4 +316,38 @@ CREATE POLICY "source_scope" ON "source_observation_inbox" AS RESTRICTIVE
       AND a."scan_job_id"="source_observation_inbox"."scan_job_id" AND a."provider_key"="source_observation_inbox"."provider_key"));
 CREATE POLICY "no_update" ON "source_observation_inbox" AS RESTRICTIVE FOR UPDATE USING (false) WITH CHECK (false);
 CREATE POLICY "no_delete" ON "source_observation_inbox" AS RESTRICTIVE FOR DELETE USING (false);
+-- The seal records the exact set submitted by the adapter in the same transaction.
+-- It is not proof of provider completeness, publication, or cursor advancement.
+CREATE TABLE "source_observation_batches" (
+  "id" UUID NOT NULL PRIMARY KEY,
+  "tenant_id" UUID NOT NULL,
+  "workspace_id" UUID NOT NULL,
+  "source_binding_id" UUID NOT NULL,
+  "scan_job_id" UUID NOT NULL,
+  "provider_key" TEXT NOT NULL CHECK (length("provider_key")>0),
+  "observed_at" TIMESTAMPTZ(6) NOT NULL,
+  "item_count" INTEGER NOT NULL CHECK ("item_count">=0),
+  "payload_digest" TEXT NOT NULL CHECK ("payload_digest" ~ '^[0-9a-f]{64}$'),
+  "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX "source_observation_batches_scope_key" ON "source_observation_batches"
+  ("tenant_id","workspace_id","source_binding_id","scan_job_id","provider_key");
+ALTER TABLE "source_observation_batches" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "source_observation_batches" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "tenant_isolation" ON "source_observation_batches"
+  USING (public.social_monitor_rls_workspace_match("tenant_id","workspace_id"))
+  WITH CHECK (public.social_monitor_rls_workspace_match("tenant_id","workspace_id"));
+CREATE POLICY "source_scope" ON "source_observation_batches" AS RESTRICTIVE
+  USING (EXISTS (SELECT 1 FROM "source_scan_admissions" a
+    WHERE a."tenant_id"="source_observation_batches"."tenant_id"
+      AND a."workspace_id"="source_observation_batches"."workspace_id"
+      AND a."source_binding_id"="source_observation_batches"."source_binding_id"
+      AND a."scan_job_id"="source_observation_batches"."scan_job_id" AND a."provider_key"="source_observation_batches"."provider_key"))
+  WITH CHECK (EXISTS (SELECT 1 FROM "source_scan_admissions" a
+    WHERE a."tenant_id"="source_observation_batches"."tenant_id"
+      AND a."workspace_id"="source_observation_batches"."workspace_id"
+      AND a."source_binding_id"="source_observation_batches"."source_binding_id"
+      AND a."scan_job_id"="source_observation_batches"."scan_job_id" AND a."provider_key"="source_observation_batches"."provider_key"));
+CREATE POLICY "no_update" ON "source_observation_batches" AS RESTRICTIVE FOR UPDATE USING (false) WITH CHECK (false);
+CREATE POLICY "no_delete" ON "source_observation_batches" AS RESTRICTIVE FOR DELETE USING (false);
 COMMIT;

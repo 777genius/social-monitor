@@ -66,6 +66,7 @@ def main():
             raise RuntimeError('unsupported operating-system user name')
         url = f'postgresql://{username}@127.0.0.1:{port}/{DATABASE}'
         env.update(DATABASE_URL=url, SOURCE_ISOLATION_TEST_DATABASE_URL=url, SOURCE_ISOLATION_TEST_PG_ROOT=str(root))
+        run([tools['node'], 'node_modules/prisma/build/index.js', 'generate'], stdout=subprocess.DEVNULL)
         run([tools['node'], 'node_modules/prisma/build/index.js', 'db', 'push'], stdout=subprocess.DEVNULL)
         # db push initializes the new schema; reconstruct the legacy cursor
         # shape and seed synthetic pre-migration state before applying SQL.
@@ -80,7 +81,7 @@ def main():
         run(sql + ['-c', 'ALTER TABLE source_bindings DROP COLUMN source_authority_epoch; '
                    'ALTER TABLE source_catalog_entries DROP COLUMN source_authority_epoch; '
                    'ALTER TABLE capability_profiles DROP COLUMN source_authority_epoch'], stdout=subprocess.DEVNULL)
-        run(sql + ['-c', 'DROP TABLE source_scan_admissions,source_scan_role_scopes,source_observation_inbox; '
+        run(sql + ['-c', 'DROP TABLE source_scan_admissions,source_scan_role_scopes,source_observation_inbox,source_observation_batches; '
                    'CREATE ROLE social_monitor_public_schema_owner NOLOGIN; '
                    'CREATE ROLE social_monitor_tenant_system_runtime NOLOGIN; '
                    'GRANT USAGE,CREATE ON SCHEMA public TO social_monitor_public_schema_owner; '
