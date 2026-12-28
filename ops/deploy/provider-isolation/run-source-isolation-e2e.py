@@ -81,7 +81,7 @@ def main():
         run(sql + ['-c', 'ALTER TABLE source_bindings DROP COLUMN source_authority_epoch; '
                    'ALTER TABLE source_catalog_entries DROP COLUMN source_authority_epoch; '
                    'ALTER TABLE capability_profiles DROP COLUMN source_authority_epoch'], stdout=subprocess.DEVNULL)
-        run(sql + ['-c', 'DROP TABLE source_scan_admissions,source_scan_role_scopes,source_observation_inbox,source_observation_batches; '
+        run(sql + ['-c', 'DROP TABLE source_scan_admissions,source_scan_role_scopes,source_observation_inbox,source_observation_batches,source_observation_projections; '
                    'CREATE ROLE social_monitor_public_schema_owner NOLOGIN; '
                    'CREATE ROLE social_monitor_tenant_system_runtime NOLOGIN; '
                    'GRANT USAGE,CREATE ON SCHEMA public TO social_monitor_public_schema_owner; '

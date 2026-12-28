@@ -731,6 +731,23 @@ model SourceObservationBatch {
   @@map("source_observation_batches")
 }
 
+model SourceObservationProjection {
+  id              String   @id @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  workspaceId     String   @map("workspace_id") @db.Uuid
+  sourceBindingId String   @map("source_binding_id") @db.Uuid
+  scanJobId       String   @map("scan_job_id") @db.Uuid
+  providerKey     String   @map("provider_key")
+  externalId      String   @map("external_id")
+  sourceItemId    String   @map("source_item_id") @db.Uuid
+  feedItemId      String   @map("feed_item_id") @db.Uuid
+  contextDigest   String   @map("context_digest")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([tenantId, workspaceId, sourceBindingId, scanJobId, providerKey, externalId], map: "source_observation_projection_scope_key")
+  @@map("source_observation_projections")
+}
+
 model SourceObservationInbox {
   id              String   @id @db.Uuid
   tenantId        String   @map("tenant_id") @db.Uuid

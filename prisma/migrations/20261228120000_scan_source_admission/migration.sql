@@ -440,4 +440,54 @@ END;
 $$;
 CREATE TRIGGER source_observation_require_open_batch BEFORE INSERT ON "source_observation_inbox"
   FOR EACH ROW EXECUTE FUNCTION public."source_observation_require_open_batch"();
+-- Candidate per-item receipt. Roles and end-to-end completion authority are
+-- deliberately not provisioned by this migration.
+CREATE TABLE "source_observation_projections" (
+  "id" UUID NOT NULL PRIMARY KEY,
+  "tenant_id" UUID NOT NULL,
+  "workspace_id" UUID NOT NULL,
+  "source_binding_id" UUID NOT NULL,
+  "scan_job_id" UUID NOT NULL,
+  "provider_key" TEXT NOT NULL,
+  "external_id" TEXT NOT NULL,
+  "source_item_id" UUID NOT NULL,
+  "feed_item_id" UUID NOT NULL,
+  "context_digest" TEXT NOT NULL CHECK ("context_digest" ~ '^[0-9a-f]{64}$'),
+  "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX "source_observation_projection_scope_key" ON "source_observation_projections"
+  ("tenant_id","workspace_id","source_binding_id","scan_job_id","provider_key","external_id");
+ALTER TABLE "source_observation_projections" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "source_observation_projections" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "tenant_isolation" ON "source_observation_projections"
+  USING (public.social_monitor_rls_workspace_match("tenant_id","workspace_id"))
+  WITH CHECK (public.social_monitor_rls_workspace_match("tenant_id","workspace_id"));
+CREATE POLICY "source_scope" ON "source_observation_projections" AS RESTRICTIVE
+  USING (EXISTS (SELECT 1 FROM "source_observation_batches" b
+    WHERE b.tenant_id="source_observation_projections".tenant_id AND b.workspace_id="source_observation_projections".workspace_id
+      AND b.source_binding_id="source_observation_projections".source_binding_id AND b.scan_job_id="source_observation_projections".scan_job_id
+      AND b.provider_key="source_observation_projections".provider_key AND b.sealed))
+  WITH CHECK (EXISTS (SELECT 1 FROM "source_observation_batches" b
+    JOIN "source_observation_inbox" i ON i.tenant_id=b.tenant_id AND i.workspace_id=b.workspace_id
+      AND i.source_binding_id=b.source_binding_id AND i.scan_job_id=b.scan_job_id AND i.provider_key=b.provider_key
+    WHERE b.tenant_id="source_observation_projections".tenant_id AND b.workspace_id="source_observation_projections".workspace_id
+      AND b.source_binding_id="source_observation_projections".source_binding_id AND b.scan_job_id="source_observation_projections".scan_job_id
+      AND b.provider_key="source_observation_projections".provider_key AND b.sealed
+      AND i.external_id="source_observation_projections".external_id));
+CREATE POLICY "no_update" ON "source_observation_projections" AS RESTRICTIVE FOR UPDATE USING (false) WITH CHECK (false);
+CREATE POLICY "no_delete" ON "source_observation_projections" AS RESTRICTIVE FOR DELETE USING (false);
+CREATE FUNCTION public."source_observation_projection_validate"()
+RETURNS TRIGGER LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+  PERFORM 1 FROM public.source_items s JOIN public.feed_items f ON f.tenant_id=s.tenant_id
+    AND f.workspace_id=s.workspace_id AND f.source_item_id=s.id AND f.provider_key=s.provider_key
+    JOIN public.source_bindings b ON b.id=NEW.source_binding_id AND b.tenant_id=NEW.tenant_id AND b.workspace_id=NEW.workspace_id
+  WHERE s.id=NEW.source_item_id AND f.id=NEW.feed_item_id AND s.tenant_id=NEW.tenant_id
+    AND s.workspace_id=NEW.workspace_id AND s.provider_key=NEW.provider_key AND f.interest_id=b.interest_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'staged projection identity mismatch' USING ERRCODE='23514'; END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER source_observation_projection_validate BEFORE INSERT ON "source_observation_projections"
+  FOR EACH ROW EXECUTE FUNCTION public."source_observation_projection_validate"();
 COMMIT;

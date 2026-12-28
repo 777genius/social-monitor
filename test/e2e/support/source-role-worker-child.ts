@@ -16,7 +16,7 @@ import { ExecuteScanCommandHandler } from '../../../libs/ingestion/interfaces/qu
 import { SourceFetchError, noopSourceItemEnrichment, type FeedProjectionPort, type SourceFetcherPort, type SourceObservationInboxPort } from '../../../libs/ingestion/ports';
 
 type Fixture = { tenant: string; workspace: string; interest: string; binding: string; policy: string; job: string;
-  role: 'source_worker_fixture_a' | 'source_worker_fixture_b'; mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' };
+  role: 'source_worker_fixture_a' | 'source_worker_fixture_b'; mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' | 'project-conflict' };
 const run = async (): Promise<void> => {
   const input = process.env.SOURCE_ISOLATION_TEST_DATABASE_URL;
   const root = process.env.SOURCE_ISOLATION_TEST_PG_ROOT;
@@ -27,7 +27,7 @@ const run = async (): Promise<void> => {
   if (Object.keys(fixture).sort().join(',') !== 'binding,interest,job,mode,policy,role,tenant,workspace' ||
       ![fixture.tenant, fixture.workspace, fixture.interest, fixture.binding, fixture.policy, fixture.job].every((v) => uuid.test(v)) ||
       !['source_worker_fixture_a', 'source_worker_fixture_b'].includes(fixture.role) ||
-      !['hold', 'hold-after-projection', 'run', 'fail', 'stage', 'stage-empty', 'read-staged', 'stage-run', 'project-shared', 'project-independent'].includes(fixture.mode)) throw new Error('Invalid synthetic worker scope');
+      !['hold', 'hold-after-projection', 'run', 'fail', 'stage', 'stage-empty', 'read-staged', 'stage-run', 'project-shared', 'project-independent', 'project-conflict'].includes(fixture.mode)) throw new Error('Invalid synthetic worker scope');
   const url = new URL(input);
   if (url.protocol !== 'postgresql:' || url.hostname !== '127.0.0.1' || !url.port ||
       ['5432', '5433'].includes(url.port) || url.password || url.search || url.hash ||
@@ -87,11 +87,11 @@ const run = async (): Promise<void> => {
   try {
     await moduleRef.init();
     activePrisma = moduleRef.get<unknown>(INGESTION_WORKER_PRISMA_CLIENT);
-    if (fixture.mode === 'project-shared' || fixture.mode === 'project-independent') {
+    if (fixture.mode === 'project-shared' || fixture.mode === 'project-independent' || fixture.mode === 'project-conflict') {
       const scope = { tenantId: tenantId(fixture.tenant), workspaceId: workspaceId(fixture.workspace) };
       const command = { ...scope, sourceBindingId: fixture.binding, scanJobId: fixture.job, providerKey: 'fake-source',
         interestId: fixture.interest, externalId: fixture.mode === 'project-shared' ? 'shared-staged-fixture' : 'independent-staged-fixture',
-        snapshots: { interestQuerySnapshot: { interestId: fixture.interest, query: 'synthetic query' },
+        snapshots: { interestQuerySnapshot: { interestId: fixture.interest, query: fixture.mode === 'project-conflict' ? 'changed query' : 'synthetic query' },
           sourceBindingSnapshot: { sourceBindingId: fixture.binding, providerKey: 'fake-source',
             sourceQuery: { mode: 'search' as const, query: 'synthetic query' } }, workspaceScopeSnapshot: scope } };
       try {

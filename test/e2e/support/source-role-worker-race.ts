@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import { checkCandidateRetentionIsolation } from './source-candidate-retention-check';
 import { checkObservationSealRace } from './source-observation-seal-race';
+import { checkProjectionReceiptScope } from './source-projection-receipt-scope';
 
 type Source = { binding: string; policy: string; role: 'source_worker_fixture_a' | 'source_worker_fixture_b' };
 type Fixture = { tenant: string; workspace: string; interest: string; a: Source; b: Source };
@@ -25,7 +26,7 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     await admin.query('UPDATE source_scan_role_scopes SET active=true WHERE role_name=$1', [source.role]);
   }
   const children: ChildProcess[] = [];
-  const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent', existingJob?: string) => {
+  const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' | 'project-conflict', existingJob?: string) => {
     const job = existingJob ?? randomUUID();
     const child = spawn(process.execPath, ['-r', 'ts-node/register', '-r', 'tsconfig-paths/register',
       'test/e2e/support/source-role-worker-child.ts'], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], env: {
@@ -335,13 +336,40 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
           [fixture.tenant, 'fake-source', 'independent-staged-fixture'])).rows).toEqual([{ count: 0 }]);
         await feedLock.query('ROLLBACK');
       } finally { await feedLock.end(); }
+      // Fail after source and feed writes, exactly at receipt insertion. All
+      // three effects must roll back together.
+      await admin.query("CREATE FUNCTION public.test_reject_projection_receipt() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic receipt failure'; END $$");
+      await admin.query("CREATE TRIGGER test_reject_projection_receipt BEFORE INSERT ON source_observation_projections FOR EACH ROW EXECUTE FUNCTION public.test_reject_projection_receipt()");
+      try {
+        const receiptFailure = start(fixture.b, 'project-independent', stagedB.job);
+        expect(await receiptFailure.receive()).toEqual({ kind: 'project-stage-failed', lockTimeout: false });
+        expect(await receiptFailure.exited).toBe(0);
+        expect((await admin.query('SELECT count(*)::int AS count FROM source_items WHERE tenant_id=$1 AND provider_item_id=$2',
+          [fixture.tenant, 'independent-staged-fixture'])).rows).toEqual([{ count: 0 }]);
+        expect((await admin.query('SELECT count(*)::int AS count FROM feed_items WHERE tenant_id=$1 AND canonical_url=$2',
+          [fixture.tenant, 'https://example.test/independent'])).rows).toEqual([{ count: 0 }]);
+        expect((await admin.query('SELECT count(*)::int AS count FROM source_observation_projections WHERE tenant_id=$1 AND scan_job_id=$2',
+          [fixture.tenant, stagedB.job])).rows).toEqual([{ count: 0 }]);
+      } finally {
+        await admin.query('DROP TRIGGER test_reject_projection_receipt ON source_observation_projections');
+        await admin.query('DROP FUNCTION public.test_reject_projection_receipt()');
+      }
       const independentProjection = start(fixture.b, 'project-independent', stagedB.job);
       const firstProjection = await independentProjection.receive();
       expect(firstProjection).toMatchObject({ kind: 'projected-stage', feedItemId: expect.any(String) });
       expect(await independentProjection.exited).toBe(0);
+      const receipt = await admin.query('SELECT feed_item_id,source_item_id,context_digest FROM source_observation_projections '
+        + 'WHERE tenant_id=$1 AND scan_job_id=$2 AND external_id=$3', [fixture.tenant, stagedB.job, 'independent-staged-fixture']);
+      expect(receipt.rows).toHaveLength(1);
+      expect(receipt.rows[0]).toMatchObject({ feed_item_id: firstProjection.feedItemId, context_digest: expect.stringMatching(/^[0-9a-f]{64}$/) });
+      const priorFeed = await admin.query('SELECT updated_at FROM feed_items WHERE id=$1', [firstProjection.feedItemId]);
       const retryProjection = start(fixture.b, 'project-independent', stagedB.job);
       expect(await retryProjection.receive()).toEqual(firstProjection);
       expect(await retryProjection.exited).toBe(0);
+      expect((await admin.query('SELECT updated_at FROM feed_items WHERE id=$1', [firstProjection.feedItemId])).rows).toEqual(priorFeed.rows);
+      const changedContext = start(fixture.b, 'project-conflict', stagedB.job);
+      expect(await changedContext.receive()).toEqual({ kind: 'project-stage-failed', lockTimeout: false });
+      expect(await changedContext.exited).toBe(0);
       expect((await admin.query('SELECT count(*)::int AS count FROM source_items WHERE tenant_id=$1 AND provider_key=$2 AND provider_item_id=$3',
         [fixture.tenant, 'fake-source', 'independent-staged-fixture'])).rows).toEqual([{ count: 1 }]);
       await locked.query('ROLLBACK');
@@ -355,6 +383,8 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     stagedB.child.send('resume');
     expect(await stagedB.receive()).toMatchObject({ kind: 'succeeded', fetched: 2 });
     expect(await stagedB.exited).toBe(0);
+    await checkProjectionReceiptScope(databaseUrl, { tenant: fixture.tenant, workspace: fixture.workspace,
+      job: stagedB.job, ownRole: fixture.b.role, otherRole: fixture.a.role });
     stagedA.child.send('resume');
     expect(await stagedA.receive()).toMatchObject({ kind: 'succeeded', fetched: 2 });
     expect(await stagedA.exited).toBe(0);

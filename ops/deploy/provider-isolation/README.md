@@ -123,10 +123,15 @@ telemetry, stable retry identity or live article credentials are captured. An un
 reuses the actual source-item and feed adapters within one database transaction
 for one verified staged post. A local lock timeout lets a conflicting item fail
 without blocking a different item; a disposable PostgreSQL E2E checks rollback
-on a feed lock, retry, idempotent feed identity and no cursor advance. It has no
-persisted projection receipt, completion protocol, authorized replay context,
-conversation/enrichment workflow, production authority or scheduler; a caller
-must not treat its return as proof of a completed scan. Both SQL functions use a test-cluster superuser owner and are unsuitable
+on a feed lock, retry, idempotent feed identity and no cursor advance. It records
+an immutable, source-scoped per-item receipt in the same transaction as both
+writes, and rejects replay with a different context. The test also injects a
+receipt insertion failure and checks all three effects roll back. The receipt
+is not independently authoritative: the fixture grants broad table access,
+a writer could forge a receipt for otherwise valid identities, and later data
+changes are not reconciled. It has no completion protocol, trusted replay
+context, conversation/enrichment workflow, production authority or scheduler;
+a caller must not treat its return as proof of a completed scan. Both SQL functions use a test-cluster superuser owner and are unsuitable
 for production deployment.
 
 `postgres-materializer-prototype.sql` adds a **test-only** materialization

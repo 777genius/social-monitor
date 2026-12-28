@@ -24,6 +24,11 @@
   ],
   "forwardRlsCoverage": [
     {
+      "table": "source_observation_projections",
+      "migrationPath": "prisma/migrations/20261228120000_scan_source_admission/migration.sql",
+      "ownerRole": "social_monitor_public_schema_owner"
+    },
+    {
       "table": "source_observation_batches",
       "migrationPath": "prisma/migrations/20261228120000_scan_source_admission/migration.sql",
       "ownerRole": "social_monitor_public_schema_owner"
@@ -191,6 +196,7 @@
     "scan_leases",
     "source_observation_batches",
     "source_observation_inbox",
+    "source_observation_projections",
     "source_scan_admissions",
     "source_scan_role_scopes",
     "scan_policies",
