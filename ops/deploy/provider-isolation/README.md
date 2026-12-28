@@ -31,3 +31,35 @@ Run synthetic state-machine and process-race tests with:
 ```sh
 python3 -B -m unittest discover -s ops/deploy/provider-isolation -p 'test_*.py'
 ```
+
+## Disposable PostgreSQL fencing experiment
+
+`postgres-fence-prototype.sql` and `test_postgres_fence_prototype.py` are an
+experiment on a synthetic table, not a migration or a production guard. With
+`SOURCE_FENCE_PG_TEST=1`, the test creates its own temporary PostgreSQL cluster,
+two unprivileged LOGIN roles and one isolated database, and stops the cluster
+afterwards. It requires `psycopg2`, PostgreSQL server tools on `PATH`, and an
+unprivileged OS account. It does not connect to a configured project database.
+
+The synthetic RLS policy maps the authenticated `session_user` role OID to an
+exact scope in an inaccessible authority table. Each accepted write retains a
+row-level SHARE lock on its authority until transaction end. Revocation updates
+that same row and cannot be acknowledged while a writer still holds the lock.
+The experiment verifies that a second role can write while revocation waits,
+that late writes and stale repeatable-read snapshots cannot proceed after
+revocation, and that setting a session variable or role cannot impersonate the
+other scope. It also demonstrates that `NOLOGIN` alone leaves an existing
+connection able to write. Run it explicitly with:
+
+```sh
+SOURCE_FENCE_PG_TEST=1 python3 -B -m unittest discover -s ops/deploy/provider-isolation -p 'test_postgres_fence_prototype.py' -v
+```
+
+This only validates a mechanism for one artificial table. Production currently
+has tenant RLS, shared deduplication keys, triggers and multiple related write
+tables. Adding permissive policies beside existing policies can silently widen
+access, and mapping rows by source alone cannot solve cross-binding deduplication.
+Before any real use, design and audit all policies, row ownership and grants;
+prove session identity and role lifecycle, transaction and watchdog closure,
+RLS behavior under the existing policies, concurrent writes, failure recovery,
+and migration/rollback on the actual schema. A blocked revocation is not closure.
