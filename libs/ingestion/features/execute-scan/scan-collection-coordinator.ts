@@ -11,8 +11,10 @@ import type {
   SourceItemEnrichmentPort,
   SourceItemMetadataProjectionPort,
   SourceItemRepositoryPort,
+  SourceObservationInboxPort,
 } from "../../ports";
 import type { ExecuteScanCommand } from "./execute-scan.command";
+import { stageSourceObservations } from './stage-source-observations';
 import { persistScannedSourceItems } from "./persist-scanned-source-items";
 import {
   sanitizeAndPrepareLiveArticleFetchUrls,
@@ -33,6 +35,8 @@ import { prepareSourceEngagementSamples } from "./source-engagement-sample-coord
  */
 export type ScanCollectionDependencies = {
   readonly sourceFetcher: SourceFetcherPort;
+  /** Experimental capture only; it does not authorize cursor or feed completion. */
+  readonly observationInbox?: SourceObservationInboxPort;
   readonly sourceItems: SourceItemRepositoryPort;
   readonly feedProjection: FeedProjectionPort;
   readonly scanCursors: ScanCursorRepositoryPort;
@@ -70,6 +74,13 @@ export async function collectAndProjectScan(
   const scanWarnings = [...sanitizeSourceWarnings(fetched.warnings)];
 
   const ingestedAt = deps.clock.now();
+  if (deps.observationInbox !== undefined) {
+    await stageSourceObservations(deps.observationInbox, {
+      tenantId: command.tenantId, workspaceId: command.workspaceId,
+      sourceBindingId: sourceBinding.sourceBindingId, scanJobId: command.scanJobId,
+      providerKey: sourceBinding.providerKey, observedAt: ingestedAt, items: fetched.items,
+    });
+  }
   const { sanitizedFetchedItems, liveArticleFetchUrls } =
     sanitizeAndPrepareLiveArticleFetchUrls(
       sourceBinding.providerKey,

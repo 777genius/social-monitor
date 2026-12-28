@@ -113,8 +113,13 @@ source, catalog and profile epochs captured by the database prevent reading it
 under a changed configuration. Writes still require the exact job admission.
 This is tested only with disposable source roles; a separately authorized
 materializer, historical-data reconciliation after configuration changes and its
-production privileges are not implemented. No cursor or
-conversation-unit completeness is captured. Both SQL functions use a test-cluster superuser owner and are unsuitable
+production privileges are not implemented. The scan coordinator has a disabled
+experimental injection point that stages sanitized posts after fetch and before
+projection; production composition supplies no inbox. E2E injects it into real
+Nest workers and exercises two bindings observing the same item and a separate
+staging failure. This shadow capture does not replace shared projection or
+establish isolation there. No cursor, conversation-unit completeness, fetch
+telemetry, stable retry identity or live article credentials are captured. Both SQL functions use a test-cluster superuser owner and are unsuitable
 for production deployment.
 
 `postgres-materializer-prototype.sql` adds a **test-only** materialization

@@ -18,6 +18,7 @@ import type {
   SourceEngagementProjectionPort,
   SourceItemMetadataProjectionPort,
   SourceItemRepositoryPort,
+  SourceObservationInboxPort,
   GitHubRepositoryTrendHistoryRepositoryPort,
 } from "@social-monitor/ingestion/ports";
 
@@ -72,6 +73,9 @@ export const INGESTION_SCAN_EXECUTION_REPORTER = Symbol(
 export const INGESTION_SOURCE_CANDIDATE_MEMORY = Symbol(
   "INGESTION_SOURCE_CANDIDATE_MEMORY",
 );
+export const INGESTION_EXPERIMENTAL_SOURCE_OBSERVATION_INBOX = Symbol(
+  "INGESTION_EXPERIMENTAL_SOURCE_OBSERVATION_INBOX",
+);
 export const INGESTION_SOURCE_ITEM_REPOSITORY = Symbol(
   "INGESTION_SOURCE_ITEM_REPOSITORY",
 );
@@ -110,6 +114,7 @@ export type IngestionWorkerProviderTokenMap = {
   readonly [INGESTION_SCAN_EXECUTION_REPORTER]: ScanExecutionReporterPort;
   readonly [INGESTION_SOURCE_CANDIDATE_MEMORY]: SourceCandidateMemoryPort;
   readonly [INGESTION_SOURCE_ITEM_REPOSITORY]: SourceItemRepositoryPort;
+  readonly [INGESTION_EXPERIMENTAL_SOURCE_OBSERVATION_INBOX]: SourceObservationInboxPort | null;
   readonly [INGESTION_SOURCE_ENGAGEMENT_PROJECTION]: SourceEngagementProjectionPort;
   readonly [INGESTION_SOURCE_ITEM_METADATA_PROJECTION]: SourceItemMetadataProjectionPort;
   readonly [INGESTION_GITHUB_REPOSITORY_TREND_HISTORY_REPOSITORY]: GitHubRepositoryTrendHistoryRepositoryPort;

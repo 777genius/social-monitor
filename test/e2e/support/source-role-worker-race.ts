@@ -6,7 +6,7 @@ import { checkObservationSealRace } from './source-observation-seal-race';
 
 type Source = { binding: string; policy: string; role: 'source_worker_fixture_a' | 'source_worker_fixture_b' };
 type Fixture = { tenant: string; workspace: string; interest: string; a: Source; b: Source };
-type Message = { kind: 'held' | 'projected-and-held' | 'rejected' | 'succeeded' | 'staged' | 'empty-staged' | 'read-staged'; leaseHeld?: boolean; fetched?: number; projected?: number; mismatchRejected?: boolean; subsetRejected?: boolean; supersetRejected?: boolean; changedRejected?: boolean; verifiedCount?: number };
+type Message = { kind: 'held' | 'projected-and-held' | 'rejected' | 'succeeded' | 'staged' | 'empty-staged' | 'read-staged' | 'worker-staged'; leaseHeld?: boolean; fetched?: number; projected?: number; mismatchRejected?: boolean; subsetRejected?: boolean; supersetRejected?: boolean; changedRejected?: boolean; verifiedCount?: number };
 
 /** Caller has already established that admin is connected to its private synthetic cluster. */
 export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: string, fixture: Fixture): Promise<void> => {
@@ -25,7 +25,7 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     await admin.query('UPDATE source_scan_role_scopes SET active=true WHERE role_name=$1', [source.role]);
   }
   const children: ChildProcess[] = [];
-  const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged', existingJob?: string) => {
+  const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run', existingJob?: string) => {
     const job = existingJob ?? randomUUID();
     const child = spawn(process.execPath, ['-r', 'ts-node/register', '-r', 'tsconfig-paths/register',
       'test/e2e/support/source-role-worker-child.ts'], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], env: {
@@ -297,6 +297,25 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     const final = await admin.query('SELECT source_binding_id FROM cursor_checkpoints '
       + "WHERE tenant_id=$1 AND source_binding_id IN ($2,$3) AND provider_key='fake-source'", [fixture.tenant, fixture.a.binding, fixture.b.binding]);
     expect(final.rows).toEqual(expect.arrayContaining([{ source_binding_id: fixture.a.binding }, { source_binding_id: fixture.b.binding }]));
+
+    // Exercise staging from the actual worker scan, rather than calling the
+    // staging adapter directly. Both bindings observe the same provider ID.
+    const stagedA = start(fixture.a, 'stage-run');
+    expect(await stagedA.receive()).toEqual({ kind: 'worker-staged' });
+    const stagedB = start(fixture.b, 'stage-run');
+    expect(await stagedB.receive()).toEqual({ kind: 'worker-staged' });
+    const stagedRows = await admin.query('SELECT source_binding_id FROM source_observation_inbox '
+      + "WHERE tenant_id=$1 AND scan_job_id IN ($2,$3) AND external_id='shared-staged-fixture'",
+    [fixture.tenant, stagedA.job, stagedB.job]);
+    expect(stagedRows.rows).toEqual(expect.arrayContaining([
+      { source_binding_id: fixture.a.binding }, { source_binding_id: fixture.b.binding },
+    ]));
+    stagedB.child.send('resume');
+    expect(await stagedB.receive()).toMatchObject({ kind: 'succeeded', fetched: 1 });
+    expect(await stagedB.exited).toBe(0);
+    stagedA.child.send('resume');
+    expect(await stagedA.receive()).toMatchObject({ kind: 'succeeded', fetched: 1 });
+    expect(await stagedA.exited).toBe(0);
 
     // Kill A after real source and feed writes commit but before its cursor is
     // advanced. Preserve its admission; it is not safe to infer no effects.
