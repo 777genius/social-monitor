@@ -120,6 +120,12 @@ export const writeCollectionArtifactAtomically = (params: {
   readonly allowPartialProviderWindow?: boolean;
   readonly partialProviderWindow?: XHistoricalWindow;
 }): void => {
+  // The posts-only host currently treats a syntactically valid partial report
+  // as terminal. An unknown execution can have committed writes, so never
+  // publish that report as a completed attempt or authorize a replay.
+  if (params.report.scans?.some((scan) => scan.executionState === "unknown")) {
+    throw new Error("Cannot publish a collection artifact with an unknown execution outcome");
+  }
   assertExpectedMaintenanceScope(params.expectedScope);
   assertSafeCollectionArtifactPath(params.path);
   const window = params.report.inputs.targetPublishedWindow;

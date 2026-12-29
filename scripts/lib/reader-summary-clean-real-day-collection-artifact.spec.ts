@@ -24,6 +24,32 @@ import {
 import { readerSummaryDailyMaintenanceScope } from "./reader-summary-daily-maintenance-scope";
 
 describe("reader summary exact-day collection artifacts", () => {
+  it("does not publish or replace an artifact when any source outcome is unknown", () => {
+    const directory = mkdtempSync(join(tmpdir(), "reader-summary-unknown-"));
+    const path = readerSummaryDailyCollectionArtifactPath({ directory, collectionDate: "2026-07-31" });
+    const known = report("2026-07-31");
+    const uncertain = { ...known, scans: [
+      { providerKey: "x-twitter", executionState: "unknown" },
+      { providerKey: "hacker-news", status: "succeeded" },
+    ] } as unknown as CleanRealDayCollectionReport;
+    try {
+      expect(() => writeCollectionArtifactAtomically({ path, report: uncertain }))
+        .toThrow("unknown execution outcome");
+      expect(readdirSync(directory)).toEqual([]);
+      writeCollectionArtifactAtomically({ path, report: known });
+      const previous = readFileSync(path, "utf8");
+      expect(() => writeCollectionArtifactAtomically({ path, report: uncertain }))
+        .toThrow("unknown execution outcome");
+      expect(readFileSync(path, "utf8")).toBe(previous);
+      expect(readdirSync(directory)).toHaveLength(1);
+      const failedX = { ...known, scans: [
+        { providerKey: "x-twitter", status: "failed" },
+        { providerKey: "hacker-news", status: "succeeded" },
+      ] } as unknown as CleanRealDayCollectionReport;
+      writeCollectionArtifactAtomically({ path, report: failedX });
+      expect(readFileSync(path, "utf8")).toContain('"x-twitter"');
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
   it("writes a durable explicit artifact for each collection date", () => {
     const directory = mkdtempSync(join(tmpdir(), "reader-summary-collection-"));
     const jul31Path = readerSummaryDailyCollectionArtifactPath({
