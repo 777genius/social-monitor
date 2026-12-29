@@ -159,3 +159,14 @@ same-scope writer and a rolled-back projection. The query bridge is fixture-only
 the pinned native operator fixture still stubs that interface, as well as its
 watchdog/container checks. This does not provide a production receipt schema,
 production verifier, trusted registration, installation, or crash recovery.
+
+The receipt fixture now retains a writer registry separately from immutable
+attempt records. A known writer with no active admission is rejected, while a
+later attempt can use the same role without replacing the earlier receipt. The
+trigger takes a transaction-duration row lock on the writer registry. In a
+real PostgreSQL race, admission closure waits for the active writer, rejects a
+later write, and a REPEATABLE READ transaction with a stale snapshot cannot
+write after closure. A negative control with the row lock removed fails the
+race test. This is not a production role-closure proof: the native watchdog,
+backend termination, role OID reuse, installation and trusted admission remain
+unimplemented and unqualified.

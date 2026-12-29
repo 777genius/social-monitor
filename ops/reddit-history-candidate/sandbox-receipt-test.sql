@@ -3,6 +3,8 @@ INSERT INTO receipt_fixture.admissions VALUES (
   'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', (SELECT oid FROM pg_roles WHERE rolname='fixture_reddit_writer'),
   '11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222',
   '33333333-3333-4333-8333-333333333333','2026-12-19');
+INSERT INTO receipt_fixture.writers SELECT writer_oid,attempt_id FROM receipt_fixture.admissions
+  WHERE attempt_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 -- Another writer changes the same global and even provider-scoped counts.
 SET SESSION AUTHORIZATION fixture_other_writer;
 INSERT INTO data_fixture.source_items VALUES
@@ -80,6 +82,8 @@ INSERT INTO receipt_fixture.admissions VALUES (
   'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', (SELECT oid FROM pg_roles WHERE rolname='fixture_reddit_repair'),
   '11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222',
   '33333333-3333-4333-8333-333333333333','2026-12-19');
+INSERT INTO receipt_fixture.writers SELECT writer_oid,attempt_id FROM receipt_fixture.admissions
+  WHERE attempt_id='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 SET SESSION AUTHORIZATION fixture_reddit_repair;
 INSERT INTO data_fixture.feed_items VALUES
  ('99999999-9999-4999-8999-999999999999','11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222','33333333-3333-4333-8333-333333333333','reddit','2026-12-19 12:00Z','44444444-4444-4444-8444-444444444444');
@@ -89,3 +93,45 @@ DO $$ BEGIN
      receipt_fixture.prove('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',1,1) IS DISTINCT FROM false THEN
     RAISE EXCEPTION 'feed-only repair attribution mismatch'; END IF;
 END $$;
+-- A closed writer remains fenced; the same role can later receive a new
+-- admission while the old attempt remains independently verifiable.
+UPDATE receipt_fixture.writers SET active_attempt=NULL
+  WHERE writer_oid=(SELECT oid FROM pg_roles WHERE rolname='fixture_reddit_repair');
+SET SESSION AUTHORIZATION fixture_reddit_repair;
+DO $$ BEGIN
+  BEGIN INSERT INTO data_fixture.source_items VALUES
+    ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222','33333333-3333-4333-8333-333333333333','reddit','2026-12-19 12:00Z');
+    RAISE EXCEPTION 'closed writer accepted'; EXCEPTION WHEN raise_exception THEN
+      IF SQLERRM <> 'historical writer has no active admission' THEN RAISE; END IF; END;
+END $$;
+RESET SESSION AUTHORIZATION;
+INSERT INTO receipt_fixture.admissions VALUES (
+  'cccccccc-cccc-4ccc-8ccc-cccccccccccc', (SELECT oid FROM pg_roles WHERE rolname='fixture_reddit_repair'),
+  '11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222',
+  '33333333-3333-4333-8333-333333333333','2026-12-19');
+UPDATE receipt_fixture.writers SET active_attempt='cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+  WHERE writer_oid=(SELECT oid FROM pg_roles WHERE rolname='fixture_reddit_repair');
+SET SESSION AUTHORIZATION fixture_reddit_repair;
+INSERT INTO data_fixture.source_items VALUES
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222','33333333-3333-4333-8333-333333333333','reddit','2026-12-19 12:00Z');
+RESET SESSION AUTHORIZATION;
+DO $$ BEGIN
+  IF receipt_fixture.prove('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',0,1) IS DISTINCT FROM true OR
+     receipt_fixture.prove('cccccccc-cccc-4ccc-8ccc-cccccccccccc',1,0) IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'role reuse corrupted independent receipts'; END IF;
+END $$;
+-- A pointer to a different writer's admission must fail closed.
+INSERT INTO receipt_fixture.admissions VALUES (
+  'dddddddd-dddd-4ddd-8ddd-dddddddddddd', (SELECT oid FROM pg_roles WHERE rolname='fixture_other_writer'),
+  '11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222',
+  '33333333-3333-4333-8333-333333333333','2026-12-19');
+UPDATE receipt_fixture.writers SET active_attempt='dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+  WHERE writer_oid=(SELECT oid FROM pg_roles WHERE rolname='fixture_reddit_repair');
+SET SESSION AUTHORIZATION fixture_reddit_repair;
+DO $$ BEGIN
+  BEGIN INSERT INTO data_fixture.source_items VALUES
+    ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222','33333333-3333-4333-8333-333333333333','reddit','2026-12-19 12:00Z');
+    RAISE EXCEPTION 'foreign admission accepted'; EXCEPTION WHEN raise_exception THEN
+      IF SQLERRM <> 'historical admission mismatch' THEN RAISE; END IF; END;
+END $$;
+RESET SESSION AUTHORIZATION;

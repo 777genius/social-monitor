@@ -24,9 +24,14 @@ GRANT USAGE ON SCHEMA data_fixture TO fixture_reddit_writer, fixture_reddit_repa
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA data_fixture TO fixture_reddit_writer, fixture_reddit_repair, fixture_other_writer;
 SET ROLE fixture_receipt_owner;
 CREATE TABLE receipt_fixture.admissions (
-  attempt_id uuid PRIMARY KEY, writer_oid oid NOT NULL UNIQUE,
+  attempt_id uuid PRIMARY KEY, writer_oid oid NOT NULL,
   tenant_id uuid NOT NULL, workspace_id uuid NOT NULL, binding_id uuid NOT NULL,
   day date NOT NULL
+);
+-- Retain writer identities after closure: a closed known writer must fail,
+-- not become an unobserved writer. The host must still prove role closure.
+CREATE TABLE receipt_fixture.writers (
+  writer_oid oid PRIMARY KEY, active_attempt uuid REFERENCES receipt_fixture.admissions(attempt_id)
 );
 CREATE TABLE receipt_fixture.events (
   attempt_id uuid NOT NULL REFERENCES receipt_fixture.admissions(attempt_id),
@@ -38,11 +43,16 @@ REVOKE ALL ON SCHEMA receipt_fixture FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA receipt_fixture FROM PUBLIC;
 CREATE FUNCTION receipt_fixture.capture() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
-DECLARE admission receipt_fixture.admissions%ROWTYPE; kind text; source_id uuid;
+DECLARE admission receipt_fixture.admissions%ROWTYPE; kind text; source_id uuid; active_id uuid; writer_id oid;
 BEGIN
-  SELECT a.* INTO admission FROM receipt_fixture.admissions a
-    WHERE a.writer_oid = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = session_user);
+  writer_id := (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = session_user);
+  SELECT w.active_attempt INTO active_id FROM receipt_fixture.writers w
+    WHERE w.writer_oid = writer_id FOR SHARE;
   IF NOT FOUND THEN RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END; END IF;
+  IF active_id IS NULL THEN RAISE EXCEPTION 'historical writer has no active admission'; END IF;
+  SELECT a.* INTO admission FROM receipt_fixture.admissions a
+    WHERE a.writer_oid = writer_id AND a.attempt_id = active_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'historical admission mismatch'; END IF;
   IF TG_OP <> 'INSERT' THEN RAISE EXCEPTION 'historical writer is insert only'; END IF;
   IF NEW.tenant_id <> admission.tenant_id OR NEW.workspace_id <> admission.workspace_id OR
      NEW.source_binding_id <> admission.binding_id OR NEW.provider_key <> 'reddit' OR

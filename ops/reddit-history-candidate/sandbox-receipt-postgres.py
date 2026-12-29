@@ -9,7 +9,7 @@ started = False
 try:
     with socket.socket() as s:
         s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]
-    assert port not in (5432, 5433) and re.fullmatch(r'/tmp/TEST-reddit-receipt-pg\.[A-Za-z0-9]+', str(root))
+    assert port not in (5432, 5433) and re.fullmatch(r'/tmp/TEST-reddit-receipt-pg\.[A-Za-z0-9_]+', str(root))
     def run(args): subprocess.run([str(x) for x in args], env=env, cwd=repo, check=True, timeout=90, stdout=subprocess.DEVNULL)
     run([pg/'initdb', '-D', data, '-A', 'trust', '--no-instructions'])
     run([pg/'pg_ctl', '-D', data, '-l', root/'postgres.log', '-o', f'-h 127.0.0.1 -p {port} -k {root}', 'start']); started = True
