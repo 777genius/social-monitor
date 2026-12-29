@@ -1,4 +1,5 @@
-import { Client, type PoolClient } from "pg";
+import { isIP } from "node:net";
+import type { PublicationFixtureClient, PublicationRuntimeClient } from "./reader-summary-weekly-publication-github-fixture";
 import { readerSummaryPublicationFixtureScope } from "./reader-summary-publication-postgres-fixture-scope";
 import { assertPostgres18PsqlTransportConfiguration } from "../reader-summary-publication-postgres18-regression";
 
@@ -13,16 +14,14 @@ export type VerifiedGitHubScanFixture = Readonly<{
   executionMetadata: Readonly<Record<string, unknown>>;
 }>;
 
-type FixtureConnection = Pick<Client, "connect" | "end" | "query">;
+type FixtureConnection = Pick<PublicationFixtureClient, "connect" | "end" | "query">;
 type FixtureContext = Readonly<{ adminDatabaseUrl: string; databaseName: string }>;
 type Identity = { database: string; pid: number; login: string; role: string; host: string | null; port: number | null };
 
 /** Seed a historical scan using a fresh connection from the disposable publication harness. */
 export async function seedVerifiedGitHubScanFixture(
-  runtime: PoolClient, context: FixtureContext, fixture: VerifiedGitHubScanFixture,
-  createClient: (connectionString: string, port: number) => FixtureConnection = (connectionString, port) =>
-    new Client({ connectionString, port, connectionTimeoutMillis: 5000, statement_timeout: 20000,
-      options: "-c search_path=pg_catalog,public" }),
+  runtime: PublicationRuntimeClient, context: FixtureContext, fixture: VerifiedGitHubScanFixture,
+  createClient: (connectionString: string, port: number) => FixtureConnection,
 ): Promise<void> {
   if (fixture.tenantId !== readerSummaryPublicationFixtureScope.tenantId ||
       fixture.workspaceId !== readerSummaryPublicationFixtureScope.workspaceId) {
@@ -58,7 +57,7 @@ export async function seedVerifiedGitHubScanFixture(
         adminIdentity.login !== `social_monitor_publication_admin_${suffix}` || adminIdentity.role !== adminIdentity.login ||
         adminIdentity.host !== runtimeIdentity.host || adminIdentity.port !== runtimeIdentity.port ||
         (socketMode ? adminIdentity.host !== null || adminIdentity.port !== null :
-          !["127.0.0.1", "127.0.0.1/32", "::1", "::1/128"].includes(adminIdentity.host ?? "") || adminIdentity.port !== expectedPort)) {
+          isIP((adminIdentity.host ?? "").split("/")[0] ?? "") === 0 || adminIdentity.port !== expectedPort)) {
       throw new Error("Publication scan fixture admin identity mismatch");
     }
     await admin.query("BEGIN");

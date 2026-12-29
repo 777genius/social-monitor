@@ -4,6 +4,11 @@ import type { PrismaIngestionWorkerConnection } from
 
 type Row = Record<string, unknown>;
 type Args = { where?: Row; data?: Row; create?: Row; update?: Row };
+export const syntheticCursorGeneration = {
+  bindingEpoch: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  catalogEpoch: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  profileEpoch: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+} as const;
 
 // Deterministic persistence double, not an imitation of the acquisition wiring.
 // The real source/feed/engagement/scan repositories execute against these tables.
@@ -35,17 +40,19 @@ export class AcquisitionDatabaseFixture {
         } });
         if (admission === null) throw new Error('Synthetic cursor admission unavailable');
         const existing = await this.tables.cursorCheckpoint!.findFirst({ where: {
-          tenantId, workspaceId, sourceBindingId, providerKey,
+          tenantId, sourceBindingId, providerKey, ...syntheticCursorGeneration,
         } });
         if (!sql.includes('INSERT INTO public."cursor_checkpoints"')) {
-          return [existing ?? { id: null }];
+          return [existing?.workspaceId === workspaceId ? existing : { id: null }];
         }
         const [, , , , , , cursorId, cursorTenant, cursorWorkspace, cursorBinding, cursorProvider, cursor] = values;
         if (cursorTenant !== tenantId || cursorWorkspace !== workspaceId ||
             cursorBinding !== sourceBindingId || cursorProvider !== providerKey) return [];
+        if (existing !== null && existing.workspaceId !== workspaceId) return [];
         if (existing !== null) existing.cursorPayload = { cursor };
         else await this.tables.cursorCheckpoint!.create({ data: { id: cursorId, tenantId: cursorTenant,
-          workspaceId: cursorWorkspace, sourceBindingId: cursorBinding, providerKey: cursorProvider, cursorPayload: { cursor } } });
+          workspaceId: cursorWorkspace, sourceBindingId: cursorBinding, providerKey: cursorProvider,
+          ...syntheticCursorGeneration, cursorPayload: { cursor } } });
         return [{ id: existing?.id ?? cursorId }];
       }
       if (sql.includes('FROM public."source_scan_admissions"')) {

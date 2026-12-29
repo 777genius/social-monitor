@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { assertLargeDailyPublicationPostgresContract } from "./lib/reader-summary-large-daily-publication-postgres-contract";
 import { spawnSync } from "node:child_process";
-import { Pool, type PoolClient } from "pg";
+import { Client, Pool, type PoolClient } from "pg";
 import { endDailyCursorFixturePool } from "./lib/reader-summary-daily-cursor-fixture-cleanup";
 import {
   provisionReaderSummaryPublicationFixtureScope,
@@ -374,7 +374,9 @@ export const runReaderSummaryPublicationPostgresContract = async (
               concurrentRuntimeClient: second,
               runtimeClient: first,
               runtimeRole,
-              seedScan: (scan) => seedVerifiedGitHubScanFixture(first, { adminDatabaseUrl, databaseName }, scan),
+              seedScan: (scan) => seedVerifiedGitHubScanFixture(first, { adminDatabaseUrl, databaseName }, scan,
+                (connectionString, port) => new Client({ connectionString, port, connectionTimeoutMillis: 5000,
+                  statement_timeout: 20000, options: "-c search_path=pg_catalog,public" })),
             });
           }
           return;

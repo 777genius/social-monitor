@@ -22,6 +22,9 @@ binding-restrictive RLS, a second binding cannot read an existing item, an
 `ON CONFLICT DO UPDATE` fails RLS, and `DO NOTHING` returns no usable row. The
 test exercises the current Prisma schema with a recreated tenant policy, not
 the deployed migration history, and does not prescribe a deduplication fix.
+The separate scan-CAS prototype now uses a synthetic cursor table with its
+own legacy-style conflict key. It does not exercise the real generation-scoped
+Prisma checkpoint; the candidate migration tests cover that table separately.
 
 The retained-metric inventory includes binding and catalog authority epochs in
 its configuration digest, matching the current Prisma scalar projection. Those

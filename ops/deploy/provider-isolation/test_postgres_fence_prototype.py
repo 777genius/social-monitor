@@ -185,6 +185,39 @@ class PostgresFencePrototype(unittest.TestCase):
         from attempt_fence_experiment_checks import check_attempt_fence
         check_attempt_fence(self)
 
+    def test_scan_cursor_prototype_has_its_own_conflict_key(self):
+        # The isolated CAS experiment must not depend on Prisma's distinct
+        # generation-scoped cursor index.
+        bootstrap = self.connect(self.user, 'postgres')
+        bootstrap.autocommit = True
+        db = None
+        created = False
+        sql = (HERE / 'postgres-scan-cursor-prototype.sql').read_text()
+        table = sql[sql.index('CREATE TABLE source_fence_test.scan_cursor_checkpoints'):sql.index('CREATE TABLE source_fence_test.scan_batches')]
+        try:
+            with bootstrap.cursor() as cur: cur.execute('CREATE DATABASE test_scan_cursor_prototype_key')
+            created = True
+            db = self.connect(self.user, 'test_scan_cursor_prototype_key')
+            db.autocommit = True
+            with db.cursor() as cur:
+                cur.execute('CREATE SCHEMA source_fence_test')
+                cur.execute(table)
+                insert = ('INSERT INTO source_fence_test.scan_cursor_checkpoints '
+                          '(id,tenant_id,workspace_id,source_binding_id,provider_key,cursor_payload,updated_at) '
+                          "VALUES (gen_random_uuid(),%s,%s,%s,'fixture','{}',now()) "
+                          'ON CONFLICT (tenant_id,source_binding_id,provider_key) DO NOTHING RETURNING id')
+                cur.execute(insert, (TENANT, WORKSPACE, A))
+                self.assertEqual(len(cur.fetchall()), 1)
+                cur.execute(insert, (TENANT, WORKSPACE, A))
+                self.assertEqual(cur.fetchall(), [])
+        finally:
+            if db is not None: db.close()
+            try:
+                if created and not type(self).custody.unproven:
+                    with bootstrap.cursor() as cur: cur.execute('DROP DATABASE test_scan_cursor_prototype_key')
+            finally:
+                bootstrap.close()
+
     @unittest.skipUnless(FULL_SCHEMA, 'set SOURCE_FENCE_FULL_SCHEMA=1 for the candidate migration case')
     def test_z_candidate_job_and_policy_admissions_are_source_scoped(self):
         from candidate_scan_rls_check import check_candidate_scan_rls
@@ -414,13 +447,16 @@ class PostgresFencePrototype(unittest.TestCase):
         revoker = None
         revoke_done = threading.Event()
         revoke_errors = []
+        created_roles = []
         migration = (REPO / 'prisma/migrations/20260723153000_tenant_row_level_security/migration.sql').read_text()
         start = migration.index('CREATE OR REPLACE FUNCTION public.social_monitor_rls_system_access()')
         end = migration.index('DO $tenant_root_rls$')
         try:
             with admin.cursor() as cur:
                 cur.execute('CREATE ROLE social_monitor_tenant_system_runtime NOLOGIN')
+                created_roles.append('social_monitor_tenant_system_runtime')
                 cur.execute('CREATE ROLE source_fence_legacy LOGIN NOINHERIT NOBYPASSRLS')
+                created_roles.append('source_fence_legacy')
                 cur.execute(migration[start:end])
                 cur.execute('ALTER TABLE public.source_candidate_memory ENABLE ROW LEVEL SECURITY')
                 cur.execute('ALTER TABLE public.source_candidate_memory FORCE ROW LEVEL SECURITY')
@@ -580,9 +616,16 @@ class PostgresFencePrototype(unittest.TestCase):
                 with admin.cursor() as cur:
                     cur.execute("UPDATE source_fence_test.authorities SET active=true "
                                 "WHERE role_oid=(SELECT oid FROM pg_roles WHERE rolname='source_fence_a')")
-            for db in (admin, a, b, legacy):
+            for db in (a, b, legacy):
                 if db is not None:
                     db.close()
+            try:
+                with admin.cursor() as cur:
+                    for role in reversed(created_roles):
+                        cur.execute(f'DROP OWNED BY {role}')
+                        cur.execute(f'DROP ROLE {role}')
+            finally:
+                admin.close()
 
     def exercise_shared_identity(self, admin, a, b):
         with admin.cursor() as cur:

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
+export type { Client as PublicationFixtureClient, PoolClient as PublicationRuntimeClient } from "pg";
 import type { VerifiedGitHubScanFixture } from "./reader-summary-weekly-publication-fixture-scan-seed";
 
 import { buildReaderSummaryGitHubProjectionCollectionTelemetry } from "../../libs/summary/domain/policies/reader-summary-github-projection-audit";

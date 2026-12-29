@@ -1,5 +1,13 @@
 -- TEST-ONLY disposable-cluster protocol; never install in production. It uses
 -- a superuser-owned security-definer and synthetic projection semantics.
+-- Keep this older CAS experiment in its own table. The real Prisma checkpoint
+-- has a generation-scoped unique key, not this prototype's legacy key.
+CREATE TABLE source_fence_test.scan_cursor_checkpoints (
+  id uuid PRIMARY KEY, tenant_id uuid NOT NULL, workspace_id uuid NOT NULL,
+  source_binding_id uuid NOT NULL, provider_key text NOT NULL,
+  cursor_payload jsonb NOT NULL, updated_at timestamptz NOT NULL,
+  UNIQUE (tenant_id,source_binding_id,provider_key)
+);
 CREATE TABLE source_fence_test.scan_batches (
   attempt_id uuid PRIMARY KEY, tenant_id uuid NOT NULL, workspace_id uuid NOT NULL,
   binding_id uuid NOT NULL, provider_key text NOT NULL,
@@ -164,7 +172,7 @@ $$;
 
 CREATE FUNCTION source_fence_test.finish_batch(p_attempt uuid)
 RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
-DECLARE batch source_fence_test.scan_batches%ROWTYPE; existing public.cursor_checkpoints%ROWTYPE;
+DECLARE batch source_fence_test.scan_batches%ROWTYPE; existing source_fence_test.scan_cursor_checkpoints%ROWTYPE;
         created uuid;
 BEGIN
   SELECT * INTO batch FROM source_fence_test.scan_batches WHERE attempt_id=p_attempt FOR UPDATE;
@@ -175,18 +183,18 @@ BEGIN
       WHERE attempt_id=p_attempt AND feed_id IS NOT NULL)<>batch.expected_count THEN
     RETURN 'pending';
   END IF;
-  SELECT * INTO existing FROM public.cursor_checkpoints c
+  SELECT * INTO existing FROM source_fence_test.scan_cursor_checkpoints c
     WHERE c.tenant_id=batch.tenant_id AND c.source_binding_id=batch.binding_id
       AND c.provider_key=batch.provider_key FOR UPDATE;
   IF FOUND THEN
     IF existing.workspace_id<>batch.workspace_id OR existing.cursor_payload IS DISTINCT FROM batch.base_cursor THEN
       RETURN 'stale_cursor';
     END IF;
-    UPDATE public.cursor_checkpoints SET cursor_payload=batch.next_cursor,updated_at=clock_timestamp()
+    UPDATE source_fence_test.scan_cursor_checkpoints SET cursor_payload=batch.next_cursor,updated_at=clock_timestamp()
       WHERE id=existing.id;
   ELSE
     IF batch.base_cursor IS NOT NULL THEN RETURN 'stale_cursor'; END IF;
-    INSERT INTO public.cursor_checkpoints
+    INSERT INTO source_fence_test.scan_cursor_checkpoints
       (id,tenant_id,workspace_id,source_binding_id,provider_key,cursor_payload,updated_at)
     VALUES(gen_random_uuid(),batch.tenant_id,batch.workspace_id,batch.binding_id,batch.provider_key,batch.next_cursor,clock_timestamp())
     ON CONFLICT (tenant_id,source_binding_id,provider_key) DO NOTHING RETURNING id INTO created;

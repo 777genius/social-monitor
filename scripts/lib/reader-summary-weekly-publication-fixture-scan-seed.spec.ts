@@ -1,4 +1,4 @@
-import type { Client, PoolClient } from "pg";
+import type { PublicationFixtureClient, PublicationRuntimeClient } from "./reader-summary-weekly-publication-github-fixture";
 import { readerSummaryPublicationFixtureScope } from "./reader-summary-publication-postgres-fixture-scope";
 import { seedVerifiedGitHubScanFixture, type VerifiedGitHubScanFixture } from "./reader-summary-weekly-publication-fixture-scan-seed";
 
@@ -21,13 +21,14 @@ const fixture: VerifiedGitHubScanFixture = {
   executionMetadata: { providerKey: "github-trending-page", status: "succeeded" },
 };
 
-function clients(options: { wrongDatabase?: boolean; samePid?: boolean; wrongHost?: boolean; wrongPort?: boolean; missingBinding?: boolean; failJob?: boolean; failRollback?: boolean; failConnect?: boolean; failEnd?: boolean } = {}) {
+function clients(options: { wrongDatabase?: boolean; samePid?: boolean; wrongHost?: boolean; wrongPort?: boolean; bridgeHost?: boolean; missingBinding?: boolean; failJob?: boolean; failRollback?: boolean; failConnect?: boolean; failEnd?: boolean } = {}) {
   const runtimeLogin = `social_monitor_publication_test_${suffix}`;
   const adminLogin = `social_monitor_publication_admin_${suffix}`;
-  const runtimeQuery = jest.fn(async () => ({ rows: [{ database, pid: 1, login: runtimeLogin, role: runtimeLogin, host: "127.0.0.1/32", port: 5432 }] }));
+  const serverHost = options.bridgeHost ? "172.18.0.2/32" : "127.0.0.1/32";
+  const runtimeQuery = jest.fn(async () => ({ rows: [{ database, pid: 1, login: runtimeLogin, role: runtimeLogin, host: serverHost, port: 5432 }] }));
   const adminQuery = jest.fn(async (sql: string) => {
     if (sql.startsWith("SELECT current_database")) return { rows: [{ database: options.wrongDatabase ? "project" : database,
-      pid: options.samePid ? 1 : 2, login: adminLogin, role: adminLogin, host: options.wrongHost ? "127.0.0.2/32" : "127.0.0.1/32", port: options.wrongPort ? 5433 : 5432 }] };
+      pid: options.samePid ? 1 : 2, login: adminLogin, role: adminLogin, host: options.wrongHost ? "127.0.0.2/32" : serverHost, port: options.wrongPort ? 5433 : 5432 }] };
     if (sql.startsWith("SELECT b.id::text FROM source_bindings")) return { rows: options.missingBinding ? [] : [{ id: fixture.sourceBindingId }] };
     if (sql.includes("INSERT INTO scan_jobs") && options.failJob) throw new Error("synthetic insert failure");
     if (sql === "ROLLBACK" && options.failRollback) throw new Error("synthetic rollback failure");
@@ -35,8 +36,8 @@ function clients(options: { wrongDatabase?: boolean; samePid?: boolean; wrongHos
   });
   const connect = jest.fn(async () => { if (options.failConnect) throw new Error("synthetic connect failure"); });
   const end = jest.fn(async () => { if (options.failEnd) throw new Error("synthetic close failure"); });
-  const admin = { query: adminQuery, connect, end } as unknown as Pick<Client, "query" | "connect" | "end">;
-  return { runtimeQuery, adminQuery, connect, end, runtime: { query: runtimeQuery } as unknown as PoolClient, createClient: () => admin };
+  const admin = { query: adminQuery, connect, end } as unknown as Pick<PublicationFixtureClient, "query" | "connect" | "end">;
+  return { runtimeQuery, adminQuery, connect, end, runtime: { query: runtimeQuery } as unknown as PublicationRuntimeClient, createClient: () => admin };
 }
 
 it("seeds a committed binding using a fresh session for the disposable fixture", async () => {
@@ -49,6 +50,12 @@ it("seeds a committed binding using a fresh session for the disposable fixture",
     "SELECT current_database() AS", "BEGIN", "SET LOCAL ROLE", expect.stringContaining("SELECT set_config('social_monitor.tenant_id'"),
     "SELECT b.id::text FROM", "INSERT INTO scan_policies", "INSERT INTO scan_jobs", "COMMIT",
   ]);
+});
+
+it("accepts the same container bridge address from both local fixture sessions", async () => {
+  const f = clients({ bridgeHost: true });
+  await seedVerifiedGitHubScanFixture(f.runtime, context, fixture, f.createClient);
+  expect(f.end).toHaveBeenCalledTimes(1);
 });
 
 it.each([{ wrongDatabase: true }, { samePid: true }, { wrongHost: true }, { wrongPort: true }])("rejects mismatched admin sessions %j before writing", async (options) => {
@@ -105,7 +112,7 @@ it("keeps the runtime client out of privileged scan seeding", async () => {
   const query = jest.fn(async (sql: string) => { expect(sql).toEqual(expect.any(String)); return { rows: [] }; });
   const seedScan = jest.fn(async (scan: VerifiedGitHubScanFixture) => { expect(scan.scanPolicyId).toEqual(expect.any(String)); });
   const authority = await createVerifiedReaderSummaryGitHubFixtureAuthority({
-    client: { query } as unknown as PoolClient, ...readerSummaryPublicationFixtureScope,
+    client: { query } as unknown as PublicationRuntimeClient, ...readerSummaryPublicationFixtureScope,
     startedAt: "2026-07-25T00:00:00.000Z", endedAt: "2026-07-26T00:00:00.000Z", seedScan,
   });
   expect(seedScan).toHaveBeenCalledTimes(1);

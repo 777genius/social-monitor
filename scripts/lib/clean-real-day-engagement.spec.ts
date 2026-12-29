@@ -6,7 +6,7 @@ import type { GitHubTrendingDurableSnapshotReader } from
   "./github-trending-durable-snapshot-reuse";
 import { executeCleanRealDayProviderAcquisition, type CleanRealDaySourceBindingTarget } from
   "./clean-real-day-provider-acquisition";
-import { AcquisitionDatabaseFixture } from "./clean-real-day-engagement.spec-support";
+import { AcquisitionDatabaseFixture, syntheticCursorGeneration } from "./clean-real-day-engagement.spec-support";
 
 describe("live acquisition durable engagement composition", () => {
   let db: AcquisitionDatabaseFixture;
@@ -106,7 +106,7 @@ describe("live acquisition durable engagement composition", () => {
   it("fails closed when a cursor key belongs to another workspace", async () => {
     await db.tables.cursorCheckpoint!.create({ data: { id: "synthetic-existing-cursor", tenantId: target.tenantId,
       workspaceId: "66666666-6666-4666-8666-666666666666", sourceBindingId: target.sourceBindingId,
-      providerKey: "reddit", cursorPayload: { cursor: "untouched" } } });
+      providerKey: "reddit", ...syntheticCursorGeneration, cursorPayload: { cursor: "untouched" } } });
     expect((await run())[0]?.status).toBe("failed");
     expect(db.rows("cursorCheckpoint")).toEqual([expect.objectContaining({ cursorPayload: { cursor: "untouched" } })]);
   });
