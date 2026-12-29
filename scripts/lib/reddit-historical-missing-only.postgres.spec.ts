@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaPg } from '@prisma/adapter-pg';
+import { Pool } from 'pg';
+import { defaultPostgresRuntimePoolConfig, PostgresRuntimePoolRegistry, runWithTenantDatabaseAccess } from '@social-monitor/platform-persistence';
+import { guardPostgresPoolCommitAcknowledgements } from '../../libs/platform/persistence/src/postgres-runtime-pool-commit-ack';
 import { loadPrismaRuntimeClient } from '@social-monitor/platform-persistence/prisma-runtime-client';
 import { redditHistoricalAtomicProjection } from './reddit-historical-atomic-projection';
 import { readFileSync } from 'node:fs';
@@ -176,11 +179,13 @@ sqlTest('atomically rolls back Reddit source insertion when a feed key is alread
   }
 }, 20_000);
 
-sqlTest('runs atomic Reddit projection through the generated Prisma client', async () => {
+sqlTest('runs atomic Reddit projection through the guarded Prisma runtime', async () => {
   const f = await capturePostgresFixture(url!, randomUUID().replaceAll('-', ''));
   const schema = (await f.pool.query('SELECT current_schema() AS name')).rows[0].name as string;
   const Client = loadPrismaRuntimeClient<new (options: { adapter: PrismaPg }) => { $disconnect(): Promise<void> }>();
-  const prisma = new Client({ adapter: new PrismaPg(f.pool, { schema, disposeExternalPool: false }) });
+  const role = `test_reddit_runtime_${randomUUID().replaceAll('-', '')}`;
+  let roleCreated = false;
+  let lease: Awaited<ReturnType<PostgresRuntimePoolRegistry['acquire']>> | undefined;
   try {
     await f.pool.query(`ALTER TABLE source_items ADD COLUMN raw_pointer text,
       ADD COLUMN schema_version integer NOT NULL DEFAULT 1,
@@ -202,10 +207,27 @@ sqlTest('runs atomic Reddit projection through the generated Prisma client', asy
         feed_item_id uuid,provider_key text,source_key text,content_type text,strength double precision,
         published_at timestamptz,observed_at timestamptz,created_at timestamptz DEFAULT now(),updated_at timestamptz,
         UNIQUE (tenant_id,workspace_id,feed_item_id));`);
-    const atomic = redditHistoricalAtomicProjection(prisma as never, { generate: randomUUID });
+    await f.pool.query(`CREATE ROLE "${role}" NOLOGIN NOBYPASSRLS`);
+    roleCreated = true;
+    await f.pool.query(`GRANT USAGE ON SCHEMA "${schema}" TO "${role}"`);
+    await f.pool.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON source_items, feed_items,
+      source_item_engagement_snapshots, feed_signal_baseline_samples TO "${role}"`);
+    for (const table of ['source_items', 'feed_items', 'source_item_engagement_snapshots', 'feed_signal_baseline_samples']) {
+      await f.pool.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY; ALTER TABLE ${table} FORCE ROW LEVEL SECURITY;
+        CREATE POLICY fixture_workspace ON ${table} USING (tenant_id::text=current_setting('social_monitor.tenant_id',true)
+          AND workspace_id::text=current_setting('social_monitor.workspace_id',true)) WITH CHECK
+          (tenant_id::text=current_setting('social_monitor.tenant_id',true) AND workspace_id::text=current_setting('social_monitor.workspace_id',true))`);
+    }
+    const registry = new PostgresRuntimePoolRegistry({
+      createPool: config => guardPostgresPoolCommitAcknowledgements(new Pool({ ...config,
+        options: `-c search_path=${schema} -c role=${role}` })),
+      createAdapter: pool => new PrismaPg(pool, { schema, disposeExternalPool: false }),
+    });
+    lease = await registry.acquire(defaultPostgresRuntimePoolConfig(url!, 'ingestion-worker'), Client);
+    const atomic = redditHistoricalAtomicProjection(lease.client as never, { generate: randomUUID });
     const binding = createSourceBinding(scope);
     let externalId = 'reddit:prisma';
-    const collect = () => collectAndProjectScan({ ...scope, scanJobId: 'scan', correlationId: 'fixture',
+    const collect = () => runWithTenantDatabaseAccess(scope, () => collectAndProjectScan({ ...scope, scanJobId: 'scan', correlationId: 'fixture',
       sourceQuery: { mode: 'search', query: 'fixture' } } as never, binding,
     { ...scope, scanJobId: 'scan', workerId: 'fixture', fencingToken: 'fixture',
       expiresAt: new Date('2026-12-30T00:00:00Z') } as never, {
@@ -218,13 +240,24 @@ sqlTest('runs atomic Reddit projection through the generated Prisma client', asy
       conversationProjection: noopConversationProjection, candidateMemory: NOOP_SOURCE_CANDIDATE_MEMORY,
       sourceEngagementProjection: noopSourceEngagementProjection, ids: { generate: randomUUID },
       clock: new FixedClock(new Date('2026-12-29T00:00:00Z')),
-    });
+    }));
     await expect(collect()).resolves.toMatchObject({ projectionResult: { projected: 1 } });
+    const guarded = lease.client as unknown as { $transaction<T>(op: (tx: {
+      $queryRawUnsafe<T>(sql: string): Promise<T> }) => Promise<T>): Promise<T> };
+    const visibility = () => guarded.$transaction(tx => tx.$queryRawUnsafe<{ role: string; visible: bigint }[]>(
+      'SELECT current_user AS role, (SELECT count(*) FROM source_items) AS visible'));
+    await expect(visibility()).resolves.toEqual([{ role, visible: 0n }]);
+    await expect(runWithTenantDatabaseAccess(scope, visibility)).resolves.toEqual([{ role, visible: 1n }]);
+    await expect(runWithTenantDatabaseAccess({ ...scope, workspaceId: randomUUID() }, visibility))
+      .resolves.toEqual([{ role, visible: 0n }]);
     externalId = 'reddit:conflict';
     await expect(collect()).rejects.toMatchObject({ code: 'P2002' });
     expect((await f.pool.query('SELECT provider_item_id FROM source_items')).rows).toEqual([{ provider_item_id: 'reddit:prisma' }]);
     expect((await f.pool.query('SELECT count(*)::int AS n FROM feed_items')).rows[0].n).toBe(1);
-  } finally { await prisma.$disconnect(); await f.close(); }
+  } finally {
+    try { await lease?.close(); if (roleCreated) await f.pool.query(`DROP OWNED BY "${role}"; DROP ROLE "${role}"`); }
+    finally { await f.close(); }
+  }
 }, 20_000);
 
 sqlTest('historical Reddit recovery does not purge other sources engagement history', async () => {
