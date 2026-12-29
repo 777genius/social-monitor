@@ -10,6 +10,8 @@ import unittest
 
 SCRIPT = Path(__file__).with_name('synthetic-cascade-journal.py')
 NAMES = ('router', 'policy', 'admission', 'bootstrap', 'physical', 'stage')
+MODES = {'router': 0o755, 'policy': 0o755, 'admission': 0o600,
+         'bootstrap': 0o644, 'physical': 0o644, 'stage': 0o755}
 
 
 class CascadeJournalTest(unittest.TestCase):
@@ -21,7 +23,7 @@ class CascadeJournalTest(unittest.TestCase):
             for name in NAMES:
                 path = self.root / folder / name
                 path.write_bytes((folder + ':' + name + '\n').encode())
-                path.chmod(0o600)
+                path.chmod(MODES[name])
         (self.root / 'lock').touch(mode=0o600)
 
     def tearDown(self):
@@ -34,6 +36,9 @@ class CascadeJournalTest(unittest.TestCase):
     def live(self):
         return {name: (self.root / 'live' / name).read_bytes() for name in NAMES}
 
+    def assert_live_modes(self):
+        self.assertEqual({name: (self.root / 'live' / name).stat().st_mode & 0o777 for name in NAMES}, MODES)
+
     def test_install_and_restart_recovery_after_each_published_file(self):
         # A fresh fixture per cut models a crash before a later replace.
         before = self.live()
@@ -43,6 +48,7 @@ class CascadeJournalTest(unittest.TestCase):
                 self.assertTrue((self.root / 'active').exists())
                 self.assertEqual(self.command('recover').returncode, 0)
                 self.assertEqual(self.live(), before)
+                self.assert_live_modes()
                 self.assertEqual(sorted(path.name for path in (self.root / 'live').iterdir()), sorted(NAMES))
                 self.assertEqual(self.command('recover').returncode, 0)
                 # Each transaction must start with a new private journal.
@@ -74,6 +80,14 @@ class CascadeJournalTest(unittest.TestCase):
         self.assertIn(b'unexpected live generation', result.stderr)
         self.assertTrue((self.root / 'active').exists())
 
+    def test_widened_admission_mode_refuses_without_removing_marker(self):
+        self.assertEqual(self.command('install', 2).returncode, 90)
+        (self.root / 'live' / 'admission').chmod(0o644)
+        result = self.command('recover')
+        self.assertEqual(result.returncode, 78)
+        self.assertIn(b'unsafe fixture file', result.stderr)
+        self.assertTrue((self.root / 'active').exists())
+
     def test_busy_lock_refuses(self):
         with (self.root / 'lock').open('r+b') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -84,6 +98,7 @@ class CascadeJournalTest(unittest.TestCase):
         self.assertEqual(self.command('install').returncode, 0)
         self.assertFalse((self.root / 'active').exists())
         self.assertEqual(self.live(), {n: (self.root / 'candidate' / n).read_bytes() for n in NAMES})
+        self.assert_live_modes()
 
 
 if __name__ == '__main__':

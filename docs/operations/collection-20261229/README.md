@@ -38,7 +38,8 @@ ownership, modes, link counts and hashes at use time.
 `test-synthetic-cascade-journal.py` exercises a separate, test-root-only
 journal experiment with synthetic files. It interrupts replacement before and
 after each of six files, resumes interrupted rollback, checks lock contention,
-and refuses a tampered live generation. The experiment does not run native host
+preserves the observed file modes, and refuses altered content or permissions.
+The experiment does not run native host
 admission, validate a production bundle, securely authenticate a journal, bind
 root ownership/inodes to the existing launcher, or install anything. Interruption
 before publishing the marker may leave an unused journal needing manual cleanup.
@@ -49,7 +50,7 @@ With the private preimage directory available,
 combines that fixture journal with the exact captured six source preimages,
 an offline candidate with a synthetic image identity and the modeled dependency graph. It exercises 13
 installation cuts and 12 recovery cuts, confirms modeled rejection of mixed
-generations and restores the original bytes each time. In addition to the
+generations and restores the original bytes and modes each time. In addition to the
 captured stage's pure source verifier, it runs the router's extracted shell
 policy-hash check and the physical guard's extracted pin loop for four files;
 the latter uses an in-memory reader and a subset of the guard's pins. It does

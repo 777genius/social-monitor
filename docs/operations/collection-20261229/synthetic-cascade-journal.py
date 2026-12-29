@@ -15,6 +15,8 @@ import stat
 import sys
 
 NAMES = ('router', 'policy', 'admission', 'bootstrap', 'physical', 'stage')
+MODES = {'router': 0o755, 'policy': 0o755, 'admission': 0o600,
+         'bootstrap': 0o644, 'physical': 0o644, 'stage': 0o755}
 
 
 def need(value, message):
@@ -34,12 +36,12 @@ def syncdir(directory):
         os.close(fd)
 
 
-def read_file(path):
+def read_file(path, expected_mode=0o600):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     try:
         st = os.fstat(fd)
         need(stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_nlink == 1
-             and stat.S_IMODE(st.st_mode) == 0o600 and st.st_size <= 100000, 'unsafe fixture file')
+             and stat.S_IMODE(st.st_mode) == expected_mode and st.st_size <= 100000, 'unsafe fixture file')
         with os.fdopen(fd, 'rb', closefd=False) as stream:
             data = stream.read(100001)
         need(len(data) == st.st_size, 'fixture file changed')
@@ -48,10 +50,10 @@ def read_file(path):
         os.close(fd)
 
 
-def create_file(path, data):
+def create_file(path, data, mode=0o600):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
-        os.fchmod(fd, 0o600)
+        os.fchmod(fd, mode)
         with os.fdopen(fd, 'wb', closefd=False) as stream:
             stream.write(data)
             stream.flush()
@@ -89,27 +91,27 @@ def recover(root, kill_after=0):
     need(read_file(marker) == b'fixture-journal-v1\n', 'invalid marker')
     manifest = read_manifest(root)
     for name in NAMES:
-        current = digest(read_file(root / 'live' / name))
+        current = digest(read_file(root / 'live' / name, MODES[name]))
         need(current in (manifest[name]['before'], manifest[name]['after']), 'unexpected live generation')
     for index, name in enumerate(NAMES, 1):
         target = root / 'live' / name
-        if digest(read_file(target)) != manifest[name]['before']:
+        if digest(read_file(target, MODES[name])) != manifest[name]['before']:
             staged = root / 'live' / ('.restore-' + name)
             if staged.exists():
-                need(digest(read_file(staged)) == manifest[name]['before'], 'unexpected restore file')
+                need(digest(read_file(staged, MODES[name])) == manifest[name]['before'], 'unexpected restore file')
             else:
-                create_file(staged, read_file(root / 'journal' / (name + '.before')))
+                create_file(staged, read_file(root / 'journal' / (name + '.before')), MODES[name])
             if index + len(NAMES) == kill_after:
                 os._exit(90)
             os.replace(staged, target)
             syncdir(target.parent)
         if index == kill_after:
             os._exit(90)
-    need(all(digest(read_file(root / 'live' / name)) == manifest[name]['before'] for name in NAMES), 'rollback mismatch')
+    need(all(digest(read_file(root / 'live' / name, MODES[name])) == manifest[name]['before'] for name in NAMES), 'rollback mismatch')
     for name in NAMES:
         pending = root / 'live' / ('.install-' + name)
         if pending.exists():
-            need(digest(read_file(pending)) == manifest[name]['after'], 'unexpected install file')
+            need(digest(read_file(pending, MODES[name])) == manifest[name]['after'], 'unexpected install file')
             pending.unlink()
     syncdir(root / 'live')
     marker.unlink()
@@ -124,8 +126,8 @@ def install(root, kill_after=0):
     journal.mkdir(mode=0o700)
     manifest = {}
     for name in NAMES:
-        before = read_file(root / 'live' / name)
-        after = read_file(root / 'candidate' / name)
+        before = read_file(root / 'live' / name, MODES[name])
+        after = read_file(root / 'candidate' / name, MODES[name])
         need(before != after, 'fixture generation unchanged')
         create_file(journal / (name + '.before'), before)
         manifest[name] = {'before': digest(before), 'after': digest(after)}
@@ -138,14 +140,14 @@ def install(root, kill_after=0):
         os._exit(90)
     for index, name in enumerate(NAMES, 1):
         pending = root / 'live' / ('.install-' + name)
-        create_file(pending, read_file(root / 'candidate' / name))
+        create_file(pending, read_file(root / 'candidate' / name, MODES[name]), MODES[name])
         if index + len(NAMES) == kill_after:
             os._exit(90)
         os.replace(pending, root / 'live' / name)
         syncdir(root / 'live')
         if index == kill_after:
             os._exit(90)
-    need(all(digest(read_file(root / 'live' / n)) == manifest[n]['after'] for n in NAMES), 'install mismatch')
+    need(all(digest(read_file(root / 'live' / n, MODES[n])) == manifest[n]['after'] for n in NAMES), 'install mismatch')
     (root / 'active').unlink()
     syncdir(root)
 

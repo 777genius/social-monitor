@@ -24,14 +24,14 @@ def load(name, path):
     return module
 
 
-def prepare(root, before, after):
+def prepare(root, before, after, modes):
     for folder, generation in (('live', before), ('candidate', after)):
         directory = root / folder
         directory.mkdir(mode=0o700)
         for name, data in generation.items():
             target = directory / name
             target.write_bytes(data)
-            target.chmod(0o600)
+            target.chmod(modes[name])
     (root / 'lock').touch(mode=0o600)
 
 
@@ -124,7 +124,7 @@ def main():
         for cut in cuts:
             with tempfile.TemporaryDirectory(prefix='TEST-cascade-journal-', dir='/tmp') as temp:
                 root = Path(temp)
-                prepare(root, before, after)
+                prepare(root, before, after, {name: value[1] for name, value in builder.PREIMAGES.items()})
                 if phase == 'recover' and run('install', root, 6) != 90:
                     raise AssertionError('synthetic install did not stop')
                 if run(phase, root, cut) != 90:
@@ -135,6 +135,9 @@ def main():
                     raise AssertionError('modeled pin graph accepted a mixed generation')
                 if run('recover', root, 0) != 0 or contents(root, before) != before:
                     raise AssertionError('synthetic recovery did not restore preimages')
+                if any((root / 'live' / name).stat().st_mode & 0o777 != value[1]
+                       for name, value in builder.PREIMAGES.items()):
+                    raise AssertionError('synthetic recovery changed file modes')
                 if (root / 'active').exists():
                     raise AssertionError('synthetic recovery left an active marker')
     print('SYNTHETIC_PINNED_CASCADE_RECOVERY_PASSED install_cuts=13 recovery_cuts=12')
