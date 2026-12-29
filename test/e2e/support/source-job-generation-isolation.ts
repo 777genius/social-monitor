@@ -37,7 +37,19 @@ export async function checkBoundJobGeneration(admin: Client, databaseUrl: string
   const generation = async () => (await admin.query<{ epoch: string }>('SELECT source_attempt_epoch::text AS epoch FROM scan_jobs WHERE id=$1', [job])).rows[0]!.epoch;
   try {
     const initial = await generation();
-    await begin(stale); expect((await expected()).rows).toEqual([{ id: admission }]); await stale.query('ROLLBACK');
+    // An accepted worker transaction holds the job generation stable until it
+    // finishes. Cancellation must wait, while a different source stays usable.
+    await begin(stale); expect((await expected()).rows).toEqual([{ id: admission }]);
+    await admin.query('BEGIN');
+    await admin.query("SET LOCAL lock_timeout = '250ms'");
+    await expect(admin.query("UPDATE scan_jobs SET status='CANCELLED' WHERE id=$1", [job]))
+      .rejects.toMatchObject({ code: '55P03' });
+    await admin.query('ROLLBACK');
+    await begin(other);
+    expect((await other.query('SELECT public.source_scan_scope_matches($1,$2,$3,$4) AS allowed',
+      [scope.tenant, scope.workspace, scope.unaffectedBinding, 'fake-source'])).rows).toEqual([{ allowed: true }]);
+    await other.query('ROLLBACK');
+    await stale.query('ROLLBACK');
     await expect(admin.query('UPDATE scan_jobs SET source_attempt_epoch=gen_random_uuid() WHERE id=$1', [job]))
       .rejects.toMatchObject({ code: '23514' });
     await admin.query("UPDATE scan_jobs SET status='CANCELLED' WHERE id=$1", [job]);
