@@ -38,3 +38,11 @@ it('refuses a feed row linked to another binding or provider', async () => {
   findFirst.mockResolvedValueOnce({ sourceBindingId: 'expected', providerKey: 'reddit' });
   await expect(isolated.feedItem.findFirst()).resolves.toEqual({ sourceBindingId: 'expected', providerKey: 'reddit' });
 });
+
+it('keeps adapters on the wrapped transaction instead of opening an unwrapped nested transaction', () => {
+  const nested = jest.fn();
+  const transaction = { $transaction: nested, sourceItem: {}, feedItem: {} };
+  expect(stagedSourceIsolation(transaction, 'expected').$transaction).toBeUndefined();
+  expect(stagedFeedIsolation(transaction, 'expected', 'reddit').$transaction).toBeUndefined();
+  expect(nested).not.toHaveBeenCalled();
+});

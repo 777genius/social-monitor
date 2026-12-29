@@ -18,6 +18,7 @@ export function stagedSourceIsolation<T extends { sourceItem: object }>(transact
     };
   } });
   return new Proxy(transaction, { get(target, property, receiver) {
+    if (property === '$transaction') return undefined;
     return property === 'sourceItem' ? source : Reflect.get(target, property, receiver);
   } });
 }
@@ -42,6 +43,7 @@ export function stagedFeedIsolation<T extends { feedItem: object }>(transaction:
     };
   } });
   return new Proxy(transaction, { get(target, property, receiver) {
+    if (property === '$transaction') return undefined;
     return property === 'feedItem' ? feed : Reflect.get(target, property, receiver);
   } });
 }
