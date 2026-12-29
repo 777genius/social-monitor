@@ -5,7 +5,7 @@ import { defaultPostgresRuntimePoolConfig, PostgresRuntimePoolRegistry, runWithT
 import { guardPostgresPoolCommitAcknowledgements } from '../../libs/platform/persistence/src/postgres-runtime-pool-commit-ack';
 import { loadPrismaRuntimeClient } from '@social-monitor/platform-persistence/prisma-runtime-client';
 import { redditHistoricalAtomicProjection } from './reddit-historical-atomic-projection';
-import { installSyntheticRedditReceipt, verifySyntheticTerminalReceipt } from './reddit-historical-receipt-prisma.spec-support';
+import { assertSyntheticReceiptClosureSerializes, installSyntheticRedditReceipt, verifySyntheticTerminalReceipt } from './reddit-historical-receipt-prisma.spec-support';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -300,6 +300,7 @@ sqlTest('runs atomic Reddit projection through the guarded Prisma runtime', asyn
     expect(terminalProof()).toBe(0);
     expect((await f.pool.query('SELECT provider_item_id FROM source_items')).rows).toEqual([{ provider_item_id: 'reddit:prisma' }]);
     expect((await f.pool.query('SELECT count(*)::int AS n FROM feed_items')).rows[0].n).toBe(1);
+    await assertSyntheticReceiptClosureSerializes(f.pool, schema, role, scope, randomUUID());
   } finally {
     try {
       await lease?.close();
