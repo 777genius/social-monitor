@@ -61,6 +61,9 @@ constraint. A security-definer trigger preserves the lane's claim time when a
 delivery is deleted. A claimant first locks a bounded number of eligible lanes
 with SKIP LOCKED; a PostgreSQL 17 fixture verifies rollback and that a held
 claim does not block another binding, including a batch with a sibling retry.
+The claimant also skips a lane whose queued row is locked independently, and
+a three-connection test checks that two held claims do not reserve a third
+source. These are disposable-database checks, not scheduler or host proof.
 Enqueue creates its lane, and migration backfills existing lanes while holding
 a write-conflicting lock; its production lock duration needs qualification. Lane rows
 can outlive their binding: retention, grants and RLS, multi-lane lock/deadlock

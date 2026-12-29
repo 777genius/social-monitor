@@ -58,7 +58,7 @@ export function createScanRetryClaimFixture(records: PrismaScanFailureQueueEntry
   const lanes = new Map<string, number>();
   return async <T>(query: TemplateStringsArray, ...values: unknown[]): Promise<T> => {
     const sql = query.join('?');
-    if (sql.includes('WITH lane_service AS')) {
+    if (sql.includes('WITH lane_order AS')) {
       const [, limit, ttl] = values as [number, number, number];
       const laneKey = (record: PrismaScanFailureQueueEntryRecord) =>
         JSON.stringify([record.tenantId.toLowerCase(), record.workspaceId.toLowerCase(), record.sourceBindingId.toLowerCase()]);

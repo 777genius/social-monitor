@@ -60,7 +60,7 @@ export class PrismaScanFailureQueueAdapter implements ScanFailureQueuePort, Scan
       async () => {
         type Claimed = PrismaScanFailureQueueEntryRecord & { readonly claimToken: string };
         const records = await withPrismaWriteRetry(() => this.prisma.$queryRaw<readonly Claimed[]>`
-          WITH lane_service AS MATERIALIZED (
+          WITH lane_order AS MATERIALIZED (
             SELECT lane."tenant_id", lane."workspace_id", lane."source_binding_id", lane."last_served"
             FROM public."scan_retry_lane_service" AS lane
             WHERE EXISTS (SELECT 1 FROM public."scan_failure_queue_entries" AS q
@@ -73,7 +73,26 @@ export class PrismaScanFailureQueueAdapter implements ScanFailureQueuePort, Scan
                   AND q."source_binding_id"=lane."source_binding_id" AND q."status"='RETRY_ENQUEUED'
                   AND (q."claimed_until" IS NULL OR q."claimed_until" <= clock_timestamp())),
               lane."tenant_id", lane."workspace_id", lane."source_binding_id"
-            LIMIT ${params.limit} FOR UPDATE OF lane SKIP LOCKED
+          ), lane_service AS MATERIALIZED (
+            SELECT locked."tenant_id", locked."workspace_id", locked."source_binding_id", locked."last_served"
+            FROM lane_order AS candidate
+            -- A lane with only locked entries is not eligible: otherwise it
+            -- can consume the batch limit and hide an unrelated ready source.
+            CROSS JOIN LATERAL (
+              SELECT q."id" FROM public."scan_failure_queue_entries" AS q
+              WHERE q."tenant_id"=candidate."tenant_id" AND q."workspace_id"=candidate."workspace_id"
+                AND q."source_binding_id"=candidate."source_binding_id" AND q."status"='RETRY_ENQUEUED'
+                AND (q."claimed_until" IS NULL OR q."claimed_until" <= clock_timestamp())
+              ORDER BY q."last_claimed_at" ASC NULLS FIRST, q."created_at", q."id"
+              LIMIT 1 FOR UPDATE OF q SKIP LOCKED
+            ) AS ready
+            CROSS JOIN LATERAL (
+              SELECT lane.* FROM public."scan_retry_lane_service" AS lane
+              WHERE lane."tenant_id"=candidate."tenant_id" AND lane."workspace_id"=candidate."workspace_id"
+                AND lane."source_binding_id"=candidate."source_binding_id"
+              FOR UPDATE OF lane SKIP LOCKED
+            ) AS locked
+            LIMIT ${params.limit}
           ), lane_pending AS MATERIALIZED (
             SELECT "id", ROW_NUMBER() OVER (PARTITION BY "tenant_id", "workspace_id", "source_binding_id"
               ORDER BY "last_claimed_at" ASC NULLS FIRST, "created_at", "id") AS "lane_position"

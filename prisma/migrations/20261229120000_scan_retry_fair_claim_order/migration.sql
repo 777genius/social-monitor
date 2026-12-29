@@ -27,7 +27,15 @@ CREATE POLICY "lane_owner_access" ON public."scan_retry_lane_service" FOR ALL
 CREATE POLICY "lane_claim_update" ON public."scan_retry_lane_service" FOR UPDATE
   USING (current_user = 'social_monitor_public_schema_owner' OR public.social_monitor_rls_system_access())
   WITH CHECK (current_user = 'social_monitor_public_schema_owner' OR public.social_monitor_rls_system_access());
-GRANT SELECT, UPDATE ("last_served") ON public."scan_retry_lane_service" TO "social_monitor_app";
+DO $lane_grants$
+BEGIN
+  -- Some migration-only databases do not provision an application login.
+  -- A production cutover must independently verify this grant after roles exist.
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'social_monitor_app') THEN
+    GRANT SELECT, UPDATE ("last_served") ON public."scan_retry_lane_service" TO "social_monitor_app";
+  END IF;
+END;
+$lane_grants$;
 
 -- Block concurrent enqueue/claim until existing lanes and the trigger agree.
 -- Production use needs a separately qualified lock duration and rollout.

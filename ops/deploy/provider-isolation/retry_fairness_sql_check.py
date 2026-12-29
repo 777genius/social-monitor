@@ -133,6 +133,43 @@ def check(case):
             finally:
                 held.rollback()
                 held.close()
+            # Limit-one claims must not reserve unrelated lanes as a side
+            # effect of discovering a ready row for each earlier lane.
+            cur.execute('DELETE FROM scan_failure_queue_entries')
+            cur.execute('DELETE FROM scan_retry_lane_service')
+            id_c, binding_c = str(uuid4()), str(uuid4())
+            cur.execute("INSERT INTO scan_failure_queue_entries(id,tenant_id,workspace_id,source_binding_id,status,created_at) "
+                        "VALUES (%s,%s,%s,%s,'RETRY_ENQUEUED','2001-01-01'),"
+                        "(%s,%s,%s,%s,'RETRY_ENQUEUED','2001-01-02'),"
+                        "(%s,%s,%s,%s,'RETRY_ENQUEUED','2001-01-03')",
+                        (ids[0],tenant,workspace,binding_a,ids[1],tenant,workspace,binding_b,id_c,tenant,workspace,binding_c))
+            held_a, held_b = (case.connect(case.user, DATABASE) for _ in range(2))
+            try:
+                with held_a.cursor() as first, held_b.cursor() as second:
+                    first.execute(sql, (1, 1, 300)); case.assertEqual(str(first.fetchone()[0]), ids[0])
+                    second.execute(sql, (1, 1, 300)); case.assertEqual(str(second.fetchone()[0]), ids[1])
+                    cur.execute(sql, (1, 1, 300)); case.assertEqual(str(cur.fetchone()[0]), id_c)
+            finally:
+                held_a.rollback(); held_b.rollback()
+                held_a.close(); held_b.close()
+            # A queue row can be locked without its lane lock (for example,
+            # during a settlement). A single-item claim must skip that row's
+            # lane and still return an unlocked source.
+            cur.execute('DELETE FROM scan_failure_queue_entries')
+            cur.execute('DELETE FROM scan_retry_lane_service')
+            cur.execute("INSERT INTO scan_failure_queue_entries(id,tenant_id,workspace_id,source_binding_id,status,created_at) "
+                        "VALUES (%s,%s,%s,%s,'RETRY_ENQUEUED','2001-01-01'),"
+                        "(%s,%s,%s,%s,'RETRY_ENQUEUED','2001-01-02')",
+                        (ids[0],tenant,workspace,binding_a,ids[1],tenant,workspace,binding_b))
+            held = case.connect(case.user, DATABASE)
+            try:
+                with held.cursor() as holding:
+                    holding.execute('SELECT id FROM scan_failure_queue_entries WHERE id=%s FOR UPDATE', (ids[0],))
+                    cur.execute(sql, (1, 1, 300))
+                    case.assertEqual([str(row[0]) for row in cur.fetchall()], [ids[1]])
+            finally:
+                held.rollback()
+                held.close()
     finally:
         if admin is not None: admin.close()
         with bootstrap.cursor() as cur:
