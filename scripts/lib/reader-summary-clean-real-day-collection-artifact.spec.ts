@@ -14,6 +14,7 @@ import * as ts from "typescript";
 
 import type { CleanRealDayCollectionReport } from "./clean-real-day-collection-report";
 import {
+  assertKnownCollectionExecutions,
   collectionArtifactPassesBlockingValidation,
   readerSummaryDailyCollectionArtifactPath,
   readerSummaryDailyCollectionArtifactTemporaryPath,
@@ -24,6 +25,22 @@ import {
 import { readerSummaryDailyMaintenanceScope } from "./reader-summary-daily-maintenance-scope";
 
 describe("reader summary exact-day collection artifacts", () => {
+  it("does not recalculate an artifact containing an unknown source outcome", () => {
+    const source = readFileSync(join(process.cwd(), "scripts/run-reader-summary-clean-real-day-collection.ts"), "utf8");
+    const ast = ts.createSourceFile("collection.ts", source, ts.ScriptTarget.Latest, true);
+    const fn = ast.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "recalculateExistingReport");
+    if (fn === undefined) throw new Error("Collection recalculation not found");
+    const code = ts.transpileModule(fn.getText(ast), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+    const known = refreshableReport();
+    const uncertain = { ...known, scans: known.scans.map((scan) => ({ ...scan, executionState: "unknown" })) };
+    const write = jest.fn(), recalculate = jest.fn();
+    const execute = runInNewContext(`${code}\nrecalculateExistingReport`, { update: true, outputPath: "synthetic",
+      existsSync: () => true, readFileSync: () => JSON.stringify(uncertain), assertKnownCollectionExecutions,
+      recalculateProductionBlockingPolicyGates: recalculate, writeFileSync: write }) as () => void;
+    expect(execute).toThrow("unknown execution outcome");
+    expect(recalculate).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+  });
   it("does not publish or replace an artifact when any source outcome is unknown", () => {
     const directory = mkdtempSync(join(tmpdir(), "reader-summary-unknown-"));
     const path = readerSummaryDailyCollectionArtifactPath({ directory, collectionDate: "2026-07-31" });
