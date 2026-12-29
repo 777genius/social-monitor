@@ -125,6 +125,9 @@ def _run(case, admin, reader, worker):
     worker.rollback()
     with reader.cursor() as cur:
         _scope(cur, f.TENANT, f.WORKSPACE)
+        cur.execute('SAVEPOINT denied_role')
+        with case.assertRaises(psycopg2.errors.InsufficientPrivilege): cur.execute(f'SET LOCAL ROLE {PUBLISHER}')
+        cur.execute('ROLLBACK TO SAVEPOINT denied_role')
         cur.execute('SELECT id::text FROM public.test_publication_jobs()')
         case.assertEqual(cur.fetchall(), sorted([(f.JOB_A,), (f.JOB_B,)]))
         cur.execute('SELECT public.test_publication_lock()')
