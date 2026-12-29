@@ -29,6 +29,15 @@ their receipts, or records created after the inventory.
 The cascade generator computes dependent hashes only; metadata supplied on its
 command line is not verified and is not release authorization.
 
+`test-synthetic-cascade-journal.py` exercises a separate, test-root-only
+journal experiment with synthetic files. It interrupts replacement before and
+after each of six files, resumes interrupted rollback, checks lock contention,
+and refuses a tampered live generation. The experiment does not run native host
+admission, validate a production bundle, securely authenticate a journal, bind
+root ownership/inodes to the existing launcher, or install anything. Interruption
+before publishing the marker may leave an unused journal needing manual cleanup.
+The process exit simulation does not prove power-loss filesystem semantics.
+
 Production use requires a separately reviewed release procedure. At minimum it
 must establish exact source and complete CI provenance, immutable image identity
 and compatibility, host identity and current file custody, quiescence and the
