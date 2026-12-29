@@ -106,6 +106,17 @@ describe("provider collection observability", () => {
     });
   });
 
+  it.each([0, 5, 10, 20])("retains a failed scan state with %i previously collected posts", (count) => {
+    const endedAt = new Date("2026-07-10T00:00:00.000Z");
+    const observation = unavailableProviderCollectionObservation({ targetItemCount: 10, status: "failed",
+      failureKind: "unknown", targetWindowEndedAt: endedAt });
+    const final = withProviderCollectionWindowProof({ observation, windowItemCount: count,
+      newestPublishedAt: new Date("2026-07-09T23:59:00.000Z"), targetWindowEndedAt: endedAt });
+    expect(final.coverageState).toBe(count === 0 ? "unavailable" : "partial");
+    expect(final.paginationStopReason).toBe("failed");
+    expect(final.slo.evaluatedItemCount).toBe(count);
+  });
+
   it("reads the configured adaptive target for failed scans", () => {
     expect(
       configuredProviderCollectionTargetItemCount({

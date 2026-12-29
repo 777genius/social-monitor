@@ -13,67 +13,65 @@ import { DEFAULT_X_COLLECTOR_GRPC_TIMEOUT_MS } from "@social-monitor/ingestion/a
 import { XTwitterSourceProvider } from "@social-monitor/ingestion/adapters/source/x-twitter-experimental-daily/x-twitter-experimental-daily-source.provider";
 import type { SourceProviderPort } from "@social-monitor/ingestion/ports";
 import type { SystemClock } from "@social-monitor/shared-kernel";
+import { sourceReadinessProfiles } from "@social-monitor/ingestion/adapters/source/source-readiness-profiles";
+import { LazyCollectionProviderRegistry } from "./lazy-collection-provider-registry";
 
-export const buildProviders = (
+export const buildProviderRegistry = (
   clock: SystemClock,
   includeGitHub: boolean,
-): readonly SourceProviderPort[] => {
-  const providers: SourceProviderPort[] = [];
+): LazyCollectionProviderRegistry => {
+  // Keep one consistent configuration for this collection run, even though
+  // individual providers are constructed only when first requested.
+  const env = { ...process.env };
+  const factories = new Map<string, () => SourceProviderPort>();
   if (includeGitHub) {
-    providers.push(
-      new GitHubTrendingPageSourceProvider(
+    factories.set("github-trending-page", () => new GitHubTrendingPageSourceProvider(
         new HttpGitHubTrendingPageClient(
-          positiveIntegerEnv(process.env.GITHUB_TRENDING_TIMEOUT_MS, 10_000),
+          positiveIntegerEnv(env.GITHUB_TRENDING_TIMEOUT_MS, 10_000),
         ),
         clock,
       ),
     );
   }
-  const redditTokenProvider = RedditAppOnlyTokenProvider.fromEnvironment(
-    process.env,
-  );
-  providers.push(
-    new HackerNewsSourceProvider(
+  factories.set("hacker-news", () => new HackerNewsSourceProvider(
       new HttpHackerNewsClient(
-        positiveIntegerEnv(process.env.HACKER_NEWS_TIMEOUT_MS, 10_000),
+        positiveIntegerEnv(env.HACKER_NEWS_TIMEOUT_MS, 10_000),
       ),
       clock,
-    ),
-    new RedditSourceProvider(
+    ));
+  factories.set("reddit", () => new RedditSourceProvider(
       new HttpRedditClient(),
-      redditTokenProvider ?? undefined,
-      RedditRefreshTokenProvider.fromEnvironment(process.env),
-    ),
-    new RssSourceProvider(
-      new HttpRssClient(positiveIntegerEnv(process.env.RSS_TIMEOUT_MS, 10_000)),
-    ),
-  );
-  const xCollectorAddress = process.env.X_COLLECTOR_GRPC_ADDRESS?.trim();
-  if (xCollectorConfigured() && xCollectorAddress !== undefined) {
-    providers.push(
-      new XTwitterSourceProvider(
+      RedditAppOnlyTokenProvider.fromEnvironment(env) ?? undefined,
+      RedditRefreshTokenProvider.fromEnvironment(env),
+    ));
+  factories.set("rss", () => new RssSourceProvider(
+      new HttpRssClient(positiveIntegerEnv(env.RSS_TIMEOUT_MS, 10_000)),
+    ));
+  const xCollectorAddress = env.X_COLLECTOR_GRPC_ADDRESS?.trim();
+  if (xCollectorConfigured(env) && xCollectorAddress !== undefined) {
+    factories.set("x-twitter", () => new XTwitterSourceProvider(
         GrpcXDailyCollectorClient.connect({
           address: xCollectorAddress,
           clock,
           options: {
             timeoutMs: positiveIntegerEnv(
-              process.env.X_COLLECTOR_GRPC_TIMEOUT_MS,
+              env.X_COLLECTOR_GRPC_TIMEOUT_MS,
               DEFAULT_X_COLLECTOR_GRPC_TIMEOUT_MS,
             ),
-            serviceToken: optionalEnv(process.env.X_COLLECTOR_SERVICE_TOKEN),
+            serviceToken: optionalEnv(env.X_COLLECTOR_SERVICE_TOKEN),
           },
         }),
         clock,
       ),
     );
   }
-  return providers;
+  return new LazyCollectionProviderRegistry(factories, sourceReadinessProfiles);
 };
 
-export const xCollectorConfigured = (): boolean =>
-  (process.env.X_COLLECTOR_ENABLED === "1" ||
-    process.env.X_COLLECTOR_EXPERIMENTAL_ENABLED === "1") &&
-  optionalEnv(process.env.X_COLLECTOR_GRPC_ADDRESS) !== undefined;
+export const xCollectorConfigured = (env: NodeJS.ProcessEnv = process.env): boolean =>
+  (env.X_COLLECTOR_ENABLED === "1" ||
+    env.X_COLLECTOR_EXPERIMENTAL_ENABLED === "1") &&
+  optionalEnv(env.X_COLLECTOR_GRPC_ADDRESS) !== undefined;
 
 const optionalEnv = (value: string | undefined): string | undefined => {
   const trimmed = value?.trim();

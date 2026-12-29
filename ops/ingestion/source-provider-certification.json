@@ -514,7 +514,7 @@
       "itemCount": 2,
       "warningCount": 1,
       "firstExternalId": "rss-guid-1",
-      "nextCursor": "{\"etag\":\"\\\"fixture-rss-etag\\\"\",\"lastModified\":\"Fri, 05 Jun 2026 10:02:00 GMT\"}",
+      "nextCursor": "{\"etag\":\"\\\"fixture-rss-etag\\\"\",\"lastModified\":\"Fri, 05 Jun 2026 10:02:00 GMT\",\"coverageUnknown\":true}",
       "repeatedScanItemCount": 2,
       "failureKind": "unavailable",
       "checks": [

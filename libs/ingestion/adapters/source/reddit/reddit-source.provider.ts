@@ -1,5 +1,6 @@
 import { redactSensitiveText } from '@social-monitor/shared-kernel';
 import { rankSourceItems } from '../../../domain';
+import { SourceFetchError } from '../../../ports';
 import type {
   ProviderFailure,
   SourceProviderPort,
@@ -195,6 +196,11 @@ export class RedditSourceProvider implements SourceProviderPort {
   }
 
   classifyError(error: unknown): ProviderFailure {
+    if (error instanceof SourceFetchError && error.providerKey === this.key()) {
+      return { kind: error.kind, retryable: error.retryable, message: redactSensitiveText(error.message),
+        ...(error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }),
+        ...(error.rateLimitResetAt === undefined ? {} : { rateLimitResetAt: error.rateLimitResetAt }) };
+    }
     const rawMessage =
       error instanceof Error ? error.message : "Unknown Reddit provider error";
     const lowerMessage = rawMessage.toLowerCase();

@@ -24,6 +24,7 @@ export type ProviderScanProof = {
   readonly providerKey: CleanRealDayCollectionProviderKey;
   readonly bindingFingerprint?: string;
   readonly status: "succeeded" | "failed" | "skipped";
+  readonly executionState?: "unknown";
   readonly acquisitionMode?: "live_collection" | "durable_snapshot_reuse";
   readonly observability: ProviderCollectionObservation;
   readonly durableSnapshotProof?: GitHubTrendingDurableSnapshotProof;
@@ -53,12 +54,14 @@ export const evaluateProductionProviderCollectionState = (params: {
   const collectionComplete = scan.observability.collectionComplete;
   assertProviderCollectionCompleteness(collectionComplete);
   const explicitUnavailable =
+    scan.executionState !== "unknown" &&
     scan.status !== "succeeded" &&
     scan.observability.coverageState === "unavailable" &&
     scan.observability.slo.reasons.includes("provider_unavailable") &&
     typeof scan.failureFingerprint === "string" &&
     scan.failureFingerprint.length > 0;
   const explicitGitHubUnavailable =
+    scan.executionState !== "unknown" &&
     params.closedRequestedUtcDay &&
     params.targetWindowItemCount === 0 &&
     isExplicitGitHubUnavailable(scan);
@@ -90,6 +93,7 @@ export const evaluateProductionProviderCollectionState = (params: {
         ? "complete"
         : "partial";
   const reasonCodes = new Set<string>(scan.observability.slo.reasons);
+  if (scan.executionState === "unknown") reasonCodes.add("execution_outcome_unknown");
   if (params.targetWindowItemCount <= 0) {
     reasonCodes.add("target_window_empty");
   }
@@ -113,7 +117,7 @@ export const evaluateProductionProviderCollectionState = (params: {
           : "invalid",
     policy: accepted ? "accepted" : "blocking",
     reasonCodes: [...reasonCodes],
-    retryDisposition: accepted
+    retryDisposition: accepted || scan.executionState === "unknown"
       ? "none"
       : scan.observability.slo.retryDisposition,
   };
@@ -144,7 +148,7 @@ export const recalculateProductionBlockingPolicyGates = (
   return {
     ...preservedGates,
     everyRequestedProviderSucceeded:
-      scans.every((scan) => scan.status === "succeeded") ||
+      scans.every((scan) => scan.executionState !== "unknown" && scan.status === "succeeded") ||
       transparentPartialInput,
     everyRequestedProviderHasTargetItems:
       scans.every(
@@ -194,7 +198,7 @@ export const providerMeetsProductionBlockingPolicy = (
   scan: ProviderScanProof,
 ): boolean => {
   assertProviderCollectionCompleteness(scan.observability.collectionComplete);
-  if (scan.status !== "succeeded") {
+  if (scan.executionState === "unknown" || scan.status !== "succeeded") {
     return false;
   }
 
@@ -341,6 +345,7 @@ const isExplicitGitHubUnavailable = (scan: ProviderScanProof): boolean => {
 
   return (
     scan.providerKey === "github-trending-page" &&
+    scan.executionState !== "unknown" &&
     scan.status === "failed" &&
     scan.acquisitionMode === "durable_snapshot_reuse" &&
     observation.acquisitionMode === "durable_snapshot_reuse" &&

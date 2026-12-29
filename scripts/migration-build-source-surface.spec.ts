@@ -93,6 +93,7 @@ const expectedScripts = [
   'scripts/lib/clean-real-day-source-config-reader.ts',
   'scripts/lib/clean-real-day-source-providers.ts',
   'scripts/lib/clean-real-day-target-discovery.ts',
+  'scripts/lib/lazy-collection-provider-registry.ts',
   'scripts/lib/collection-scan-execution.ts',
   'scripts/lib/env-file.ts',
   'scripts/lib/github-trending-durable-snapshot-candidate-budget.ts',

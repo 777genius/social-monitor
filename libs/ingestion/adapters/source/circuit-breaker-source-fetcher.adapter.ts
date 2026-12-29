@@ -68,10 +68,11 @@ export class CircuitBreakerSourceFetcherAdapter implements SourceFetcherPort {
   }
 
   private stateKey(command: FetchSourceItemsCommand): string {
-    return [
+    return JSON.stringify([
       command.tenantId,
       command.workspaceId,
       command.sourceBindingId,
-    ].join(':');
+      command.providerKey,
+    ]);
   }
 }
