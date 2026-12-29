@@ -26,7 +26,7 @@ m.OUTPUT=pathlib.Path(sys.argv[1])/'rendered'; m.main()`;
     assert.ok(a >= 0 && b > a); return text.slice(a, b);
   };
   const helperDir = join(root, 'helpers'); mkdirSync(helperDir);
-  for (const name of ['partial-artifact.sh', 'terminal-proof.sh']) {
+  for (const name of ['partial-artifact.sh', 'terminal-proof.sh', 'native-writer-guard.sh']) {
     writeFileSync(join(helperDir, name), readFileSync(join('ops/reddit-history-candidate', name)));
   }
   const loader = section(router, 'reddit_candidate_load_helpers() {', 'provider_policy=/usr/local/sbin/social-monitor-posts-provider-policy.sh')
@@ -49,7 +49,7 @@ m.OUTPUT=pathlib.Path(sys.argv[1])/'rendered'; m.main()`;
       `source "$1"; ${loader}\n` +
       'reddit_receipt_verify() { [[ "$RECEIPT_OK" == yes && "$1 $2 $3 $4" == "00000000-0000-4000-8000-000000000001 2026-12-19 1 1" ]] && printf verified; }; ' +
       'artifact_path() { printf "%s\\n" "$FIXTURE_ARTIFACT"; }; ' +
-      'revoke_role() { [[ "$ROLE_OK" == yes ]]; }; remove_container() { :; }; psql_data() { printf "%s\\n" "$FIXTURE_AFTER"; }; ' +
+      'revoke_role() { [[ "$ROLE_OK" == yes ]]; }; remove_container() { :; }; psql_data() { if [[ "$1" == *"WITH guard AS"* ]]; then [[ "$RECEIPT_OK" == yes ]] && printf verified; else printf "%s\\n" "$FIXTURE_AFTER"; fi; }; ' +
       'stop_watchdog() { : > "$FIXTURE_RECORD/watchdog-stopped"; }; sync() { :; }; ' +
       `mode=historical-reddit; day=2026-12-19; artifact=${artifactName}; record="$FIXTURE_RECORD"; ` +
       'name=fixture; watchdog_unit=fixture; collector_rc=1; collector_quiesced=1; before=1,1; slot_field=; ' +

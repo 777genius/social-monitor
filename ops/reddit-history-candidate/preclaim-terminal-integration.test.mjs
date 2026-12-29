@@ -34,7 +34,7 @@ m.OUTPUT=pathlib.Path(sys.argv[1])/'rendered'; m.main()`;
   const loaderEnd = router.indexOf('provider_policy=/usr/local/sbin/social-monitor-posts-provider-policy.sh', loaderStart);
   assert.ok(loaderStart >= 0 && loaderEnd > loaderStart);
   const helperDir = join(root, 'helpers'); mkdirSync(helperDir);
-  for (const name of ['partial-artifact.sh', 'terminal-proof.sh']) {
+  for (const name of ['partial-artifact.sh', 'terminal-proof.sh', 'native-writer-guard.sh']) {
     writeFileSync(join(helperDir, name), readFileSync(join('ops/reddit-history-candidate', name)));
   }
   const loader = router.slice(loaderStart, loaderEnd).replace('/usr/local/lib/social-monitor/reddit-history', helperDir);
@@ -42,6 +42,7 @@ m.OUTPUT=pathlib.Path(sys.argv[1])/'rendered'; m.main()`;
   assert.ok(start >= 0 && end > start);
   const harness = `stat() { if [[ "$2" == '%u:%g:%a' ]]; then printf '0:0:755'; else printf '0:0:644:1'; fi; }; ` +
     `source "$1"; source "$2"; ${loader}\n${router.slice(start, end)}\n` +
+    'psql_data() { [[ "$RECEIPT_OK" == yes && "$1" == *"WITH guard AS"* ]] && printf verified; }; ' +
     'reddit_receipt_verify() { [[ "$RECEIPT_OK" == yes && "$1 $2 $3 $4" == "00000000-0000-4000-8000-000000000001 2026-12-19 1 1" ]] && printf verified; }; ' +
     'artifact_path() { printf "%s\\n" "$FIXTURE_ARTIFACT"; }; posts_preclaim_refuse() { exit 75; }; ' +
     'history_role_closed() { [[ "$ROLE_OK" == yes ]]; }; remove_container() { :; }; stop_watchdog() { :; }; sync() { :; }; ' +

@@ -34,7 +34,7 @@ contract test checks those paths. This does not establish the base image's
 source identity or prove the resulting image's behavior. Older image evidence
 is invalid for this overlay; a clean rebuild and source-to-image proof remain
 required before any production qualification.
-The synthetic image builder copies only its six named operator-fixture files,
+The synthetic image builder copies only its seven named operator-fixture files,
 excluding local evidence and other untracked files. Its Linux runner now checks
 the image hashes of all 23 changed collection runtime sources before starting
 the fixture. The local build-context probe used a stub Docker command; it did
@@ -190,3 +190,21 @@ negative control removing ALWAYS makes the fixture fail. The synthetic role
 name differs from production and this test does not change or fully verify the
 production guard, role custody, permissions, concurrency with the live timer,
 or any future installation.
+
+To avoid requiring a new production receipt schema, the sandbox candidate can
+instead use the existing native exclusive-writer fence: after the attempt's
+role is closed and its container removed, `native-writer-guard.sh` checks the
+PostgreSQL system/database identity, exact guard function, both ALWAYS
+triggers on each source/feed table, role OID and closure, absence of sessions
+and memberships, relevant ACLs, and the unique enabled Reddit binding. The
+existing count-delta check remains mandatory. This relies on the native lock,
+pre-open catalog/role checks, the exact Reddit-only image and entrypoint, and
+the root-only credential boundary; it does not protect against a privileged
+operator deliberately changing and restoring the database fence while running.
+The read-only guard returned `verified` on production on 2026-12-29. On a
+disposable PostgreSQL 17 cluster, the same SQL with only fixture identities
+substituted refused changed trigger state, role login, grants, RLS, binding and
+extra triggers. PostgreSQL 18 CI is configured but not yet observed. The
+synthetic native operator still stubs this check; no production mode, installer,
+image provenance or crash recovery has been qualified. Existing route remains
+closed and an empty result still needs a safe terminal before any backfill.
