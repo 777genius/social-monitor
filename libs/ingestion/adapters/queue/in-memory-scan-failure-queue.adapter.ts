@@ -22,6 +22,7 @@ export class InMemoryScanFailureQueueAdapter
 {
   private readonly retryCommands: RetryEntry[] = [];
   private readonly deadLetters: FailedScanCommand[] = [];
+  private readonly laneLastClaim = new Map<string, number>();
   private nextClaimVersion = 0;
 
   constructor(private readonly metrics: MetricsRecorderPort) {}
@@ -73,11 +74,7 @@ export class InMemoryScanFailureQueueAdapter
     params: Parameters<ScanRetryQueuePort['claimRetries']>[0],
   ): Promise<readonly ScanRetryDelivery[]> {
     assertValidScanRetryClaim(params);
-    const laneLastClaim = new Map<string, number>();
-    for (const entry of this.retryCommands) {
-      const key = sourceLane(entry.command);
-      laneLastClaim.set(key, Math.max(laneLastClaim.get(key) ?? 0, entry.lastClaimVersion ?? 0));
-    }
+    const laneLastClaim = this.laneLastClaim;
     const pending = this.retryCommands.filter((entry) =>
       entry.claimedUntil === undefined || entry.claimedUntil <= params.now.getTime(),
     ).sort((left, right) => (left.lastClaimVersion ?? 0) - (right.lastClaimVersion ?? 0));
@@ -93,6 +90,7 @@ export class InMemoryScanFailureQueueAdapter
       .slice(0, params.limit);
     return eligible.map((entry) => {
       const version = ++this.nextClaimVersion;
+      laneLastClaim.set(sourceLane(entry.command), version);
       entry.claimVersion = version;
       entry.lastClaimVersion = version;
       entry.claimedUntil = params.now.getTime() + params.visibilityTimeoutSeconds * 1000;

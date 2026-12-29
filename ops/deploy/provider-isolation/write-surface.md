@@ -52,14 +52,17 @@ several distinct authorities:
 | Source worker | Write its own attempt and terminal outcome under its active source admission; it must not acquire any control-plane authority. |
 
 The candidate retry claimant ranks eligible jobs within each binding and
-orders bindings by their most recent claim among retained retry rows. It gives
+orders bindings by their most recent claim in a separate lane-service table. It gives
 other sources a place in a batch even when one source has an older backlog.
 A new nullable column records claim time; its migration must precede the new
 consumer, and mixed old/new consumers do not provide this ordering. A disposable
 PostgreSQL test runs the actual claim SQL and checks its existing claim-pair
-constraint. A lane's history disappears when its last retry row is removed;
-the query also scans and ranks the retry backlog and has no production plan or
-load qualification. It does not isolate a hung handler or connection pool.
+constraint. A security-definer trigger preserves the lane's claim time when a
+delivery is deleted. A PostgreSQL 17 fixture checks rollback and that a held
+claim for one binding does not block a single-item claim for another. Lane rows
+can outlive their binding: retention, grants and RLS, multi-lane lock/deadlock
+behavior and production load remain unqualified. The query still scans and
+ranks the retry backlog. It does not isolate a hung handler or connection pool.
 Full schema, migration rollout and queue-grant validation remain required.
 
 The PostgreSQL 18 weekly-publication CI failure is one concrete example: its

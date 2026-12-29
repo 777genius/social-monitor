@@ -84,6 +84,20 @@ describe.each(Object.entries(factories))('%s acknowledged scan retry contract', 
     await rest[0]!.ack();
   });
 
+  it('keeps a source turn after its claimed delivery is acknowledged', async () => {
+    const queue = create();
+    const sibling = { ...command, scanJobId: '00000000-0000-7000-8000-000000000107' };
+    const healthy = { ...command, scanJobId: '00000000-0000-7000-8000-000000000108',
+      sourceBindingId: 'binding-independent' };
+    await queue.enqueueRetry(command); await queue.enqueueRetry(sibling);
+    const first = (await claim(queue, 0, 1))[0]!;
+    expect(first.command.scanJobId).toBe(command.scanJobId);
+    await first.ack();
+    await queue.enqueueRetry(healthy);
+    const second = (await claim(queue, 1000, 1))[0]!;
+    expect(second.command.scanJobId).toBe(healthy.scanJobId);
+  });
+
   it('releases work on shutdown and preserves explicit dead letters', async () => {
     const queue = create();
     await queue.enqueueRetry(command);

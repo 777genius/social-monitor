@@ -122,8 +122,10 @@ def main(termination):
         run(sql + ['-c', 'ALTER TABLE source_bindings DROP COLUMN source_authority_epoch; '
                    'ALTER TABLE source_catalog_entries DROP COLUMN source_authority_epoch; '
                    'ALTER TABLE capability_profiles DROP COLUMN source_authority_epoch'], stdout=subprocess.DEVNULL)
-        run(sql + ['-c', 'DROP TABLE source_scan_admissions,source_scan_role_scopes,source_observation_inbox,source_observation_batches,source_observation_projections; '
+        run(sql + ['-c', 'DROP TABLE source_scan_admissions,source_scan_role_scopes,source_observation_inbox,source_observation_batches,source_observation_projections,scan_retry_lane_service; '
+                   'ALTER TABLE scan_failure_queue_entries DROP COLUMN last_claimed_at; '
                    'CREATE ROLE social_monitor_public_schema_owner NOLOGIN; '
+                   'CREATE ROLE social_monitor_app NOLOGIN; '
                    'CREATE ROLE social_monitor_tenant_system_runtime NOLOGIN; '
                    'CREATE ROLE social_monitor_reader_summary_publication_owner NOLOGIN; '
                    'GRANT USAGE,CREATE ON SCHEMA public TO social_monitor_public_schema_owner; '
@@ -141,6 +143,7 @@ def main(termination):
         run(sql + ['-c', 'ALTER TABLE source_catalog_entries OWNER TO social_monitor_public_schema_owner; '
                    'ALTER TABLE capability_profiles OWNER TO social_monitor_public_schema_owner'], stdout=subprocess.DEVNULL)
         run(sql + ['-f', 'prisma/migrations/20261228120000_scan_source_admission/migration.sql'], stdout=subprocess.DEVNULL)
+        run(sql + ['-f', 'prisma/migrations/20261229120000_scan_retry_fair_claim_order/migration.sql'], stdout=subprocess.DEVNULL)
         legacy = run(sql + ['-At', '-c', "SELECT provider_key IS NULL AND cursor_payload->>'cursor'='legacy-synthetic' "
                             "FROM cursor_checkpoints WHERE id='20000000-0000-4000-8000-000000000001'"],
                      stdout=subprocess.PIPE, text=True).stdout.strip()
@@ -166,6 +169,12 @@ def main(termination):
         env['DATABASE_URL'] = retry_url
         env['SCAN_RETRY_TEST_DATABASE_URL'] = retry_url
         contained('prisma-push')
+        run(retry_sql + ['-c', 'DROP TABLE scan_retry_lane_service; '
+                         'ALTER TABLE scan_failure_queue_entries DROP COLUMN last_claimed_at; '
+                         'GRANT USAGE,CREATE ON SCHEMA public TO social_monitor_public_schema_owner; '
+                         'ALTER TABLE scan_failure_queue_entries OWNER TO social_monitor_public_schema_owner'], stdout=subprocess.DEVNULL)
+        run(retry_sql + ['-c', migration[start:end]], stdout=subprocess.DEVNULL)
+        run(retry_sql + ['-f', 'prisma/migrations/20261229120000_scan_retry_fair_claim_order/migration.sql'], stdout=subprocess.DEVNULL)
         contained('retry')
     finally:
         cleaning = True

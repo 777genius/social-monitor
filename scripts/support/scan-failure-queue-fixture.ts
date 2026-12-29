@@ -55,11 +55,11 @@ PrismaIngestionClient['scanFailureQueueEntry'] => ({
 
 /** In-memory ownership fixture; PostgreSQL locking is verified separately. */
 export function createScanRetryClaimFixture(records: PrismaScanFailureQueueEntryRecord[], time: { now: Date }): PrismaIngestionClient['$queryRaw'] {
+  const lanes = new Map<string, number>();
   return async <T>(query: TemplateStringsArray, ...values: unknown[]): Promise<T> => {
     const sql = query.join('?');
     if (sql.includes('WITH lane_service AS')) {
       const [limit, ttl] = values as [number, number];
-      const lanes = new Map<string, number>();
       const laneKey = (record: PrismaScanFailureQueueEntryRecord) =>
         JSON.stringify([record.tenantId.toLowerCase(), record.workspaceId.toLowerCase(), record.sourceBindingId.toLowerCase()]);
       for (const record of records.filter((entry) => entry.status === 'RETRY_ENQUEUED')) {
@@ -84,6 +84,7 @@ export function createScanRetryClaimFixture(records: PrismaScanFailureQueueEntry
         (b.lastClaimedAt?.getTime() ?? Number.NEGATIVE_INFINITY) ||
         a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id)).slice(0, limit);
       const claimed = eligible.map((record) => {
+        lanes.set(laneKey(record), time.now.getTime());
         const next = { ...record, claimToken: randomUUID(), lastClaimedAt: new Date(time.now),
           claimedUntil: new Date(time.now.getTime() + ttl * 1000) };
         records[records.indexOf(record)] = next;

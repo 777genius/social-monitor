@@ -61,9 +61,8 @@ export class PrismaScanFailureQueueAdapter implements ScanFailureQueuePort, Scan
         type Claimed = PrismaScanFailureQueueEntryRecord & { readonly claimToken: string };
         const records = await withPrismaWriteRetry(() => this.prisma.$queryRaw<readonly Claimed[]>`
           WITH lane_service AS MATERIALIZED (
-            SELECT "tenant_id", "workspace_id", "source_binding_id", MAX("last_claimed_at") AS "last_served"
-            FROM public."scan_failure_queue_entries" WHERE "status" = 'RETRY_ENQUEUED'
-            GROUP BY "tenant_id", "workspace_id", "source_binding_id"
+            SELECT "tenant_id", "workspace_id", "source_binding_id", "last_served"
+            FROM public."scan_retry_lane_service"
           ), lane_pending AS MATERIALIZED (
             SELECT "id", ROW_NUMBER() OVER (PARTITION BY "tenant_id", "workspace_id", "source_binding_id"
               ORDER BY "last_claimed_at" ASC NULLS FIRST, "created_at", "id") AS "lane_position"
@@ -71,7 +70,7 @@ export class PrismaScanFailureQueueAdapter implements ScanFailureQueuePort, Scan
               AND ("claimed_until" IS NULL OR "claimed_until" <= clock_timestamp())
           ), eligible AS (
             SELECT entry."id" FROM public."scan_failure_queue_entries" AS entry
-            JOIN lane_service AS lane ON lane."tenant_id" = entry."tenant_id"
+            LEFT JOIN lane_service AS lane ON lane."tenant_id" = entry."tenant_id"
               AND lane."workspace_id" = entry."workspace_id" AND lane."source_binding_id" = entry."source_binding_id"
             JOIN lane_pending AS pending ON pending."id" = entry."id"
             WHERE entry."status" = 'RETRY_ENQUEUED'

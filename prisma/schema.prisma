@@ -664,6 +664,16 @@ model ScanFailureQueueEntry {
   @@map("scan_failure_queue_entries")
 }
 
+model ScanRetryLaneService {
+  tenantId        String   @map("tenant_id") @db.Uuid
+  workspaceId     String   @map("workspace_id") @db.Uuid
+  sourceBindingId String   @map("source_binding_id") @db.Uuid
+  lastServed      DateTime @map("last_served") @db.Timestamptz(6)
+
+  @@id([tenantId, workspaceId, sourceBindingId])
+  @@map("scan_retry_lane_service")
+}
+
 model ScanAttempt {
   scanJobId         String            @id @map("scan_job_id") @db.Uuid
   tenantId          String            @map("tenant_id") @db.Uuid
