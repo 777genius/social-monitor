@@ -51,11 +51,32 @@ def protect_reddit_terminal(preclaim):
     preclaim = replace_exact(preclaim, old, new, 3)
     anchor = '  if [[ ${previous_fields[0]} == COMPLETED_PARTIAL && ${previous_fields[4]} == collector_exit=0 ]]; then\n'
     guard = '''  if [[ $previous_mode == historical-reddit ]]; then
-    declare -F reddit_best_effort_terminal_proof >/dev/null &&
+    declare -F reddit_candidate_load_helpers >/dev/null && reddit_candidate_load_helpers &&
+      declare -F reddit_best_effort_terminal_proof >/dev/null &&
       reddit_best_effort_terminal_proof "$previous/state" "$previous/completion-proof" "$previous_path" "$previous_day" || posts_preclaim_refuse "$LINENO" PRIOR_HISTORY
   fi
 '''
     return replace_exact(preclaim, anchor, guard + anchor)
+
+
+def reddit_helper_loader():
+    files = ('partial-artifact.sh', 'terminal-proof.sh')
+    hashes = {}
+    for name in files:
+        path = ROOT / 'ops/reddit-history-candidate' / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError('unsafe candidate helper')
+        hashes[name] = sha256(path.read_bytes()).hexdigest()
+    return '''reddit_candidate_load_helpers() {
+  local dir=/usr/local/lib/social-monitor/reddit-history helper
+  [[ -d $dir && ! -L $dir && $(stat -c '%u:%g:%a' "$dir") == 0:0:755 ]] || return 1
+''' + ''.join(
+        f'''  helper="$dir/{name}"
+  [[ -f $helper && ! -L $helper && $(stat -c '%u:%g:%a:%h' "$helper") == 0:0:644:1 &&
+     $(sha256sum "$helper" | cut -d' ' -f1) == {hashes[name]} ]] || return 1
+  source "$helper" || return 1
+''' for name in files) + '''}
+'''
 
 
 def main():
@@ -71,10 +92,13 @@ def main():
     router = replace_exact(original['social-monitor-posts-once'],
         '  historical-hn-rss)\n',
         '  historical-reddit) echo "SANDBOX_CANDIDATE_NOT_QUALIFIED" >&2; exit 78 ;;\n  historical-hn-rss)\n')
+    router = replace_exact(router, 'provider_policy=/usr/local/sbin/social-monitor-posts-provider-policy.sh\n',
+        reddit_helper_loader() + 'provider_policy=/usr/local/sbin/social-monitor-posts-provider-policy.sh\n')
     policy = replace_exact(protect_unknown_current_execution(original['social-monitor-posts-provider-policy.sh']),
         '  if [[ $artifact_mode == historical-x-late ]]; then\n',
         '  if [[ $artifact_mode == historical-reddit ]]; then\n'
         '    [[ $coverage == partial ]] || return 1\n'
+        '    declare -F reddit_candidate_load_helpers >/dev/null && reddit_candidate_load_helpers || return 1\n'
         '    artifact_path=$(artifact_path "$artifact_name" "$artifact_day") || return 1\n'
         '    reddit_best_effort_artifact "$artifact_path" "$artifact_day"; return $?\n'
         '  fi\n  if [[ $artifact_mode == historical-x-late ]]; then\n')

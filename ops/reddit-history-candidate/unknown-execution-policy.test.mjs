@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 test('Reddit candidate refuses unknown prior current-slot execution on every policy path', () => {
@@ -77,9 +77,39 @@ m.OUTPUT=pathlib.Path(sys.argv[1])/'rendered'; m.main()`;
     assert.match(candidate, /known_execution_states\(\)/);
     assert.match(candidate, /artifact_mode == historical-reddit/);
     const check = spawnSync('bash', ['-c',
-      'source "$1"; artifact_path() { printf "/tmp/fixture\\n"; }; reddit_best_effort_artifact() { return 0; }; valid_artifact historical-reddit 2026-12-19 fixture partial',
+      'source "$1"; artifact_path() { printf "/tmp/fixture\\n"; }; reddit_candidate_load_helpers() { :; }; reddit_best_effort_artifact() { return 0; }; valid_artifact historical-reddit 2026-12-19 fixture partial',
       '_', policy]);
     assert.equal(check.status, 0);
     assert.equal(spawnSync('bash', ['-n', policy]).status, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('sandbox helper loader refuses missing, altered, linked or wrongly permissioned files', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'TEST-reddit-helper-loader-'));
+  const sourceDir = 'ops/reddit-history-candidate';
+  const helpers = ['partial-artifact.sh', 'terminal-proof.sh'];
+  try {
+    const program = `import importlib.util, pathlib, sys
+p=pathlib.Path('ops/reddit-history-candidate/render-preclaim-candidate.py')
+s=importlib.util.spec_from_file_location('candidate',p); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+sys.stdout.write(m.reddit_helper_loader())`;
+    const rendered = spawnSync('python3', ['-B', '-c', program], { encoding: 'utf8' });
+    assert.equal(rendered.status, 0, rendered.stderr);
+    const helperDir = join(dir, 'helpers'); mkdirSync(helperDir);
+    for (const helper of helpers) writeFileSync(join(helperDir, helper), readFileSync(join(sourceDir, helper)));
+    const loader = rendered.stdout.replace('/usr/local/lib/social-monitor/reddit-history', helperDir);
+    const run = (badMode = false) => spawnSync('bash', ['-c',
+      `stat() { if [[ "$2" == '%u:%g:%a' ]]; then printf '0:0:755'; elif [[ "\${BAD_MODE:-}" == 1 ]]; then printf '0:0:666:1'; else printf '0:0:644:1'; fi; }; ${loader}\n` +
+      'reddit_candidate_load_helpers && declare -F reddit_best_effort_artifact >/dev/null && declare -F reddit_best_effort_terminal_proof >/dev/null',
+    ], { env: { ...process.env, BAD_MODE: badMode ? '1' : '0' } }).status;
+    assert.equal(run(), 0);
+    assert.notEqual(run(true), 0);
+    const target = join(helperDir, helpers[0]), original = readFileSync(target);
+    writeFileSync(target, Buffer.concat([original, Buffer.from('\n# altered\n')]));
+    assert.notEqual(run(), 0);
+    unlinkSync(target); symlinkSync(resolve(sourceDir, helpers[0]), target);
+    assert.notEqual(run(), 0);
+    unlinkSync(target);
+    assert.notEqual(run(), 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
