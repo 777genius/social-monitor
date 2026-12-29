@@ -12,6 +12,17 @@ cannot certify a recovery. Aggregate counts do not prove which writer changed
 the data; scoped write evidence and a separate safe terminal for empty results
 remain required before use on production.
 
+The scoped lookup now skips a Reddit item only when the existing feed links to
+the same Reddit identity and binding. A feed dedupe key already used by a
+different source or provider aborts the recovery before this fetcher writes;
+it is no longer silently counted as an existing Reddit item. Such a conflict
+still requires an explicit shared-feed resolution before the affected batch
+can complete. The check does not prove full historical coverage or eliminate
+concurrent-write races; the existing insert-only conflict guard remains needed.
+The database unique key spans tenant and interest, while workspace RLS can hide
+a conflicting row in another workspace. The preflight therefore cannot prove
+that every unique-key conflict is visible to a production writer.
+
 Verified locally: targeted Jest tests; a disposable, networkless PostgreSQL 18 container exercised the unchanged host fence role SQL, including replacement-OID refusal; `synthetic-postgres-e2e.sh` starts an independent disposable PostgreSQL 17 cluster on a private Unix socket and exercises the real Reddit provider against a synthetic client, scoped lookup, preserved-source/missing-feed repair, new source/feed projection and mismatched-source refusal. The PostgreSQL test uses fixture persistence clients and does not exercise the complete production operator, container entrypoint, provider network, role lifecycle or receipt path. The earlier `image-evidence.json` describes an older source snapshot and cannot qualify the current files.
 
 The reproducible Linux fixture commands are `bash ops/reddit-history-candidate/build-synthetic-image.sh` followed by `bash ops/reddit-history-candidate/synthetic-operator-linux.sh`. Synthetic image `sha256:4d554a0f841afc10df7068b3d01980246007307637e62049eaca48637596a420` includes the retained-source repair and passed the pinned native lock and role SQL, conflicting second lock descriptor, termination of a separate PostgreSQL session, fixture collector, modified candidate cleanup, and state/artifact proof validation, including tampering refusal. This paragraph was updated after that image was built; no executable source changed in that update. PostgreSQL 18 and the fixture process ran without network; fixture dependencies were mounted read-only. The report and persistence clients were synthetic, cleanup was adapted in memory from the pinned router, and watchdog/container checks were simulated; native admission and a real production operator were not exercised. The first attempt exposed that jq 1.6 rejects `$end` as a variable; the validator now uses `$window_end`. The production host reports jq 1.7. This evidence is not production qualification.

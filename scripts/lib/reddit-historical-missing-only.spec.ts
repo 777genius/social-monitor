@@ -32,12 +32,18 @@ it('fails closed on scope, identity, lookup and conversation violations', async 
 });
 
 it('uses bound parameters for feed identity and linked source checks', async () => {
-  const query = jest.fn(async () => [{ external_id: 'reddit:1' }]);
+  const query = jest.fn(async () => [{ external_id: 'reddit:1', exact_present: true, conflicting_feed: false }]);
   await expect(readExistingRedditIdentities({ $queryRaw: query } as never, scope, [{ externalId: 'reddit:1', feedKey: 'key' }])).resolves.toEqual(['reddit:1']);
-  const [sql, json] = query.mock.calls[0] as unknown as [TemplateStringsArray, string];
+  const [sql, ...values] = query.mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]];
   expect(sql.join('?')).toContain('source_items');
   expect(sql.join('?')).toContain('feed_items');
-  expect(JSON.parse(json)).toEqual([{ externalId: 'reddit:1', feedKey: 'key' }]);
+  expect(JSON.parse(values.at(-1) as string)).toEqual([{ externalId: 'reddit:1', feedKey: 'key' }]);
   await expect(readExistingRedditIdentities({ $queryRaw: query } as never, { ...scope, providerKey: 'x-twitter' }, []))
     .rejects.toThrow('Reddit scope');
+});
+
+it('refuses a feed dedupe collision with a different source instead of hiding the Reddit item', async () => {
+  const query = jest.fn(async () => [{ external_id: 'reddit:1', exact_present: false, conflicting_feed: true }]);
+  await expect(readExistingRedditIdentities({ $queryRaw: query } as never, scope, [{ externalId: 'reddit:1', feedKey: 'key' }]))
+    .rejects.toThrow('feed identity conflicts');
 });
