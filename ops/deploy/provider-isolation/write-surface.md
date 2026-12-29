@@ -64,6 +64,9 @@ claim does not block another binding, including a batch with a sibling retry.
 The claimant also skips a lane whose queued row is locked independently, and
 a three-connection test checks that two held claims do not reserve a third
 source. These are disposable-database checks, not scheduler or host proof.
+The focused fixture also dumps and restores synthetic queue and lane state,
+then confirms that its lane trigger still updates the restored state. The
+fixture uses a superuser and is not a production restore drill.
 Enqueue creates its lane, and migration backfills existing lanes while holding
 a write-conflicting lock; its production lock duration needs qualification. Lane rows
 can outlive their binding: retention, grants and RLS, multi-lane lock/deadlock

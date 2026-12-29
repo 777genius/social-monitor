@@ -197,6 +197,10 @@ class PostgresFencePrototype(unittest.TestCase):
         from retry_fairness_sql_check import check
         check(self)
 
+    def test_retry_migration_without_application_role(self):
+        from retry_fairness_sql_check import check_without_application_role
+        check_without_application_role(self)
+
     def test_scan_cursor_prototype_has_its_own_conflict_key(self):
         # The isolated CAS experiment must not depend on Prisma's distinct
         # generation-scoped cursor index.

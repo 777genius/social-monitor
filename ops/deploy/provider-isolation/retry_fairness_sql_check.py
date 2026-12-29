@@ -1,6 +1,7 @@
 """Run the actual retry-claim SQL on a private PostgreSQL fixture."""
 from pathlib import Path
 import re
+import subprocess
 from uuid import uuid4
 import psycopg2
 
@@ -133,6 +134,7 @@ def check(case):
             finally:
                 held.rollback()
                 held.close()
+            check_backup_round_trip(case, cur, tenant, workspace, binding_b)
             # Limit-one claims must not reserve unrelated lanes as a side
             # effect of discovering a ready row for each earlier lane.
             cur.execute('DELETE FROM scan_failure_queue_entries')
@@ -176,4 +178,77 @@ def check(case):
             if created_db: cur.execute(f'DROP DATABASE {DATABASE}')
             if created_role: cur.execute(f'DROP ROLE {OWNER}')
             if created_app: cur.execute('DROP ROLE social_monitor_app')
+        bootstrap.close()
+
+
+def check_backup_round_trip(case, admin_cursor, tenant, workspace, binding):
+    """Exercise dump/restore of synthetic lane state and trigger, not production recovery."""
+    restored_name = 'test_retry_restore_sql'
+    admin_cursor.execute('SELECT last_served FROM scan_retry_lane_service WHERE tenant_id=%s AND workspace_id=%s '
+                         'AND source_binding_id=%s', (tenant, workspace, binding))
+    before = admin_cursor.fetchone()
+    if before is None or before[0] is None:
+        raise AssertionError('fixture has no served lane to restore')
+    dump = subprocess.run(['pg_dump', '-h', '127.0.0.1', '-p', str(case.port), '-U', case.user, DATABASE],
+                          check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30).stdout
+    bootstrap = case.connect(case.user, 'postgres'); bootstrap.autocommit = True
+    restored = None
+    created = False
+    try:
+        with bootstrap.cursor() as cur:
+            cur.execute(f'CREATE DATABASE {restored_name}'); created = True
+        subprocess.run(['psql', '-X', '-v', 'ON_ERROR_STOP=1', '-h', '127.0.0.1', '-p', str(case.port),
+                        '-U', case.user, '-d', restored_name], input=dump, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
+        restored = case.connect(case.user, restored_name); restored.autocommit = True
+        with restored.cursor() as cur:
+            cur.execute('SELECT last_served FROM scan_retry_lane_service WHERE tenant_id=%s AND workspace_id=%s '
+                        'AND source_binding_id=%s', (tenant, workspace, binding))
+            case.assertEqual(cur.fetchone(), before)
+            cur.execute('UPDATE scan_failure_queue_entries SET last_claimed_at=clock_timestamp() '
+                        'WHERE tenant_id=%s AND workspace_id=%s AND source_binding_id=%s', (tenant, workspace, binding))
+            case.assertGreater(cur.rowcount, 0)
+            cur.execute('SELECT last_served FROM scan_retry_lane_service WHERE tenant_id=%s AND workspace_id=%s '
+                        'AND source_binding_id=%s', (tenant, workspace, binding))
+            case.assertGreater(cur.fetchone()[0], before[0])
+    finally:
+        if restored is not None: restored.close()
+        with bootstrap.cursor() as cur:
+            if created: cur.execute(f'DROP DATABASE {restored_name}')
+        bootstrap.close()
+
+
+def check_without_application_role(case):
+    """Ordered migration must also work in a role-free disposable database."""
+    bootstrap = case.connect(case.user, 'postgres'); bootstrap.autocommit = True
+    database = 'test_retry_migration_no_app'
+    admin = None
+    created_db = created_owner = False
+    try:
+        with bootstrap.cursor() as cur:
+            cur.execute("SELECT 1 FROM pg_roles WHERE rolname='social_monitor_app'")
+            if cur.fetchone() is not None:
+                raise AssertionError('test requires an absent application role')
+            cur.execute('SELECT 1 FROM pg_roles WHERE rolname=%s', (OWNER,))
+            if cur.fetchone() is None:
+                cur.execute(f'CREATE ROLE {OWNER} NOLOGIN'); created_owner = True
+            cur.execute(f'CREATE DATABASE {database}'); created_db = True
+        admin = case.connect(case.user, database); admin.autocommit = True
+        with admin.cursor() as cur:
+            cur.execute(f'GRANT CREATE ON SCHEMA public TO {OWNER}')
+            cur.execute('CREATE FUNCTION social_monitor_rls_system_access() RETURNS boolean LANGUAGE sql AS $$ SELECT false $$')
+            cur.execute('CREATE FUNCTION social_monitor_rls_workspace_match(uuid,uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$')
+            cur.execute('CREATE TABLE scan_failure_queue_entries (id uuid PRIMARY KEY, tenant_id uuid, workspace_id uuid, '
+                        'source_binding_id uuid, status text, created_at timestamptz)')
+            cur.execute(f'ALTER TABLE scan_failure_queue_entries OWNER TO {OWNER}')
+            cur.execute((REPO / 'prisma/migrations/20261229120000_scan_retry_fair_claim_order/migration.sql').read_text())
+            cur.execute("SELECT to_regclass('public.scan_retry_lane_service') IS NOT NULL")
+            case.assertEqual(cur.fetchone(), (True,))
+            cur.execute("SELECT 1 FROM pg_roles WHERE rolname='social_monitor_app'")
+            case.assertIsNone(cur.fetchone())
+    finally:
+        if admin is not None: admin.close()
+        with bootstrap.cursor() as cur:
+            if created_db: cur.execute(f'DROP DATABASE {database}')
+            if created_owner: cur.execute(f'DROP ROLE {OWNER}')
         bootstrap.close()
