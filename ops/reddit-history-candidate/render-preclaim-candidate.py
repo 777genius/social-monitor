@@ -60,7 +60,7 @@ def protect_reddit_terminal(preclaim):
 
 
 def reddit_helper_loader():
-    files = ('partial-artifact.sh', 'terminal-proof.sh')
+    files = ('partial-artifact.sh', 'terminal-proof.sh', 'native-writer-guard.sh')
     hashes = {}
     for name in files:
         path = ROOT / 'ops/reddit-history-candidate' / name

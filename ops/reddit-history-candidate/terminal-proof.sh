@@ -14,8 +14,15 @@ reddit_best_effort_scoped_proof() {
   claimed=$(jq -er '[.scans[0].inserted, .scans[0].projected] | join(",")' "$path") || return 1
   [[ $claimed =~ ^([0-9]{1,12}),([0-9]{1,12})$ ]] || return 1
   inserted=${BASH_REMATCH[1]}; projected=${BASH_REMATCH[2]}
-  declare -F reddit_receipt_verify >/dev/null || return 1
-  verified=$(reddit_receipt_verify "$attempt" "$day" "$inserted" "$projected") || return 1
+  if declare -F reddit_native_writer_verify >/dev/null; then
+    # The native host admits a single protected writer for both shared tables.
+    # Counts are checked separately; any changed native fence must refuse.
+    verified=$(reddit_native_writer_verify) || return 1
+  else
+    # The transactional receipt path remains available to isolated fixtures.
+    declare -F reddit_receipt_verify >/dev/null || return 1
+    verified=$(reddit_receipt_verify "$attempt" "$day" "$inserted" "$projected") || return 1
+  fi
   [[ $verified == verified ]]
 }
 

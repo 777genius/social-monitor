@@ -1,4 +1,4 @@
-import os, pathlib, re, shutil, socket, subprocess, tempfile, uuid
+import os, pathlib, re, shutil, socket, subprocess, sys, tempfile, uuid
 root = pathlib.Path(tempfile.mkdtemp(prefix='TEST-reddit-receipt-pg.', dir='/tmp'))
 os.chmod(root, 0o700)
 data = root / 'data'
@@ -16,8 +16,9 @@ try:
     db = 'test_reddit_receipt_' + uuid.uuid4().hex
     run([pg/'createdb', '-h', root, '-p', port, db])
     psql = [pg/'psql', '-X', '-v', 'ON_ERROR_STOP=1', '-h', root, '-p', port, '-d', db]
-    for filename in ('sandbox-receipt.sql', 'sandbox-receipt-test.sql', 'sandbox-current-guard.sql'):
+    for filename in ('sandbox-receipt.sql', 'sandbox-receipt-test.sql', 'sandbox-current-guard.sql', 'native-writer-guard-fixture.sql'):
         run(psql + ['-f', repo/'ops/reddit-history-candidate'/filename])
+    run([sys.executable, repo/'ops/reddit-history-candidate/native-writer-guard-test.py', '--socket', root, port, db])
     print('Synthetic receipt attribution tests passed on isolated PostgreSQL 17')
 finally:
     if started:

@@ -33,6 +33,7 @@ for path in \
   ops/reddit-history-candidate/render-preclaim-candidate.py \
   ops/reddit-history-candidate/fixture-report.json \
   ops/reddit-history-candidate/partial-artifact.sh \
+  ops/reddit-history-candidate/native-writer-guard.sh \
   ops/reddit-history-candidate/terminal-proof.sh; do
   local_hash=$(shasum -a 256 "$path" | cut -d' ' -f1)
   image_hash=$(docker run --rm --pull=never --network none --entrypoint sha256sum "$image" "/app/$path" | cut -d' ' -f1)
