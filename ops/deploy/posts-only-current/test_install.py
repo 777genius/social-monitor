@@ -130,8 +130,13 @@ class SlotInstallerTest(unittest.TestCase):
 
     def test_recovery_requires_idle_service_closed_role_and_no_container(self):
         quiet = SimpleNamespace(stdout='ActiveState=inactive\nSubState=dead\nJob=\n')
-        with mock.patch.object(installer.subprocess, 'run', side_effect=[quiet,SimpleNamespace(stdout='closed\n'),SimpleNamespace(stdout='')]):
+        with mock.patch.object(installer.subprocess, 'run', side_effect=[quiet,SimpleNamespace(stdout='closed\n'),SimpleNamespace(stdout='')]) as run:
             installer.recovery_quiescent()
+            sql = run.call_args_list[1].args[0][-1]
+            self.assertIn("pg_control_system()", sql)
+            self.assertIn("7688442011877063482", sql)
+            self.assertIn("datname='social_monitor' AND oid=21368", sql)
+            self.assertEqual(run.call_args_list[1].kwargs['env'], installer.SAFE_ENV)
         with mock.patch.object(installer.subprocess, 'run', side_effect=[quiet,SimpleNamespace(stdout='unsafe\n')]):
             with self.assertRaisesRegex(ValueError, 'role is not closed'): installer.recovery_quiescent()
         with mock.patch.object(installer.subprocess, 'run', side_effect=[quiet,SimpleNamespace(stdout='closed\n'),SimpleNamespace(stdout='social-posts-fixture\n')]):

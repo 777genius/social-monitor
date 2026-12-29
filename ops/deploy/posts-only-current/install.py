@@ -232,7 +232,9 @@ def recovery_quiescent():
     fields = dict(line.split('=', 1) for line in state.stdout.splitlines())
     need(fields.get('ActiveState') == 'inactive' and fields.get('SubState') == 'dead'
          and fields.get('Job') in ('', '0'), 'current-slot service is not quiescent')
-    sql = ("SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname='social_monitor_collection_v2' "
+    sql = ("SELECT CASE WHEN (SELECT system_identifier::text FROM pg_control_system())='7688442011877063482' "
+           "AND EXISTS (SELECT 1 FROM pg_database WHERE datname='social_monitor' AND oid=21368) "
+           "AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname='social_monitor_collection_v2' "
            "AND oid=463883 AND NOT rolcanlogin AND rolvaliduntil<=now()) AND NOT EXISTS "
            "(SELECT 1 FROM pg_stat_activity WHERE usename='social_monitor_collection_v2' OR usesysid=463883) "
            "THEN 'closed' ELSE 'unsafe' END")
