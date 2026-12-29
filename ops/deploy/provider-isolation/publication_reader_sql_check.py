@@ -95,23 +95,26 @@ def _scope(cur, tenant, workspace, system='false'):
 
 
 def _run(case, admin, reader, worker):
-    f._scope(worker)
-    with worker.cursor() as cur:
-        cur.execute('SELECT id::text FROM scan_jobs ORDER BY id')
-        case.assertEqual(cur.fetchall(), [(f.JOB_A,)])
-        cur.execute('SAVEPOINT wrong_policy')
-        with case.assertRaises(psycopg2.errors.InsufficientPrivilege):
-            cur.execute('UPDATE scan_jobs SET scan_policy_id=%s WHERE id=%s', (POLICY_B, f.JOB_A))
-        cur.execute('ROLLBACK TO SAVEPOINT wrong_policy')
-    with admin.cursor() as cur:
-        cur.execute("SET lock_timeout='250ms'")
-        try:
-            with case.assertRaises(psycopg2.errors.LockNotAvailable):
-                cur.execute('UPDATE scan_policies SET source_binding_id=source_binding_id WHERE id=%s', (POLICY_A,))
-            cur.execute('UPDATE scan_policies SET source_binding_id=source_binding_id WHERE id=%s', (POLICY_B,))
-            case.assertEqual(cur.rowcount, 1)
-        finally: cur.execute('RESET lock_timeout')
-    worker.rollback()
+    for isolation in ('READ COMMITTED', 'REPEATABLE READ'):
+        worker.set_session(isolation_level=isolation)
+        f._scope(worker)
+        with worker.cursor() as cur:
+            cur.execute('SELECT id::text FROM scan_jobs ORDER BY id')
+            case.assertEqual(cur.fetchall(), [(f.JOB_A,)])
+            cur.execute('SAVEPOINT wrong_policy')
+            with case.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                cur.execute('UPDATE scan_jobs SET scan_policy_id=%s WHERE id=%s', (POLICY_B, f.JOB_A))
+            cur.execute('ROLLBACK TO SAVEPOINT wrong_policy')
+        with admin.cursor() as cur:
+            cur.execute("SET lock_timeout='250ms'")
+            try:
+                with case.assertRaises(psycopg2.errors.LockNotAvailable):
+                    cur.execute('UPDATE scan_policies SET source_binding_id=source_binding_id WHERE id=%s', (POLICY_A,))
+                cur.execute('UPDATE scan_policies SET source_binding_id=source_binding_id WHERE id=%s', (POLICY_B,))
+                case.assertEqual(cur.rowcount, 1)
+            finally: cur.execute('RESET lock_timeout')
+        worker.rollback()
+    worker.set_session(isolation_level='READ COMMITTED')
     with admin.cursor() as cur:
         cur.execute('DELETE FROM source_scan_admissions WHERE id=%s', (f.ADMISSION_A,))
         cur.execute("SELECT has_table_privilege(%s,'scan_policies','SELECT')", (PUBLISHER,))
