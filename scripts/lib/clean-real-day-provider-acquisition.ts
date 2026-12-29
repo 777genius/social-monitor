@@ -1,5 +1,5 @@
 import { buildProviderRegistry, xCollectorConfigured } from "./clean-real-day-source-providers";
-import { collectionProviderFailureKind } from "./provider-collection-failure";
+import { collectionProviderFailureKind, collectionProviderFailureRetryable } from "./provider-collection-failure";
 import { ArticleContentSourceItemEnrichmentAdapter } from "@social-monitor/ingestion/adapters/enrichment/article-content-source-item-enrichment.adapter";
 import { HttpReadabilityArticleContentExtractor } from "@social-monitor/ingestion/adapters/enrichment/http-readability-article-content-extractor";
 import { ConversationUnitProjectionAdapter } from "@social-monitor/conversation/adapters/ingestion/conversation-unit-projection.adapter";
@@ -82,7 +82,7 @@ export type CleanRealDaySourceBindingTarget = {
 type ProviderScanResult = Omit<
   CleanRealDayCollectionReport["scans"][number],
   "attemptCount"
-> & { readonly deferredXRetryAt?: number };
+> & { readonly deferredXRetryAt?: number; readonly nonRetryable?: true };
 
 type FeedProjectionClient = ConstructorParameters<
   typeof PrismaFeedProjectionAdapter
@@ -135,7 +135,7 @@ export const runCleanRealDayProviderAcquisitionPlan = async (
     retryBudget: params.singleAttempt ? 0 : 2,
     collect: collectTarget,
     retryDisposition: (result) =>
-      result.executionState === "unknown" || result.acquisitionMode === "durable_snapshot_reuse" ||
+      result.executionState === "unknown" || result.nonRetryable === true || result.acquisitionMode === "durable_snapshot_reuse" ||
       providerMeetsProductionBlockingPolicy(result) ||
       (result.status === "failed" &&
         (result.observability.failureKind === "auth_failed" ||
@@ -148,7 +148,7 @@ export const runCleanRealDayProviderAcquisitionPlan = async (
     retryPlanKey: ({ target }) => successfulXCollectionRetryPlanKey(target),
     stopDuplicatePlanRetry: shouldStopSuccessfulDuplicateXRetry,
     readinessRetry: readiness === undefined ? undefined : { ...readiness,
-      shouldRetry: (target, result) => result.executionState !== "unknown" && readiness.shouldRetry(target, result) },
+      shouldRetry: (target, result) => result.executionState !== "unknown" && result.nonRetryable !== true && readiness.shouldRetry(target, result) },
   });
 
   let scheduledRetryUsed = false;
@@ -159,6 +159,7 @@ export const runCleanRealDayProviderAcquisitionPlan = async (
     const latestAttempt = outcome.attempts[outcome.attempts.length - 1];
     const deferredXRetryAt = latestAttempt?.deferredXRetryAt ?? result.deferredXRetryAt;
     if (!scheduledRetryUsed && !params.singleAttempt && result.executionState !== "unknown" && latestAttempt?.executionState !== "unknown" &&
+        latestAttempt?.nonRetryable !== true &&
         attemptCount < 3 &&
         outcome.target.providerKey === "x-twitter" &&
         latestAttempt?.status === "failed" && deferredXRetryAt !== undefined &&
@@ -176,6 +177,7 @@ export const runCleanRealDayProviderAcquisitionPlan = async (
     }
     const reportResult = { ...result };
     delete reportResult.deferredXRetryAt;
+    delete reportResult.nonRetryable;
     scans.push({
       ...reportResult,
       attemptCount,
@@ -495,6 +497,7 @@ const executeLiveTargetScan = async (
       projected: 0,
       skippedDuplicates: 0,
       warningCount: 0,
+      ...(collectionProviderFailureRetryable(result.error, target.providerKey) === false ? { nonRetryable: true as const } : {}),
       ...(deferredXRetryAt === undefined ? {} : { deferredXRetryAt }),
       observability: unavailableProviderCollectionObservation({
         targetItemCount: configuredProviderCollectionTargetItemCount(
