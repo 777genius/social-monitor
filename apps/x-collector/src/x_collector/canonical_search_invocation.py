@@ -16,6 +16,7 @@ from .domain import (
 from .scoring import CandidateSignal, aggregate_candidates, rank_candidates
 from .search_budget import retry_after_ms_until, warnings_for_budget_decision
 from .search_plan import plan_scweet_search_passes
+from .request_cancellation import throw_if_cancelled
 from .canonical_search_services import (
     CanonicalSearchServices, CanonicalSearchObserver, PassRecord, ChosenOrigin,
     CacheObservation, CanonicalObservationError,
@@ -66,9 +67,12 @@ class CanonicalInvocation:
         self,
         request: DailySearchRequest,
     ) -> DailySearchResult:
+        throw_if_cancelled()
         started_at = self._pre_run("clock", self.services.clock.now)
         scweet = self._pre_run("scweet_init", self.services.start_execution)
+        throw_if_cancelled()
         self._pre_run("account_pool_prepare", self.services.prepare_account_pool)
+        throw_if_cancelled()
         since, until = self._pre_run(
             "date_window", lambda: self.services.date_window(request),
         )
@@ -110,7 +114,9 @@ class CanonicalInvocation:
             )
 
         for search_pass in budget.passes:
+            throw_if_cancelled()
             self.services.prepare_account_pool()
+            throw_if_cancelled()
             try:
                 records, scweet, usage, failover_count = (
                     self.services.execute_pass(
@@ -122,6 +128,7 @@ class CanonicalInvocation:
                     )
                 )
             except Exception as classified:
+                throw_if_cancelled()
                 warning = partial_warning_for_late_failure(
                     classified,
                     search_pass.label,
@@ -173,6 +180,7 @@ class CanonicalInvocation:
                 fetched_count=len(records),
                 accepted_count=accepted_count,
             )
+            throw_if_cancelled()
             if len(records) < search_pass.limit:
                 warnings.append(
                     XCollectorWarning(
@@ -206,6 +214,7 @@ class CanonicalInvocation:
                 )
                 break
 
+        throw_if_cancelled()
         ranking_posts, rejection_scope, rejection_cache_ready = (
             self._filter_cached_rank_rejections(
                 request,
