@@ -3,6 +3,7 @@ import { status } from '@grpc/grpc-js';
 import { GrpcXDailyCollectorClient } from '@social-monitor/ingestion/adapters/source/x-twitter-experimental-daily/grpc-x-daily-collector-client';
 import { HackerNewsSourceProvider } from '@social-monitor/ingestion/adapters/source/hacker-news/hacker-news-source.provider';
 import { HttpReadabilityArticleContentExtractor } from '@social-monitor/ingestion/adapters/enrichment/http-readability-article-content-extractor';
+import { RedditRefreshTokenProvider } from '@social-monitor/ingestion/adapters/source/reddit/refresh-token-reddit-token-provider';
 import { SourceFetchError } from '@social-monitor/ingestion/ports';
 import { buildProviderRegistry } from './clean-real-day-source-providers';
 import { AcquisitionDatabaseFixture } from './clean-real-day-engagement.spec-support';
@@ -29,6 +30,49 @@ it('isolates malformed Reddit initialization from other collection providers', a
   } finally {
     if (previous === undefined) delete process.env.REDDIT_REFRESH_TOKEN_URL;
     else process.env.REDDIT_REFRESH_TOKEN_URL = previous;
+  }
+});
+
+it('does not retry a non-retryable Reddit constructor failure during scheduled collection', async () => {
+  const saved = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith('REDDIT_')));
+  for (const key of Object.keys(process.env)) if (key.startsWith('REDDIT_')) delete process.env[key];
+  process.env.REDDIT_REFRESH_TOKEN_URL = 'http://example.invalid/synthetic';
+  const now = new Date('2026-09-04T12:00:00.000Z');
+  const db = new AcquisitionDatabaseFixture();
+  const reddit: CleanRealDaySourceBindingTarget = {
+    tenantId: '11111111-1111-4111-8111-111111111111', workspaceId: '22222222-2222-4222-8222-222222222222',
+    interestId: '33333333-3333-4333-8333-333333333333', interestQuery: 'synthetic', providerKey: 'reddit',
+    sourceBindingId: '44444444-4444-4444-8444-444444444444', scanPolicyId: '55555555-5555-4555-8555-555555555555',
+    config: { mode: 'search', limit: 1 }, sourceQuery: { mode: 'search', query: 'synthetic' },
+  };
+  const hn: CleanRealDaySourceBindingTarget = { ...reddit, providerKey: 'hacker-news',
+    sourceBindingId: '66666666-6666-4666-8666-666666666666', scanPolicyId: '77777777-7777-4777-8777-777777777777' };
+  const constructor = jest.spyOn(RedditRefreshTokenProvider, 'fromEnvironment');
+  jest.spyOn(SystemClock.prototype, 'now').mockReturnValue(now);
+  const network = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected synthetic network'));
+  jest.spyOn(HttpReadabilityArticleContentExtractor.prototype, 'extract').mockRejectedValue(new Error('No HTTP'));
+  jest.spyOn(HackerNewsSourceProvider.prototype, 'scan').mockResolvedValue({ items: [{
+    externalId: 'synthetic-hn-after-reddit', canonicalUrl: 'https://example.test/synthetic-hn-after-reddit',
+    title: 'Synthetic', body: 'Synthetic', publishedAt: now,
+  }], nextCursor: 'synthetic-hn-next', warnings: [] });
+  try {
+    const scans = await executeCleanRealDayProviderAcquisition({ targets: [reddit, hn], connection: db.connection,
+      durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader, requestedUtcDay: '2026-09-04',
+      targetWindowEndedAt: new Date('2026-09-05T00:00:00Z'), runStartedAt: now, waitForXReadiness: false });
+    expect(scans[0]).toMatchObject({ providerKey: 'reddit', status: 'failed', attemptCount: 1,
+      observability: { failureKind: 'unknown' } });
+    expect(scans[1]).toMatchObject({ providerKey: 'hacker-news', status: 'succeeded' });
+    expect(scans[0]).not.toHaveProperty('nonRetryable');
+    expect(constructor).toHaveBeenCalledTimes(1);
+    expect(db.rows('sourceItem')).toEqual([expect.objectContaining({ sourceBindingId: hn.sourceBindingId })]);
+    expect(db.rows('feedItem')).toHaveLength(1);
+    expect(db.rows('cursorCheckpoint')).toEqual([expect.objectContaining({ sourceBindingId: hn.sourceBindingId,
+      cursorPayload: { cursor: 'synthetic-hn-next' } })]);
+    expect(network).not.toHaveBeenCalled();
+  } finally {
+    for (const key of Object.keys(process.env)) if (key.startsWith('REDDIT_')) delete process.env[key];
+    Object.assign(process.env, saved);
+    jest.restoreAllMocks();
   }
 });
 
