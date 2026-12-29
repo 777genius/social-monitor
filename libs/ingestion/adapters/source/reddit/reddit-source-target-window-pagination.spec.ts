@@ -9,6 +9,7 @@ import type {
   RedditCommentPage,
   RedditListingPage,
   RedditListSubredditPostsRequest,
+  RedditSearchPostsRequest,
 } from "./reddit-client.port";
 import { RedditSourceProvider } from "./reddit-source.provider";
 import { buildSourceFetchTelemetry } from '../source-fetch-result-assembly';
@@ -16,6 +17,37 @@ import { successfulScanCollectionExecutionMetadata } from '../../../features/exe
 import type { RedditTokenProviderPort } from "./reddit-token-provider.port";
 
 describe("RedditSourceProvider target window pagination", () => {
+  it('reaches older Reddit posts without increasing the configured output limit', async () => {
+    const newer = Array.from({ length: 100 }, (_, i) => redditPost({ id: `newer${i}`,
+      createdUtc: Date.parse('2026-12-21T12:00:00Z') / 1000 }));
+    const targets = ['target1', 'target2', 'target3'].map(id => redditPost({ id,
+      createdUtc: Date.parse('2026-12-19T12:00:00Z') / 1000 }));
+    const client = new CapturingRedditClient(new Map());
+    jest.spyOn(client, 'listSubredditPosts').mockImplementation(async request => {
+      if (request.listing === 'new') return { posts: [] };
+      const start = request.after === undefined ? 0 : Number(request.after);
+      const posts = [...newer, ...targets];
+      const end = start + request.limit;
+      return { posts: posts.slice(start, end), ...(end < posts.length ? { after: String(end) } : {}) };
+    });
+    const provider = new RedditSourceProvider(client, new StaticTokenProvider());
+    const context = scanContext({ maxItems: 4, redditHistoricalBestEffort: true,
+      targetPublishedWindow: { startInclusive: '2026-12-19T00:00:00.000Z', endExclusive: '2026-12-20T00:00:00.000Z', observedAt: '2026-12-28T00:00:00.000Z' },
+      scanPasses: [{ mode: 'listing', subreddit: 'ClaudeAI', listing: 'top', maxItems: 2 }] });
+    const result = await provider.scan(provider.planScan({ mode: 'search', query: 'ClaudeAI top' }, context), context);
+    expect(client.listSubredditPosts).toHaveBeenCalledWith(expect.objectContaining({ listing: 'top', limit: 100 }));
+    expect(result.items.map(item => item.externalId).sort()).toEqual(['reddit:t3_target1', 'reddit:t3_target2']);
+    expect(result.collection).toEqual({ complete: false, backfillPending: true });
+  });
+  it('uses the same bounded page size for historical search', async () => {
+    const client = new CapturingRedditClient(new Map());
+    const provider = new RedditSourceProvider(client, new StaticTokenProvider());
+    const context = scanContext({ maxItems: 4, redditHistoricalBestEffort: true,
+      targetPublishedWindow: { startInclusive: '2026-12-19T00:00:00.000Z', endExclusive: '2026-12-20T00:00:00.000Z', observedAt: '2026-12-28T00:00:00.000Z' },
+      scanPasses: [{ mode: 'search', query: 'ClaudeAI', maxItems: 2 }] });
+    await provider.scan(provider.planScan({ mode: 'search', query: 'ClaudeAI' }, context), context);
+    expect(client.searchRequests).toEqual([expect.objectContaining({ limit: 100, sort: 'new', time: 'month' })]);
+  });
   it('collects bounded historical month/new pages, filtering UTC and deduplicating across lanes', async () => {
     const target = redditPost({ id: 'target', createdUtc: Date.parse('2026-12-19T12:00:00Z') / 1000 });
     const client = new CapturingRedditClient(new Map([
@@ -234,6 +266,7 @@ class StaticTokenProvider implements RedditTokenProviderPort {
 
 class CapturingRedditClient implements RedditClientPort {
   readonly listingRequests: RedditListSubredditPostsRequest[] = [];
+  readonly searchRequests: RedditSearchPostsRequest[] = [];
 
   constructor(
     private readonly listingResponses: ReadonlyMap<string, RedditListingPage>,
@@ -247,7 +280,8 @@ class CapturingRedditClient implements RedditClientPort {
     return this.listingResponses.get(listingPageKey(request)) ?? { posts: [] };
   }
 
-  async searchPosts(): Promise<RedditListingPage> {
+  async searchPosts(request: RedditSearchPostsRequest): Promise<RedditListingPage> {
+    this.searchRequests.push(request);
     return { posts: [] };
   }
 
