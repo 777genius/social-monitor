@@ -30,23 +30,36 @@ m.OUTPUT=pathlib.Path(sys.argv[1])/'rendered'; m.main()`;
   const candidate = join(root, 'rendered'), preclaimPath = join(candidate, 'social-monitor-posts-history-preclaim.sh');
   const preclaim = readFileSync(preclaimPath, 'utf8');
   const router = readFileSync(join(candidate, 'social-monitor-posts-once'), 'utf8');
+  const loaderStart = router.indexOf('reddit_candidate_load_helpers() {');
+  const loaderEnd = router.indexOf('provider_policy=/usr/local/sbin/social-monitor-posts-provider-policy.sh', loaderStart);
+  assert.ok(loaderStart >= 0 && loaderEnd > loaderStart);
+  const helperDir = join(root, 'helpers'); mkdirSync(helperDir);
+  for (const name of ['partial-artifact.sh', 'terminal-proof.sh']) {
+    writeFileSync(join(helperDir, name), readFileSync(join('ops/reddit-history-candidate', name)));
+  }
+  const loader = router.slice(loaderStart, loaderEnd).replace('/usr/local/lib/social-monitor/reddit-history', helperDir);
   const start = router.indexOf('slot_allows() {'), end = router.indexOf('prewrite_receipt_valid() {', start);
   assert.ok(start >= 0 && end > start);
-  const harness = `source "$1"; source "$2"; source "$3"; source "$4"; ${router.slice(start, end)}\n` +
+  const harness = `stat() { if [[ "$2" == '%u:%g:%a' ]]; then printf '0:0:755'; else printf '0:0:644:1'; fi; }; ` +
+    `source "$1"; source "$2"; ${loader}\n${router.slice(start, end)}\n` +
     'artifact_path() { printf "%s\\n" "$FIXTURE_ARTIFACT"; }; posts_preclaim_refuse() { exit 75; }; ' +
     'history_role_closed() { [[ "$ROLE_OK" == yes ]]; }; remove_container() { :; }; stop_watchdog() { :; }; sync() { :; }; ' +
-    'state="$FIXTURE_ROOT"; mode=historical-reddit; day="$TARGET_DAY"; source "$5"';
+    'state="$FIXTURE_ROOT"; mode=historical-reddit; day="$TARGET_DAY"; source "$3"';
   const check = (day = '2026-12-20', role = 'yes') => spawnSync('bash', ['-c', harness, '_',
-    'ops/reddit-history-candidate/partial-artifact.sh', 'ops/reddit-history-candidate/terminal-proof.sh',
     join(candidate, 'social-monitor-posts-provider-policy.sh'), join(candidate, 'social-monitor-posts-historical-scope.sh'), preclaimPath],
   { env: { ...process.env, FIXTURE_ROOT: root, FIXTURE_ARTIFACT: artifact, TARGET_DAY: day, ROLE_OK: role } }).status;
   try {
     writeState('2,2'); assert.equal(check(), 0);
     assert.equal(check('2026-12-19'), 75);
     assert.equal(check('2026-12-20', 'no'), 75);
+    const helper = join(helperDir, 'terminal-proof.sh'), original = readFileSync(helper);
+    writeFileSync(helper, Buffer.concat([original, Buffer.from('\n# altered\n')]));
+    assert.equal(check(), 75);
+    writeFileSync(helper, original);
     writeState('1,1'); assert.equal(check(), 75);
     const guard = `  if [[ $previous_mode == historical-reddit ]]; then
-    declare -F reddit_best_effort_terminal_proof >/dev/null &&
+    declare -F reddit_candidate_load_helpers >/dev/null && reddit_candidate_load_helpers &&
+      declare -F reddit_best_effort_terminal_proof >/dev/null &&
       reddit_best_effort_terminal_proof "$previous/state" "$previous/completion-proof" "$previous_path" "$previous_day" || posts_preclaim_refuse "$LINENO" PRIOR_HISTORY
   fi
 `;

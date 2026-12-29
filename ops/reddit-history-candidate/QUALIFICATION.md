@@ -12,8 +12,13 @@ The rendered prior-history loop now additionally requires the Reddit terminal
 proof, including the claimed write counts, before accepting a previous Reddit
 recovery. A sandbox test runs the complete captured loop with synthetic state,
 artifact, role and container stubs; it rejects a hash-valid but inconsistent
-terminal and detects removal of this check. The production router must still
-load and pin the proof functions and establish actual role/container closure.
+terminal and detects removal of this check. The generated sandbox router now
+defines a lazy loader for hash-pinned proof helpers, checked before either a
+Reddit artifact or prior Reddit terminal is accepted. Synthetic tests reject
+missing, changed, symlinked and incorrectly permissioned helpers, and exercise
+the full prior loop with the generated loader. Ownership/mode results are stubs
+in the local test; real host custody and role/container closure remain unproved.
+The generated router still refuses to start historical Reddit collection.
 
 The sandbox overlay previously omitted the atomic projection and other changed
 runtime modules. It now includes all 23 changed ingestion/collection runtime
