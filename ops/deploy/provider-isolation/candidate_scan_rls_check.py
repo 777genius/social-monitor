@@ -44,6 +44,9 @@ def check_candidate_scan_rls(case):
                         'ALTER TABLE capability_profiles DROP COLUMN source_authority_epoch')
             cur.execute('DROP TABLE source_scan_admissions,source_scan_role_scopes,source_observation_inbox,'
                         'source_observation_batches,source_observation_projections')
+            # Roles are cluster-wide. This case owns its system capability and
+            # must not rely on a role leaked by a preceding test.
+            cur.execute('CREATE ROLE social_monitor_tenant_system_runtime NOLOGIN')
             cur.execute('CREATE ROLE social_monitor_public_schema_owner NOLOGIN')
             cur.execute('GRANT USAGE,CREATE ON SCHEMA public TO social_monitor_public_schema_owner')
             cur.execute('ALTER TABLE scan_leases OWNER TO social_monitor_public_schema_owner')

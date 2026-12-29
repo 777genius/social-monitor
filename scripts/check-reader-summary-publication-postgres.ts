@@ -368,6 +368,10 @@ export const runReaderSummaryPublicationPostgresContract = async (
             await assertReaderSummaryWeeklyProjectionPostgresContract(first);
           }
           if (contract === "weekly-review-manifest") {
+            // The private fixture's legacy tables remain owned by its runtime
+            // role. Grant only the two inserts needed by the isolated seeder;
+            // this is scoped to the disposable database, not a migration grant.
+            await first.query('GRANT INSERT ON scan_policies, scan_jobs TO social_monitor_public_schema_owner');
             await assertReaderSummaryWeeklyReviewManifestPostgresContract({
               adminClient,
               auditorClient: auditor,
