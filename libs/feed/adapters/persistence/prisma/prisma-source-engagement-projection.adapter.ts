@@ -109,10 +109,14 @@ export class PrismaSourceEngagementProjectionAdapter
     | "retentionRollupsPurged"
     | "retentionPurgeDeferred"
   >> {
-    // An admitted scan owns only one source. Workspace-wide retention belongs
-    // to a separate maintenance authority, not to that source's transaction.
-    if (this.options.retention === "skip" || command.scan?.admissionId !== undefined) return {};
-    const scopeKey = `${command.tenantId}:${command.workspaceId}`;
+    if (this.options.retention === "skip") return {};
+    // An admitted scan may maintain only its own source. Legacy maintenance
+    // without an admission keeps its existing workspace-wide scope.
+    const sourceScope = command.scan === undefined ? undefined : {
+      is: { sourceBindingId: command.sourceBindingId, providerKey: command.providerKey },
+    };
+    const scopeKey = JSON.stringify([command.tenantId, command.workspaceId,
+      sourceScope === undefined ? null : command.sourceBindingId, sourceScope === undefined ? null : command.providerKey]);
     const lastPurgeAt = this.lastRetentionPurgeAtByScope.get(scopeKey);
     if (
       lastPurgeAt !== undefined &&
@@ -134,6 +138,7 @@ export class PrismaSourceEngagementProjectionAdapter
                 where: {
                   tenantId: command.tenantId,
                   workspaceId: command.workspaceId,
+                  ...(sourceScope === undefined ? {} : { sourceItem: sourceScope }),
                   observedAt: {
                     lt: daysBefore(command.observedAt, 30),
                   },
@@ -144,6 +149,7 @@ export class PrismaSourceEngagementProjectionAdapter
                 where: {
                   tenantId: command.tenantId,
                   workspaceId: command.workspaceId,
+                  ...(sourceScope === undefined ? {} : { sourceItem: sourceScope }),
                   day: { lt: daysBefore(command.observedAt, 365) },
                 },
               });

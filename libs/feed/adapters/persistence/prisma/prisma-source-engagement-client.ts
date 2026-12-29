@@ -151,6 +151,7 @@ export type PrismaSourceEngagementTransactionClient =
         readonly where: {
           readonly tenantId: string;
           readonly workspaceId: string;
+          readonly sourceItem?: { readonly is: { readonly sourceBindingId: string; readonly providerKey: string } };
           readonly observedAt: { readonly lt: Date };
         };
       }): Promise<{ readonly count: number }>;
@@ -205,6 +206,7 @@ export type PrismaSourceEngagementTransactionClient =
         readonly where: {
           readonly tenantId: string;
           readonly workspaceId: string;
+          readonly sourceItem?: { readonly is: { readonly sourceBindingId: string; readonly providerKey: string } };
           readonly day: { readonly lt: Date };
         };
       }): Promise<{ readonly count: number }>;
