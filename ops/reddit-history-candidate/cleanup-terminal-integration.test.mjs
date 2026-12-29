@@ -35,7 +35,8 @@ m.OUTPUT=pathlib.Path(sys.argv[1])/'rendered'; m.main()`;
   const priorModes = '( $mode == historical-hn-rss || $mode == historical-reddit-x || $mode == historical-x-late )';
   const newModes = '( $mode == historical-hn-rss || $mode == historical-reddit-x || $mode == historical-x-late || $mode == historical-reddit )';
   const guard = `  if [[ $mode == historical-reddit && $artifact_partial -eq 0 ]]; then
-    reddit_candidate_load_helpers && reddit_best_effort_counts_proof "$path" "$day" "$before" "$after" || artifact_partial=1
+    reddit_candidate_load_helpers && reddit_best_effort_counts_proof "$path" "$day" "$before" "$after" &&
+      reddit_best_effort_scoped_proof "$path" "$day" || artifact_partial=1
   fi
 `;
   assert.equal(cleanup.split(newModes).length - 1, 6);
@@ -46,27 +47,32 @@ m.OUTPUT=pathlib.Path(sys.argv[1])/'rendered'; m.main()`;
     const record = join(root, `record-${++counter}`); mkdirSync(record);
     const script = `stat() { if [[ "$2" == '%u:%g:%a' ]]; then printf '0:0:755'; else printf '0:0:644:1'; fi; }; ` +
       `source "$1"; ${loader}\n` +
+      'reddit_receipt_verify() { [[ "$RECEIPT_OK" == yes && "$1 $2 $3 $4" == "00000000-0000-4000-8000-000000000001 2026-12-19 1 1" ]] && printf verified; }; ' +
       'artifact_path() { printf "%s\\n" "$FIXTURE_ARTIFACT"; }; ' +
       'revoke_role() { [[ "$ROLE_OK" == yes ]]; }; remove_container() { :; }; psql_data() { printf "%s\\n" "$FIXTURE_AFTER"; }; ' +
       'stop_watchdog() { : > "$FIXTURE_RECORD/watchdog-stopped"; }; sync() { :; }; ' +
       `mode=historical-reddit; day=2026-12-19; artifact=${artifactName}; record="$FIXTURE_RECORD"; ` +
       'name=fixture; watchdog_unit=fixture; collector_rc=1; collector_quiesced=1; before=1,1; slot_field=; ' +
-      `${options.mutate ? cleanup.replace(guard, '') : cleanup}\nset +e; false; cleanup`;
+      `${options.mutate ? cleanup.replace(guard, '') : options.mutateScoped
+        ? cleanup.replace(' &&\n      reddit_best_effort_scoped_proof "$path" "$day"', '') : cleanup}\nset +e; false; cleanup`;
     const result = spawnSync('bash', ['-c', script, '_', join(candidate, 'social-monitor-posts-provider-policy.sh')],
       { encoding: 'utf8', env: { ...process.env, FIXTURE_ARTIFACT: artifact, FIXTURE_RECORD: record,
-        FIXTURE_AFTER: after, ROLE_OK: options.role ?? 'yes' } });
+        FIXTURE_AFTER: after, ROLE_OK: options.role ?? 'yes', RECEIPT_OK: options.receipt ?? 'yes' } });
     return { result, record };
   };
   try {
     const good = run('2,2'); assert.equal(good.result.status, 0, good.result.stderr);
     assert.match(readFileSync(join(good.record, 'state'), 'utf8'), /^COMPLETED_PARTIAL /);
-    assert.equal(spawnSync('bash', ['-c', 'source "$1"; source "$2"; reddit_best_effort_terminal_proof "$3" "$4" "$5" 2026-12-19', '_',
+    assert.equal(spawnSync('bash', ['-c', 'reddit_receipt_verify() { printf verified; }; source "$1"; source "$2"; reddit_best_effort_terminal_proof "$3" "$4" "$5" 2026-12-19', '_',
       'ops/reddit-history-candidate/partial-artifact.sh', 'ops/reddit-history-candidate/terminal-proof.sh',
       join(good.record, 'state'), join(good.record, 'completion-proof'), artifact]).status, 0);
     const mismatch = run('1,1'); assert.equal(mismatch.result.status, 1);
     assert.match(readFileSync(join(mismatch.record, 'state'), 'utf8'), /^FAILED_POSSIBLE_WRITES /);
     assert.throws(() => readFileSync(join(mismatch.record, 'completion-proof')));
     assert.throws(() => readFileSync(join(mismatch.record, 'watchdog-stopped')));
+    const unbound = run('2,2', { receipt: 'no' }); assert.equal(unbound.result.status, 1);
+    assert.throws(() => readFileSync(join(unbound.record, 'completion-proof')));
+    assert.throws(() => readFileSync(join(unbound.record, 'watchdog-stopped')));
     const lostRole = run('2,2', { role: 'no' }); assert.equal(lostRole.result.status, 1);
     assert.match(readFileSync(join(lostRole.record, 'state'), 'utf8'), /^UNRESOLVED /);
     const altered = JSON.parse(bytes); altered.scans[0].executionState = 'unknown';
@@ -81,5 +87,7 @@ m.OUTPUT=pathlib.Path(sys.argv[1])/'rendered'; m.main()`;
     writeFileSync(helper, helperBytes);
     const mutation = run('1,1', { mutate: true });
     assert.equal(mutation.result.status, 0, 'the negative control must expose the missing count guard');
+    const scopedMutation = run('2,2', { mutateScoped: true, receipt: 'no' });
+    assert.equal(scopedMutation.result.status, 0, 'the negative control must expose the missing scoped guard');
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

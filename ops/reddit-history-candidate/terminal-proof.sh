@@ -1,6 +1,24 @@
 #!/usr/bin/env bash
 # Supplemental evidence validation only. The existing fence must separately prove
 # role closure, container absence, locking and watchdog shutdown.
+# A sandbox verifier must bind the artifact UUID, date and claimed counts to a
+# durable, scoped database receipt. No production verifier is installed yet.
+reddit_best_effort_scoped_proof() {
+  [[ $# == 2 ]] || return 1
+  local path=$1 day=$2 directory name attempt claimed inserted projected verified
+  [[ $day =~ ^2026-12-(19|2[0-6])$ ]] || return 1
+  reddit_best_effort_artifact "$path" "$day" || return 1
+  directory=${path%/*}; name=${directory##*/}
+  [[ $name =~ ^collection-reddit-${day//-/}-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$ ]] || return 1
+  attempt=${BASH_REMATCH[1]}
+  claimed=$(jq -er '[.scans[0].inserted, .scans[0].projected] | join(",")' "$path") || return 1
+  [[ $claimed =~ ^([0-9]{1,12}),([0-9]{1,12})$ ]] || return 1
+  inserted=${BASH_REMATCH[1]}; projected=${BASH_REMATCH[2]}
+  declare -F reddit_receipt_verify >/dev/null || return 1
+  verified=$(reddit_receipt_verify "$attempt" "$day" "$inserted" "$projected") || return 1
+  [[ $verified == verified ]]
+}
+
 reddit_best_effort_counts_proof() {
   [[ $# == 4 ]] || return 1
   local artifact_path=$1 day=$2 before=$3 after=$4 before_source before_feed after_source after_feed claimed inserted projected
@@ -30,6 +48,7 @@ reddit_best_effort_terminal_proof() {
   [[ $line =~ ^COMPLETED_PARTIAL\ mode=historical-reddit\ date=$day\ artifact=$artifact_name\ collector_exit=1\ exit=0\ before=([0-9]{1,12}),([0-9]{1,12})\ after=([0-9]{1,12}),([0-9]{1,12})$ ]] || return 1
   before="${BASH_REMATCH[1]},${BASH_REMATCH[2]}"; after="${BASH_REMATCH[3]},${BASH_REMATCH[4]}"
   reddit_best_effort_counts_proof "$artifact_path" "$day" "$before" "$after" || return 1
+  reddit_best_effort_scoped_proof "$artifact_path" "$day" || return 1
   state_hash=$(sha256sum "$state" | cut -d' ' -f1) || return 1
   artifact_hash=$(sha256sum "$artifact_path" | cut -d' ' -f1) || return 1
   [[ $(cat "$proof") == "sha256=$state_hash artifact_sha256=$artifact_hash" ]]

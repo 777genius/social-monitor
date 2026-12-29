@@ -132,6 +132,8 @@ def main():
 source /app/ops/reddit-history-candidate/partial-artifact.sh
 source /app/ops/reddit-history-candidate/terminal-proof.sh
 reddit_candidate_load_helpers() { :; }
+# Fixture-only placeholder; this does not query the scoped receipt table.
+reddit_receipt_verify() { [[ "$1 $2 $3 $4" == '00000000-0000-4000-8000-000000000001 2026-12-19 1 1' ]] && printf verified; }
 mode=historical-reddit; day=2026-12-19; artifact="$FIXTURE_ARTIFACT"; record="$FIXTURE_RECORD"
 name=synthetic-collector; watchdog_unit=synthetic-watchdog; collector_rc=1; collector_quiesced=1; before=0,0; slot_field=
 artifact_path() { printf '%s\n' "$FIXTURE_PATH"; }
@@ -146,7 +148,7 @@ stop_watchdog() { :; }
         opened = False
         outsider.wait(timeout=10)
         assert outsider.returncode != 0
-        verify = 'source /app/ops/reddit-history-candidate/partial-artifact.sh; source /app/ops/reddit-history-candidate/terminal-proof.sh; reddit_best_effort_terminal_proof "$1" "$2" "$3" 2026-12-19'
+        verify = 'reddit_receipt_verify() { [[ "$1 $2 $3 $4" == "00000000-0000-4000-8000-000000000001 2026-12-19 1 1" ]] && printf verified; }; source /app/ops/reddit-history-candidate/partial-artifact.sh; source /app/ops/reddit-history-candidate/terminal-proof.sh; reddit_best_effort_terminal_proof "$1" "$2" "$3" 2026-12-19'
         run(['bash', '-c', verify, '_', str(record / 'state'), str(record / 'completion-proof'), str(artifact_path)])
         assert psql("SELECT (NOT rolcanlogin AND rolvaliduntil <= now())::int FROM pg_roles WHERE rolname='fixture_reddit'") == '1'
         assert psql("SELECT count(*) FROM pg_stat_activity WHERE usename='fixture_reddit'") == '0'

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import type { Pool } from 'pg';
 
@@ -45,4 +46,16 @@ export async function installSyntheticRedditReceipt(pool: Pool, schema: string, 
       return result.rows[0]?.proved as boolean | undefined;
     } finally { await client.query('ROLLBACK'); client.release(); }
   };
+}
+
+/** Exercises the shell terminal guard against the real synthetic PostgreSQL receipt. */
+export function verifySyntheticTerminalReceipt(path: string, url: string, schema: string, owner: string,
+  scope: { tenantId: string; workspaceId: string; sourceBindingId: string }): number | null {
+  const script = `reddit_receipt_verify() { "$FIXTURE_NODE" scripts/lib/reddit-historical-receipt-query.fixture.mjs "$@"; }
+    source ops/reddit-history-candidate/partial-artifact.sh
+    source ops/reddit-history-candidate/terminal-proof.sh
+    reddit_best_effort_scoped_proof "$1" 2026-12-19`;
+  return spawnSync('bash', ['-c', script, '_', path], { env: { ...process.env, FIXTURE_NODE: process.execPath,
+    FIXTURE_URL: url, FIXTURE_SCHEMA: schema, FIXTURE_OWNER: owner, FIXTURE_TENANT: scope.tenantId,
+    FIXTURE_WORKSPACE: scope.workspaceId, FIXTURE_BINDING: scope.sourceBindingId } }).status;
 }
