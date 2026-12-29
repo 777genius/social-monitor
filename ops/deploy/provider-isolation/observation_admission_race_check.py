@@ -1,4 +1,4 @@
-"""Document current raw observation INSERT/revocation races, not a fencing fix."""
+"""Exercise raw observation INSERT/revocation races on a disposable database."""
 import uuid
 
 import psycopg2
@@ -31,11 +31,18 @@ def check_observation_admission_race(case):
         a = case.connect(fixture.OLD, DATABASE)
         b = case.connect(fixture.OTHER, DATABASE)
         revoker = case.connect(case.user, DATABASE)
-        for kind in ('batch', 'inbox'):
-            _race(case, admin, a, b, revoker, kind)
-            if kind == 'batch':
+        for isolation in ('READ COMMITTED', 'REPEATABLE READ'):
+            a.set_session(isolation_level=isolation)
+            b.set_session(isolation_level=isolation)
+            for kind in ('batch', 'inbox'):
+                _revocation_first(case, a, revoker, kind)
                 with admin.cursor() as cur:
                     cur.execute("INSERT INTO source_scan_admissions(id,tenant_id,workspace_id,source_binding_id,provider_key,scan_job_id,acquired_at) VALUES (%s,%s,%s,%s,'fake-source',%s,now())", (fixture.ADMISSION_A, fixture.TENANT, fixture.WORKSPACE, fixture.A, fixture.JOB_A))
+                _race(case, admin, a, b, revoker, kind)
+                with admin.cursor() as cur:
+                    cur.execute("INSERT INTO source_scan_admissions(id,tenant_id,workspace_id,source_binding_id,provider_key,scan_job_id,acquired_at) VALUES (%s,%s,%s,%s,'fake-source',%s,now())", (fixture.ADMISSION_A, fixture.TENANT, fixture.WORKSPACE, fixture.A, fixture.JOB_A))
+            with admin.cursor() as cur:
+                cur.execute('TRUNCATE source_observation_inbox,source_observation_batches')
     finally:
         failures = []
         for connection in (a, b, revoker, admin):
@@ -69,6 +76,8 @@ def _setup(admin):
         for role in (fixture.OLD, fixture.OTHER):
             cur.execute(f'GRANT SELECT,INSERT,UPDATE ON source_observation_batches TO {role}; GRANT SELECT,INSERT ON source_observation_inbox TO {role}')
             cur.execute(f'GRANT EXECUTE ON FUNCTION public.source_observation_generation_matches(uuid,uuid,uuid,text,uuid,uuid,uuid) TO {role}')
+            cur.execute(f'GRANT UPDATE(id) ON source_scan_admissions TO {role}')
+            cur.execute(f'GRANT EXECUTE ON FUNCTION public.source_active_admission_matches(uuid,uuid,uuid,uuid) TO {role}')
 
 
 def _insert_batch(cur, binding, job):
@@ -81,35 +90,57 @@ def _insert_inbox(cur, binding, job):
                 (str(uuid.uuid4()), fixture.TENANT, fixture.WORKSPACE, binding, job))
 
 
+def _revocation_first(case, a, revoker, kind):
+    try:
+        with revoker.cursor() as cur:
+            cur.execute('DELETE FROM source_scan_admissions WHERE id=%s', (fixture.ADMISSION_A,))
+            case.assertEqual(cur.rowcount, 1)
+        fixture._scope(a)
+        with a.cursor() as cur:
+            cur.execute("SET LOCAL lock_timeout='250ms'")
+            with case.assertRaises(psycopg2.errors.LockNotAvailable):
+                (_insert_batch if kind == 'batch' else _insert_inbox)(cur, fixture.A, fixture.JOB_A)
+        a.rollback()
+        revoker.commit()
+        fixture._scope(a)
+        with a.cursor() as cur:
+            with case.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                (_insert_batch if kind == 'batch' else _insert_inbox)(cur, fixture.A, fixture.JOB_A)
+    finally:
+        a.rollback()
+        revoker.rollback()
+
+
 def _race(case, admin, a, b, revoker, kind):
-    # The INSERT has finished, but its transaction remains open. The currently
-    # uninstalled candidate policy only reads admission; it does not retain it.
+    # The INSERT retains the admission until commit. The independent source
+    # must still progress while revocation of this admission waits.
     try:
         fixture._scope(a)
         with a.cursor() as cur:
             cur.execute("SET LOCAL statement_timeout='3s'")
             (_insert_batch if kind == 'batch' else _insert_inbox)(cur, fixture.A, fixture.JOB_A)
         with revoker.cursor() as cur:
-            cur.execute("SET LOCAL statement_timeout='3s'")
-            cur.execute('DELETE FROM source_scan_admissions WHERE id=%s', (fixture.ADMISSION_A,))
-            case.assertEqual(cur.rowcount, 1)
-        revoker.commit()  # observed before A commits
+            cur.execute("SET LOCAL lock_timeout='250ms'")
+            with case.assertRaises(psycopg2.errors.LockNotAvailable):
+                cur.execute('DELETE FROM source_scan_admissions WHERE id=%s', (fixture.ADMISSION_A,))
+        revoker.rollback()
         fixture._scope(b)
         with b.cursor() as cur:
             cur.execute("SET LOCAL statement_timeout='3s'")
             (_insert_batch if kind == 'batch' else _insert_inbox)(cur, fixture.B, fixture.JOB_B)
         b.commit()
-        a.commit()  # demonstrates the unfenced stale transaction can commit
+        a.commit()
+        with revoker.cursor() as cur:
+            cur.execute('DELETE FROM source_scan_admissions WHERE id=%s', (fixture.ADMISSION_A,))
+            case.assertEqual(cur.rowcount, 1)
+        revoker.commit()
         with admin.cursor() as cur:
             table = 'source_observation_batches' if kind == 'batch' else 'source_observation_inbox'
             cur.execute(f'SELECT source_binding_id::text FROM {table} ORDER BY source_binding_id')
             case.assertEqual(cur.fetchall(), [(fixture.A,), (fixture.B,)])
         fixture._scope(a)
         with a.cursor() as cur:
-            # The inbox BEFORE trigger cannot lock the batch after revocation;
-            # its 23514 precedes the INSERT policy's own rejection.
-            expected = psycopg2.errors.InsufficientPrivilege if kind == 'batch' else psycopg2.errors.CheckViolation
-            with case.assertRaises(expected):
+            with case.assertRaises(psycopg2.errors.InsufficientPrivilege):
                 (_insert_batch if kind == 'batch' else _insert_inbox)(cur, fixture.A, fixture.JOB_A)
     finally:
         for connection in (a, b, revoker): connection.rollback()

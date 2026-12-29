@@ -498,7 +498,8 @@ CREATE POLICY "source_insert_scope" ON "source_observation_inbox" AS RESTRICTIVE
     WHERE a."tenant_id"="source_observation_inbox"."tenant_id"
       AND a."workspace_id"="source_observation_inbox"."workspace_id"
       AND a."source_binding_id"="source_observation_inbox"."source_binding_id"
-      AND a."scan_job_id"="source_observation_inbox"."scan_job_id" AND a."provider_key"="source_observation_inbox"."provider_key"));
+      AND a."scan_job_id"="source_observation_inbox"."scan_job_id" AND a."provider_key"="source_observation_inbox"."provider_key")
+    AND public.source_active_admission_matches("tenant_id","workspace_id","source_binding_id","scan_job_id"));
 CREATE POLICY "no_update" ON "source_observation_inbox" AS RESTRICTIVE FOR UPDATE USING (false) WITH CHECK (false);
 CREATE POLICY "no_delete" ON "source_observation_inbox" AS RESTRICTIVE FOR DELETE USING (false);
 -- The seal records the exact set submitted by the adapter in the same transaction.
@@ -558,7 +559,8 @@ CREATE POLICY "source_insert_scope" ON "source_observation_batches" AS RESTRICTI
     WHERE a."tenant_id"="source_observation_batches"."tenant_id"
       AND a."workspace_id"="source_observation_batches"."workspace_id"
       AND a."source_binding_id"="source_observation_batches"."source_binding_id"
-      AND a."scan_job_id"="source_observation_batches"."scan_job_id" AND a."provider_key"="source_observation_batches"."provider_key"));
+      AND a."scan_job_id"="source_observation_batches"."scan_job_id" AND a."provider_key"="source_observation_batches"."provider_key")
+    AND public.source_active_admission_matches("tenant_id","workspace_id","source_binding_id","scan_job_id"));
 CREATE POLICY "source_update_scope" ON "source_observation_batches" AS RESTRICTIVE FOR UPDATE
   USING (EXISTS (SELECT 1 FROM "source_scan_admissions" a
     WHERE a."tenant_id"="source_observation_batches"."tenant_id"
@@ -619,6 +621,11 @@ CREATE TRIGGER source_observation_batch_transition BEFORE INSERT OR UPDATE ON "s
 CREATE FUNCTION public."source_observation_require_open_batch"()
 RETURNS TRIGGER LANGUAGE plpgsql SET search_path=pg_catalog AS $$
 BEGIN
+  -- Match the lock order used by the INSERT policy: admission before batch.
+  -- RLS WITH CHECK is evaluated after this BEFORE trigger.
+  IF NOT public.source_active_admission_matches(NEW.tenant_id,NEW.workspace_id,NEW.source_binding_id,NEW.scan_job_id) THEN
+    RAISE EXCEPTION 'source admission unavailable' USING ERRCODE='42501';
+  END IF;
   PERFORM 1 FROM public.source_observation_batches b
     WHERE b.tenant_id=NEW.tenant_id AND b.workspace_id=NEW.workspace_id
       AND b.source_binding_id=NEW.source_binding_id AND b.scan_job_id=NEW.scan_job_id

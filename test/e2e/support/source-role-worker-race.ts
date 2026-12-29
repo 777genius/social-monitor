@@ -204,6 +204,17 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
           + 'external_id,observed_at,payload) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
         [randomUUID(), fixture.tenant, fixture.workspace, fixture.a.binding, a.job, 'fake-source',
           'same-synthetic-item', new Date('2026-12-01T00:00:01Z'), { title: 'A uncommitted' }]);
+        // The write holds its own admission until commit or rollback. The
+        // second source below must remain able to stage while this is held.
+        const revoker = new Client({ connectionString: databaseUrl });
+        await revoker.connect();
+        try {
+          await revoker.query('BEGIN');
+          await revoker.query("SET LOCAL lock_timeout='250ms'");
+          await expect(revoker.query('DELETE FROM source_scan_admissions WHERE scan_job_id=$1', [a.job]))
+            .rejects.toMatchObject({ code: '55P03' });
+          await revoker.query('ROLLBACK');
+        } finally { await revoker.end(); }
         const stager = start(fixture.b, 'stage', b.job);
         expect(await stager.receive()).toEqual({ kind: 'staged', mismatchRejected: true, subsetRejected: true, supersetRejected: true, contextRejected: true, evidenceRejected: true, verifiedCount: 1 });
         expect(await stager.exited).toBe(0);
