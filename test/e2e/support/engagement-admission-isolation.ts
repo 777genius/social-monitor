@@ -22,7 +22,7 @@ export async function checkEngagementAdmissionIsolation(client: Client, prisma: 
   if (a === null || b === null || a.sourceAdmissionId === undefined || b.sourceAdmissionId === undefined) {
     throw new Error('Synthetic source admissions unavailable');
   }
-  const aId = randomUUID(), bId = randomUUID(), now = new Date();
+  const aId = randomUUID(), bId = randomUUID(), foreignFeed = randomUUID(), now = new Date();
   const source = (binding: string, id: string) => SourceItem.ingest({ ...scope, sourceBindingId: binding, id,
     externalId: `synthetic-engagement-${id}`, canonicalUrl: `https://example.test/${id}`, title: 'Synthetic', body: 'Synthetic',
     publishedAt: now, ingestedAt: now });
@@ -50,8 +50,24 @@ export async function checkEngagementAdmissionIsolation(client: Client, prisma: 
     };
     await seed(fixture.a, a, aId);
     await seed(fixture.b, b, bId);
+    // A shared source identity may already be linked to another binding's feed.
+    await client.query('INSERT INTO feed_items (id,tenant_id,workspace_id,interest_id,source_item_id,source_binding_id,provider_key,'
+      + 'dedupe_key,canonical_url,title,body_preview,author_handle,published_at,observed_at,provider_metadata,status,created_at,updated_at) '
+      + 'SELECT $1,tenant_id,workspace_id,interest_id,source_item_id,$2,provider_key,$3,canonical_url,title,body_preview,author_handle,'
+      + 'published_at,observed_at,provider_metadata,status,created_at,updated_at FROM feed_items WHERE source_item_id=$4',
+    [foreignFeed, fixture.b, `synthetic-foreign-${foreignFeed}`, aId]);
+    const foreignBefore = (await client.query('SELECT provider_metadata FROM feed_items WHERE id=$1', [foreignFeed])).rows;
     await runWithTenantDatabaseAccess(scope, () => engagement.project(metricCommand(fixture.a, a, aId, 10)));
+    expect((await client.query('SELECT provider_metadata FROM feed_items WHERE id=$1', [foreignFeed])).rows).toEqual(foreignBefore);
+    expect((await client.query('SELECT id FROM feed_signal_baseline_samples WHERE feed_item_id=$1', [foreignFeed])).rows).toEqual([]);
     await runWithTenantDatabaseAccess(scope, () => engagement.project(metricCommand(fixture.b, b, bId, 10)));
+    const bBeforeCrossSource = await metricState(client, bId);
+    const foreignSample = { ...metricCommand(fixture.a, a, aId, 99).samples[0]!,
+      externalId: `synthetic-engagement-${bId}`, sourceItemId: undefined };
+    await expect(runWithTenantDatabaseAccess(scope, () => engagement.project({
+      ...metricCommand(fixture.a, a, aId, 99), samples: [foreignSample] })))
+      .rejects.toThrow('Engagement sample source item was not persisted');
+    expect(await metricState(client, bId)).toEqual(bBeforeCrossSource);
     // Age both sources beyond retention windows: A must clean itself without
     // deleting B, even though both are inside the same workspace.
     await client.query("UPDATE source_item_engagement_observations SET observed_at=now()-interval '40 days' WHERE source_item_id IN ($1,$2)", [aId, bId]);

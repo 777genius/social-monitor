@@ -18,6 +18,7 @@ type PrismaEngagementSourceItemClient = {
         readonly workspaceId: string;
         readonly providerKey: string;
         readonly providerItemId: string;
+        readonly sourceBindingId?: string;
       };
     }): Promise<PrismaEngagementSourceItemRecord | null>;
     update?(args: {

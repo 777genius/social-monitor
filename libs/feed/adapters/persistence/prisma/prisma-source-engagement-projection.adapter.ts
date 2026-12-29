@@ -184,6 +184,7 @@ export class PrismaSourceEngagementProjectionAdapter
         workspaceId: command.workspaceId,
         providerKey: command.providerKey,
         providerItemId: sample.externalId,
+        ...(command.scan === undefined ? {} : { sourceBindingId: command.sourceBindingId }),
       },
     });
     if (sourceItem === null) {
@@ -331,6 +332,7 @@ export class PrismaSourceEngagementProjectionAdapter
           workspaceId: command.workspaceId,
           sourceItemId: sourceItem.id,
           providerKey: command.providerKey,
+          ...(command.scan === undefined ? {} : { sourceBindingId: command.sourceBindingId }),
           providerMetadataPatch: sample.providerMetadataPatch,
           observedAt: command.observedAt,
         });
@@ -352,6 +354,7 @@ export class PrismaSourceEngagementProjectionAdapter
       readonly workspaceId: string;
       readonly sourceItemId: string;
       readonly providerKey: string;
+      readonly sourceBindingId?: string;
       readonly providerMetadataPatch: JsonObject;
       readonly observedAt: Date;
     },
@@ -362,6 +365,7 @@ export class PrismaSourceEngagementProjectionAdapter
         workspaceId: params.workspaceId,
         status: "VISIBLE",
         sourceItemId: params.sourceItemId,
+        ...(params.sourceBindingId === undefined ? {} : { sourceBindingId: params.sourceBindingId, providerKey: params.providerKey }),
       },
       orderBy: [{ publishedAt: "desc" }, { id: "desc" }],
       skip: 0,

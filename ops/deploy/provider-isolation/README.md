@@ -539,6 +539,9 @@ The disposable database test ages both sources' observations and rollups beyond
 the retention windows, verifies the active source is cleaned and confirms the
 other source survives. Records with no active source still need an independent
 maintenance authority before production enablement.
+The admitted engagement path also checks the source binding before changing an
+item and restricts feed refresh to that binding. The PostgreSQL fixture rejects
+a foreign-source sample and verifies a shared item's other feed stays unchanged.
 
 Bound roles also capture a database-controlled job generation. Changing the
 job status or authority, or recreating its identifier, invalidates that role;

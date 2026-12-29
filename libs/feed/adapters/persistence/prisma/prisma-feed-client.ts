@@ -92,6 +92,7 @@ export type PrismaFeedClient = {
         };
         readonly interestId?: string;
         readonly sourceItemId?: string;
+        readonly sourceBindingId?: string;
         readonly observedAt?: {
           readonly gte?: Date;
           readonly gt?: Date;
