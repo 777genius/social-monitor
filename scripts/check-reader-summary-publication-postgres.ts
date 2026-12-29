@@ -30,7 +30,6 @@ import {
   createReaderSummaryPublicationRunningFixture as createRunningFixture,
   readerSummaryPublicationPeriodStart as periodStart,
   readerSummaryPublicationUtc as utc,
-  type ReaderSummaryPublicationRunningFixture as Fixture,
 } from "./lib/reader-summary-publication-postgres-running-fixture";
 import { assertReaderSummaryRecoveryPostgresContract } from "./lib/reader-summary-recovery-postgres-contract";
 import {
