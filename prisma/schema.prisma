@@ -661,6 +661,7 @@ model ScanFailureQueueEntry {
   @@index([tenantId, workspaceId, status, createdAt])
   @@index([tenantId, scanJobId])
   @@index([status, claimedUntil, createdAt], map: "scan_retry_claim_expiry_idx")
+  @@index([tenantId, workspaceId, sourceBindingId, status, createdAt], map: "scan_retry_lane_pending_idx")
   @@map("scan_failure_queue_entries")
 }
 

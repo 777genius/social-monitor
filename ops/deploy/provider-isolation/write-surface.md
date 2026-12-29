@@ -65,7 +65,13 @@ Enqueue creates its lane, and migration backfills existing lanes while holding
 a write-conflicting lock; its production lock duration needs qualification. Lane rows
 can outlive their binding: retention, grants and RLS, multi-lane lock/deadlock
 behavior and production load remain unqualified. The query still scans and
-ranks the retry backlog. It does not isolate a hung handler or connection pool.
+ranks the retry backlog. A disposable PostgreSQL 17 EXPLAIN ANALYZE with 100
+synthetic lanes and a 10-item claim took about 197 ms for 20,000 rows and
+1,163 ms for 100,000 rows before a lane lookup index; an indexed run took about
+42 ms and 406 ms. An additional run using the migration index while another
+local test ran took about 47 ms and 640 ms. These are local observations, not
+production capacity evidence; index build and migration locking are not
+qualified for production. It does not isolate a hung handler or connection pool.
 Full schema, migration rollout and queue-grant validation remain required.
 
 The PostgreSQL 18 weekly-publication CI failure is one concrete example: its

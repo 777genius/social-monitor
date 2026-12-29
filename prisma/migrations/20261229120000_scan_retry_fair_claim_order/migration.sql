@@ -6,6 +6,8 @@ SET LOCAL ROLE "social_monitor_public_schema_owner";
 SET LOCAL search_path = public, pg_catalog;
 ALTER TABLE public."scan_failure_queue_entries"
   ADD COLUMN "last_claimed_at" TIMESTAMPTZ(6);
+CREATE INDEX "scan_retry_lane_pending_idx" ON public."scan_failure_queue_entries"
+  ("tenant_id", "workspace_id", "source_binding_id", "status", "created_at");
 
 -- Service history belongs to a lane, not to an individual delivery: an ack
 -- deletes the delivery and must not erase the source's most recent turn.

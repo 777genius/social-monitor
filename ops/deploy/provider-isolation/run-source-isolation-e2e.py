@@ -124,6 +124,7 @@ def main(termination):
                    'ALTER TABLE capability_profiles DROP COLUMN source_authority_epoch'], stdout=subprocess.DEVNULL)
         run(sql + ['-c', 'DROP TABLE source_scan_admissions,source_scan_role_scopes,source_observation_inbox,source_observation_batches,source_observation_projections,scan_retry_lane_service; '
                    'ALTER TABLE scan_failure_queue_entries DROP COLUMN last_claimed_at; '
+                   'DROP INDEX scan_retry_lane_pending_idx; '
                    'CREATE ROLE social_monitor_public_schema_owner NOLOGIN; '
                    'CREATE ROLE social_monitor_app NOLOGIN; '
                    'CREATE ROLE social_monitor_tenant_system_runtime NOLOGIN; '
@@ -171,6 +172,7 @@ def main(termination):
         contained('prisma-push')
         run(retry_sql + ['-c', 'DROP TABLE scan_retry_lane_service; '
                          'ALTER TABLE scan_failure_queue_entries DROP COLUMN last_claimed_at; '
+                         'DROP INDEX scan_retry_lane_pending_idx; '
                          'GRANT USAGE,CREATE ON SCHEMA public TO social_monitor_public_schema_owner; '
                          'ALTER TABLE scan_failure_queue_entries OWNER TO social_monitor_public_schema_owner'], stdout=subprocess.DEVNULL)
         run(retry_sql + ['-c', migration[start:end]], stdout=subprocess.DEVNULL)
