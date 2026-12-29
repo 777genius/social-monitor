@@ -8,6 +8,7 @@ import { SourceItem } from '@social-monitor/ingestion/domain';
 import { rehydratePersistedSourceItems } from '@social-monitor/ingestion/features/execute-scan/execute-scan-persisted-source-items';
 import type { IdGenerator } from '@social-monitor/shared-kernel';
 import { recoverStagedProjectionContext } from './experimental-staged-projection-context';
+import { stagedFeedIsolation, stagedSourceIsolation } from './experimental-staged-isolated-clients';
 
 type ProjectScope = SourceObservationBatchScope & { readonly externalId: string };
 type Transaction = SourceObservationBatchTransaction & {
@@ -63,11 +64,13 @@ export class ExperimentalStagedItemProjector {
       const item = SourceItem.ingest({ ...observation, id: this.ids.generate(), tenantId: scope.tenantId,
         workspaceId: scope.workspaceId, sourceBindingId: scope.sourceBindingId,
         publishedAt: new Date(observation.publishedAt), ingestedAt: batch.observedAt });
-      const source = await new PrismaSourceItemRepository(transaction as unknown as PrismaIngestionClient).saveBatch({
+      const source = await new PrismaSourceItemRepository(stagedSourceIsolation(
+        transaction as unknown as PrismaIngestionClient, scope.sourceBindingId)).saveBatch({
         tenantId: scope.tenantId, workspaceId: scope.workspaceId, providerKey: scope.providerKey, items: [item],
       });
       const persisted = rehydratePersistedSourceItems([item], source.items);
-      const feed = await new PrismaFeedProjectionAdapter(transaction as unknown as PrismaFeedClient, this.ids).project({
+      const feed = await new PrismaFeedProjectionAdapter(stagedFeedIsolation(
+        transaction as unknown as PrismaFeedClient, scope.sourceBindingId, scope.providerKey), this.ids).project({
         tenantId: scope.tenantId, workspaceId: scope.workspaceId, interestId: context.interestId,
         sourceBindingId: scope.sourceBindingId, providerKey: scope.providerKey,
         snapshots, sourceItems: persisted,
