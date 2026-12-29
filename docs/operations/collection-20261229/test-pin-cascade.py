@@ -46,6 +46,10 @@ def main():
                 manifest['image_sha256'] != IMAGE or manifest['source_sha'] != REVISION or
                 manifest['ci_run_id'] != '123' or len(manifest['files']) != len(FILES)):
             raise AssertionError('candidate metadata changed')
+        modes = {entry['name']: entry['mode'] for entry in manifest['files']}
+        if modes != {'router': '0o755', 'policy': '0o755', 'admission': '0o600',
+                     'bootstrap': '0o644', 'physical': '0o644', 'stage': '0o755'}:
+            raise AssertionError('captured host file modes changed')
         for entry in manifest['files']:
             if entry['after'] != sha(output / (entry['name'] + '.after')):
                 raise AssertionError('postimage digest mismatch')

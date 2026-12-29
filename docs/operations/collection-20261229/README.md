@@ -29,6 +29,12 @@ their receipts, or records created after the inventory.
 The cascade generator computes dependent hashes only; metadata supplied on its
 command line is not verified and is not release authorization.
 
+A read-only host inventory on 2026-12-29 found all six pinned contents
+unchanged. The admission helper is root-owned mode `0600`; the earlier offline
+manifest incorrectly described it as `0644`. The manifest and regression test
+now preserve the observed restrictive mode. Installation must revalidate all
+ownership, modes, link counts and hashes at use time.
+
 `test-synthetic-cascade-journal.py` exercises a separate, test-root-only
 journal experiment with synthetic files. It interrupts replacement before and
 after each of six files, resumes interrupted rollback, checks lock contention,
