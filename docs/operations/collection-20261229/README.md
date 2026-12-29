@@ -38,6 +38,16 @@ root ownership/inodes to the existing launcher, or install anything. Interruptio
 before publishing the marker may leave an unused journal needing manual cleanup.
 The process exit simulation does not prove power-loss filesystem semantics.
 
+With the private preimage directory available,
+`python3 -B docs/operations/collection-20261229/test-pinned-cascade-recovery.py PREIMAGE_DIR`
+combines that fixture journal with the exact captured six source preimages,
+an offline candidate with a synthetic image identity and the modeled dependency graph. It exercises 13
+installation cuts and 12 recovery cuts, confirms modeled rejection of mixed
+generations and restores the original bytes each time. It executes only the
+captured stage's pure source verifier, not the native guards or real host
+filesystem. It is not evidence that the real launcher detects an interrupted
+update or that automatic production recovery exists.
+
 Production use requires a separately reviewed release procedure. At minimum it
 must establish exact source and complete CI provenance, immutable image identity
 and compatibility, host identity and current file custody, quiescence and the
