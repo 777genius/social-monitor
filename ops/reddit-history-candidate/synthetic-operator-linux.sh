@@ -13,13 +13,30 @@ image=$(docker image inspect sm-reddit-synthetic:local --format '{{.Id}}')
 for path in \
   libs/ingestion/adapters/source/reddit/reddit-historical-best-effort.ts \
   libs/ingestion/adapters/source/reddit/reddit-multi-pass-collector.ts \
+  libs/ingestion/adapters/source/reddit/reddit-source.provider.ts \
+  libs/ingestion/adapters/source/circuit-breaker-source-fetcher.adapter.ts \
   libs/ingestion/adapters/persistence/prisma/prisma-source-item.repository.ts \
   libs/ingestion/adapters/persistence/prisma/prisma-source-item-batch-writer.ts \
+  libs/ingestion/features/execute-scan/execute-scan.use-case.ts \
+  libs/ingestion/features/execute-scan/scan-collection-coordinator.ts \
+  libs/ingestion/interfaces/source/source-provider-registry.providers.ts \
+  libs/ingestion/ports/index.ts \
+  libs/ingestion/ports/source-feed-transaction.port.ts \
+  scripts/lib/clean-real-day-collection-report.ts \
   scripts/lib/clean-real-day-provider-acquisition.ts \
+  scripts/lib/clean-real-day-source-providers.ts \
+  scripts/lib/lazy-collection-provider-registry.ts \
+  scripts/lib/production-collection-quality-policy.ts \
+  scripts/lib/provider-collection-failure.ts \
+  scripts/lib/provider-collection-observability.ts \
+  scripts/lib/reader-summary-clean-real-day-collection-cli.ts \
+  scripts/lib/reddit-historical-atomic-projection.ts \
   scripts/lib/reddit-historical-missing-only.ts \
   scripts/lib/reddit-historical-missing-only.postgres.spec.ts \
   scripts/lib/reader-summary-clean-real-day-collection-artifact.ts \
+  scripts/run-reader-summary-clean-real-day-collection.ts \
   ops/reddit-history-candidate/synthetic-operator.py \
+  ops/reddit-history-candidate/fixture-report.json \
   ops/reddit-history-candidate/partial-artifact.sh \
   ops/reddit-history-candidate/terminal-proof.sh; do
   local_hash=$(shasum -a 256 "$path" | cut -d' ' -f1)

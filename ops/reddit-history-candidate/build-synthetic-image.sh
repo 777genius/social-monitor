@@ -10,6 +10,8 @@ mkdir -p "$context/test"
 cp test/tsconfig.jest.json "$context/test/"
 cp -R apps libs scripts prisma "$context/"
 mkdir -p "$context/ops/reddit-history-candidate"
-cp -R ops/reddit-history-candidate/. "$context/ops/reddit-history-candidate/"
+for file in Dockerfile.synthetic synthetic-operator.py partial-artifact.sh terminal-proof.sh fixture-report.json; do
+  cp "ops/reddit-history-candidate/$file" "$context/ops/reddit-history-candidate/$file"
+done
 docker build --pull=false -f "$context/ops/reddit-history-candidate/Dockerfile.synthetic" -t sm-reddit-synthetic:local "$context"
 docker image inspect sm-reddit-synthetic:local --format '{{.Id}}'
