@@ -66,6 +66,8 @@ def main():
         path.symlink_to(captured / 'router.before')
         if run(source, root / 'symlink').returncode == 0:
             raise AssertionError('symlink preimage accepted')
+        subprocess.run([sys.executable, '-B', str(BUILDER.with_name('test-attempt-image-transition.py')),
+                        str(captured)], check=True)
         print('PIN_CASCADE_REGRESSION_PASSED')
 
 

@@ -12,6 +12,10 @@ python3 -B docs/operations/collection-20261229/test-pin-cascade.py PREIMAGE_DIR
 
 The policy regression rejects an unknown execution state in the current-slot
 artifact paths while retaining the existing handling of known provider outages.
+The synthetic transition regression also extracts the captured new-attempt
+admission function: it accepts only the old image before the pin change and
+only the candidate image after it, while preserving the tested historical-mode
+image rules. This does not validate retained historical receipts or a live host.
 The cascade generator computes dependent hashes only; metadata supplied on its
 command line is not verified and is not release authorization.
 
