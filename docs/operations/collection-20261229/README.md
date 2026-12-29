@@ -43,9 +43,12 @@ With the private preimage directory available,
 combines that fixture journal with the exact captured six source preimages,
 an offline candidate with a synthetic image identity and the modeled dependency graph. It exercises 13
 installation cuts and 12 recovery cuts, confirms modeled rejection of mixed
-generations and restores the original bytes each time. It executes only the
-captured stage's pure source verifier, not the native guards or real host
-filesystem. It is not evidence that the real launcher detects an interrupted
+generations and restores the original bytes each time. In addition to the
+captured stage's pure source verifier, it runs the router's extracted shell
+policy-hash check and the physical guard's extracted pin loop for four files;
+the latter uses an in-memory reader and a subset of the guard's pins. It does
+not run the complete native guards or real host filesystem. It is not evidence
+that the real launcher detects an interrupted
 update or that automatic production recovery exists.
 
 Production use requires a separately reviewed release procedure. At minimum it
