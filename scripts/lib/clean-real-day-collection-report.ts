@@ -59,6 +59,8 @@ export type CleanRealDayCollectionReport = {
     readonly attemptCount: number;
     readonly retryStopReason?: "duplicate_plan";
     readonly status: "succeeded" | "failed" | "skipped";
+    /** Outcome or lease custody could not be established; no retry in this run. */
+    readonly executionState?: "unknown";
     readonly fetched: number;
     readonly inserted: number;
     readonly projected: number;

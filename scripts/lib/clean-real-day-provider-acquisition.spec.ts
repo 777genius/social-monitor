@@ -23,6 +23,59 @@ import {
 } from "../run-reader-summary-clean-real-day-collection";
 
 describe("clean real-day provider acquisition", () => {
+  it.each([false, true])("honors non-retryable unknown failures with readiness=%s", async (waitForXReadiness) => {
+    jest.useFakeTimers();
+    try {
+      const x = target("x-twitter"), healthy = target("hacker-news");
+      const collectLive = jest.fn(async (item: typeof x) => item === x
+        ? { ...liveScan(item, 0), status: "failed" as const, nonRetryable: true as const,
+            observability: unavailableProviderCollectionObservation({ targetItemCount: 10,
+              status: "failed", failureKind: "unknown", targetWindowEndedAt: new Date() }) }
+        : liveScan(item, 10));
+      const pending = runCleanRealDayProviderAcquisitionPlan({ targets: [x, healthy], closedRequestedUtcDay: false,
+        collectLive, collectDurableSnapshot: jest.fn(), waitForXReadiness, scheduledXRetryDeadline: Number.MAX_SAFE_INTEGER });
+      await jest.runAllTimersAsync();
+      const scans = await pending;
+      expect(collectLive.mock.calls.filter(([item]) => item === x)).toHaveLength(1);
+      expect(scans[0]).toMatchObject({ status: "failed", attemptCount: 1, observability: { failureKind: "unknown" } });
+      expect(scans[0]).not.toHaveProperty("nonRetryable");
+      expect(scans[1]).toMatchObject({ status: "succeeded" });
+    } finally { jest.useRealTimers(); }
+  });
+
+  it("does not schedule an earlier X cooldown after a later non-retryable failure", async () => {
+    const x = target("x-twitter");
+    const collectLive = jest.fn()
+      .mockResolvedValueOnce({ ...liveScan(x, 1), status: "failed", deferredXRetryAt: Date.now() - 6_000 })
+      .mockResolvedValueOnce({ ...liveScan(x, 0), status: "failed", nonRetryable: true,
+        observability: unavailableProviderCollectionObservation({ targetItemCount: 10, status: "failed",
+          failureKind: "unknown", targetWindowEndedAt: new Date() }) });
+    const scans = await runCleanRealDayProviderAcquisitionPlan({ targets: [x], closedRequestedUtcDay: false,
+      collectLive, collectDurableSnapshot: jest.fn(), waitForXReadiness: false, scheduledXRetryDeadline: Date.now() + 60_000 });
+    expect(collectLive).toHaveBeenCalledTimes(2);
+    expect(scans[0]).toMatchObject({ status: "failed", attemptCount: 2 });
+    expect(scans[0]).not.toHaveProperty("nonRetryable");
+    expect(scans[0]).not.toHaveProperty("deferredXRetryAt");
+  });
+
+  it.each(["auth_failed", "invalid_query"] as const)(
+    "does not immediately retry terminal provider failure %s",
+    async (failureKind) => {
+      const failed = target("x-twitter"), healthy = target("hacker-news");
+      const collectLive = jest.fn(async (item: typeof failed) => item === failed
+        ? { ...liveScan(item, 0), status: "failed" as const,
+            observability: unavailableProviderCollectionObservation({ targetItemCount: 10,
+              status: "failed", failureKind, targetWindowEndedAt: new Date() }) }
+        : liveScan(item, 10));
+      const scans = await runCleanRealDayProviderAcquisitionPlan({ targets: [failed, healthy],
+        closedRequestedUtcDay: false, collectLive, collectDurableSnapshot: jest.fn(), waitForXReadiness: false });
+      expect(collectLive.mock.calls.filter(([item]) => item === failed)).toHaveLength(1);
+      expect(collectLive.mock.calls.some(([item]) => item === healthy)).toBe(true);
+      expect(scans[0]).toMatchObject({ status: "failed", attemptCount: 1, observability: { failureKind } });
+      expect(scans[1]).toMatchObject({ status: "succeeded" });
+    },
+  );
+
   it("retries only a scheduled X rate limit with a reset inside the deadline", async () => {
     const x = target("x-twitter");
     const rateLimited = {
