@@ -1,3 +1,4 @@
+import { CollectionFetchDeadline } from './collection-fetch-deadline';
 import { buildProviderRegistry, xCollectorConfigured } from "./clean-real-day-source-providers";
 import { collectionProviderFailureKind, collectionProviderFailureRetryable } from "./provider-collection-failure";
 import { ArticleContentSourceItemEnrichmentAdapter } from "@social-monitor/ingestion/adapters/enrichment/article-content-source-item-enrichment.adapter";
@@ -212,6 +213,7 @@ export const executeCleanRealDayProviderAcquisition = async (params: {
   readonly scheduledXRetryDeadline?: number;
   readonly scanExecution?: CollectionScanExecution;
   readonly xMissingOnly?: boolean;
+  readonly sourceFetchDeadlineMs?: number;
 }): Promise<CleanRealDayCollectionReport["scans"]> => {
   const closedRequestedUtcDay = requestedUtcDayIsClosed(
     params.runStartedAt,
@@ -238,6 +240,7 @@ export const executeCleanRealDayProviderAcquisition = async (params: {
           includeGitHub: !closedRequestedUtcDay,
           scanExecution: params.scanExecution,
           xMissingOnly: params.xMissingOnly,
+          sourceFetchDeadlineMs: closedRequestedUtcDay ? undefined : (params.sourceFetchDeadlineMs ?? 300_000),
         });
 
   return runCleanRealDayProviderAcquisitionPlan({
@@ -342,6 +345,7 @@ export const buildLiveRuntime = (params: {
   readonly includeGitHub: boolean;
   readonly scanExecution?: CollectionScanExecution;
   readonly xMissingOnly?: boolean;
+  readonly sourceFetchDeadlineMs?: number;
 }): {
   readonly executeScan: ExecuteScanUseCase;
   readonly scanExecution: CollectionScanExecution;
@@ -356,15 +360,17 @@ export const buildLiveRuntime = (params: {
     ...baseScanExecution,
     scanCursors: { findBySourceBinding: async () => null, save: async () => {} },
   } : baseScanExecution;
+  const registryFetcher = new RegistrySourceFetcherAdapter(
+    buildProviderRegistry(clock, params.includeGitHub),
+    new CleanRealDaySourceConfigReader(params.targets, clock),
+    new SocialResearchSourceQueryPlannerAdapter(),
+  );
   const fetcher = new CircuitBreakerSourceFetcherAdapter(
-      new RegistrySourceFetcherAdapter(
-        buildProviderRegistry(clock, params.includeGitHub),
-        new CleanRealDaySourceConfigReader(params.targets, clock),
-        new SocialResearchSourceQueryPlannerAdapter(),
-      ),
-      clock,
-      { failureThreshold: 3, cooldownSeconds: 60 },
-    );
+    params.sourceFetchDeadlineMs === undefined ? registryFetcher :
+      new CollectionFetchDeadline(registryFetcher, params.sourceFetchDeadlineMs),
+    clock,
+    { failureThreshold: 3, cooldownSeconds: 60 },
+  );
   const missingOnlyFetcher = params.xMissingOnly ? new XMissingOnlyFetcher(
     fetcher, params.targets, (scope, candidates) => readExistingXIdentities(params.connection, scope, candidates),
   ) : undefined;

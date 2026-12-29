@@ -83,7 +83,7 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
   try {
     pending = executeCleanRealDayProviderAcquisition({ targets: [target(x), target(hn)], connection,
       durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader, requestedUtcDay: day,
-      targetWindowEndedAt: end, runStartedAt: now, waitForXReadiness: false });
+      targetWindowEndedAt: end, runStartedAt: now, waitForXReadiness: false, sourceFetchDeadlineMs: 2000 });
     void pending.catch(() => undefined);
     const deadline = Date.now() + 2000;
     let persisted = false;
@@ -96,9 +96,12 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
       await new Promise<void>((resolve) => setTimeout(resolve, 50));
     }
     const requestsWhileHeld = requests, cancellationsWhileHeld = cancelled;
+    const scans = await pending;
+    const cancellationDeadline = Date.now() + 1000;
+    while (cancelled === 0 && Date.now() < cancellationDeadline) await new Promise<void>((resolve) => setTimeout(resolve, 25));
+    expect(cancelled).toBeGreaterThan(0);
     for (const client of clients) client.close();
     server.forceShutdown(); shutdown = true;
-    const scans = await pending;
     const after = await admin.query<{ source: boolean; feed: boolean; cursor: boolean }>(
       'SELECT EXISTS(SELECT 1 FROM source_items WHERE source_binding_id=$1) AS source, '
       + 'EXISTS(SELECT 1 FROM feed_items WHERE source_binding_id=$1) AS feed, '
@@ -163,6 +166,31 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
       await blocker.query('ROLLBACK'); await blocker.end();
       if (second) await second.catch(() => undefined);
     }
+    // A provider that resolves after its deadline must never resume ingestion.
+    let releaseLate!: (value: Awaited<ReturnType<RegistrySourceFetcherAdapter['fetch']>>) => void;
+    let observedLateStart!: () => void;
+    const lateStarted = new Promise<void>((resolve) => { observedLateStart = resolve; });
+    jest.spyOn(RegistrySourceFetcherAdapter.prototype, 'fetch').mockImplementation((command) => {
+      observedLateStart();
+      return new Promise((resolve, reject) => {
+        releaseLate = resolve;
+        command.signal?.addEventListener('abort', () => reject(new Error('Synthetic cancellation')), { once: true });
+      });
+    });
+    const lateRun = executeCleanRealDayProviderAcquisition({ targets: [redditTargetForDeadline(reddit, target(hn))], connection,
+      durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader, requestedUtcDay: day,
+      targetWindowEndedAt: end, runStartedAt: new Date(), waitForXReadiness: false, sourceFetchDeadlineMs: 100 });
+    await lateStarted;
+    const lateResult = await lateRun;
+    expect(lateResult[0]).toMatchObject({ status: 'failed', attemptCount: 1,
+      observability: { failureKind: 'unavailable' } });
+    releaseLate({ items: [{ externalId: 'synthetic-too-late', canonicalUrl: 'https://example.test/too-late',
+      title: 'Synthetic', body: 'Synthetic', publishedAt: now }], nextCursor: 'must-not-commit', warnings: [] });
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    const afterDeadline = await admin.query<{ source: boolean; cursor: boolean }>(
+      "SELECT EXISTS(SELECT 1 FROM source_items WHERE source_binding_id=$1 AND provider_item_id='synthetic-too-late') AS source, "
+      + "EXISTS(SELECT 1 FROM cursor_checkpoints WHERE source_binding_id=$1 AND cursor_payload->>'cursor'='must-not-commit') AS cursor", [reddit.binding]);
+    expect(afterDeadline.rows[0]).toEqual({ source: false, cursor: false });
   } finally {
     for (const client of clients) client.close();
     if (!shutdown) server.forceShutdown();
@@ -174,3 +202,9 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
     jest.restoreAllMocks();
   }
 }, 20_000);
+
+function redditTargetForDeadline(
+  source: { binding: string; policy: string }, original: CleanRealDaySourceBindingTarget,
+): CleanRealDaySourceBindingTarget {
+  return { ...original, providerKey: 'reddit', sourceBindingId: source.binding, scanPolicyId: source.policy };
+}
