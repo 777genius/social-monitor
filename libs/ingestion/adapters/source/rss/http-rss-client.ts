@@ -18,9 +18,10 @@ export class HttpRssClient implements RssClientPort {
 
     const response = await this.get({
       url: validated.url.toString(), timeoutMs: this.timeoutMs,
-      maxBytes: 5 * 1024 * 1024, headers: requestHeaders(options),
+      maxBytes: 5 * 1024 * 1024, headers: requestHeaders(options), signal: options.signal,
     });
 
+    options.signal?.throwIfAborted();
     const etag = response.headers.get('etag') ?? options.etag;
     const lastModified = response.headers.get('last-modified') ?? options.lastModified;
 

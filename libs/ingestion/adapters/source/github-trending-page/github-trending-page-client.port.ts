@@ -2,6 +2,7 @@ import type { GitHubTrendingPageWindow } from '../../../domain';
 
 export type GitHubTrendingPageQuery = {
   readonly window: GitHubTrendingPageWindow;
+  readonly signal?: AbortSignal;
   readonly language?: string;
   readonly spokenLanguage?: string;
   readonly limit: number;
