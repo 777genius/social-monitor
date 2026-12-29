@@ -185,6 +185,12 @@ The real Prisma/PostgreSQL conflict path still requires verification. This does 
 shared feed/canonical rows, a saturated pool, the native lock or a hung final
 report. Do not enable it until the real concurrent write paths and process and
 credential fencing have been verified on a disposable stack.
+The main-branch integration also preserves the initialization and unknown-outcome
+checks. A recorded failure with a retained admission is marked internally as
+not eligible for immediate or readiness retry: a second attempt cannot acquire
+that source until separately verified recovery. The local gRPC deadline test
+checks that a healthy source persists after one X attempt. This does not prove
+recovery of the retained admission or isolate a stuck process.
 The private PostgreSQL E2E now includes a real Prisma acquisition with a held
 shared feed row: it requires a database lock timeout, no feed or cursor for
 the failed source, retained admission, and successful persistence by a third

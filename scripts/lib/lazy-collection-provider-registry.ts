@@ -33,7 +33,15 @@ export class LazyCollectionProviderRegistry implements SourceProviderRegistryPor
   async listCapabilityProfiles(): Promise<readonly ReturnType<SourceProviderPort['capabilityProfile']>[]> {
     const profiles: ReturnType<SourceProviderPort['capabilityProfile']>[] = [];
     for (const key of this.factories.keys()) {
-      const provider = await this.getProvider(key);
+      let provider: SourceProviderPort | null;
+      try {
+        provider = await this.getProvider(key);
+      } catch (error) {
+        // A failed constructor has no capability profile. Readiness remains
+        // available so callers can show that source as unavailable.
+        if (error instanceof SourceFetchError) continue;
+        throw error;
+      }
       if (provider !== null) profiles.push(provider.capabilityProfile());
     }
     return profiles;

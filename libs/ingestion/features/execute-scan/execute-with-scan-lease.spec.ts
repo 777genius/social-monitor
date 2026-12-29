@@ -1,4 +1,4 @@
-import { err, ok, tenantId, workspaceId } from '@social-monitor/shared-kernel';
+import { DomainError, err, ok, tenantId, workspaceId } from '@social-monitor/shared-kernel';
 
 import type { ScanLease, ScanLeasePort } from '../../ports';
 import { executeWithScanLease } from './execute-with-scan-lease';
@@ -16,6 +16,18 @@ describe('executeWithScanLease durable source admission', () => {
     const leases: ScanLeasePort = { acquire: async () => null, release };
     const result = await executeWithScanLease(async () => err(new Error('synthetic failure')), leases, guarded);
     expect(result.ok).toBe(false);
+    expect(release).not.toHaveBeenCalled();
+  });
+
+  it('reports a retained admission without losing the recorded failure', async () => {
+    const release = jest.fn(async () => {});
+    const leases: ScanLeasePort = { acquire: async () => null, release };
+    const failure = new DomainError('external.dependency_unavailable', 'synthetic', {
+      reason: 'scan_failure_recorded', failureMetadata: { providerKey: 'x-twitter', retryable: true },
+    });
+    const result = await executeWithScanLease(async () => err(failure), leases, guarded);
+    expect(result).toMatchObject({ ok: false, error: { code: failure.code, message: failure.message,
+      details: { ...failure.details, sourceAdmissionRetained: true } } });
     expect(release).not.toHaveBeenCalled();
   });
 

@@ -1,5 +1,5 @@
 import { buildProviderRegistry, xCollectorConfigured } from "./clean-real-day-source-providers";
-import { collectionProviderFailureKind } from "./provider-collection-failure";
+import { collectionProviderFailureKind, collectionProviderFailureRetryable } from "./provider-collection-failure";
 import { ArticleContentSourceItemEnrichmentAdapter } from "@social-monitor/ingestion/adapters/enrichment/article-content-source-item-enrichment.adapter";
 import { HttpReadabilityArticleContentExtractor } from "@social-monitor/ingestion/adapters/enrichment/http-readability-article-content-extractor";
 import { ConversationUnitProjectionAdapter } from "@social-monitor/conversation/adapters/ingestion/conversation-unit-projection.adapter";
@@ -25,6 +25,7 @@ import { InMemoryMetricsRecorder } from "@social-monitor/platform-metrics";
 import { runWithTenantDatabaseAccess } from "@social-monitor/platform-persistence";
 import {
   CryptoIdGenerator,
+  DomainError,
   SystemClock,
   tenantId,
   workspaceId,
@@ -81,7 +82,7 @@ export type CleanRealDaySourceBindingTarget = {
 type ProviderScanResult = Omit<
   CleanRealDayCollectionReport["scans"][number],
   "attemptCount"
-> & { readonly deferredXRetryAt?: number };
+> & { readonly deferredXRetryAt?: number; readonly nonRetryable?: true };
 
 type FeedProjectionClient = ConstructorParameters<
   typeof PrismaFeedProjectionAdapter
@@ -113,11 +114,24 @@ type AcquisitionPlanParams = {
   readonly singleAttempt?: boolean;
   /** Experimental: callers must separately establish write and process isolation. */
   readonly parallelInitialSources?: boolean;
+  readonly failureReferenceAt?: Date;
 };
 
 export const runCleanRealDayProviderAcquisitionPlan = async (
   params: AcquisitionPlanParams,
 ): Promise<CleanRealDayCollectionReport["scans"]> => {
+  const readiness = xCollectionReadinessRetryPolicy(
+    !params.singleAttempt && params.waitForXReadiness,
+  );
+  const collectTarget = async (target: CleanRealDaySourceBindingTarget): Promise<ProviderScanResult> => {
+    const durable = shouldReuseDurableSnapshot(target, params.closedRequestedUtcDay);
+    try {
+      return await (durable ? params.collectDurableSnapshot(target) : params.collectLive(target));
+    } catch {
+      return unknownExecution(target, durable ? "durable_snapshot_reuse" : "live_collection",
+        params.failureReferenceAt ?? new Date());
+    }
+  };
   const outcomes = await runTargetedProviderCollection({
     targets: params.targets,
     initialConcurrency: params.parallelInitialSources ? 2 : 1,
@@ -126,24 +140,22 @@ export const runCleanRealDayProviderAcquisitionPlan = async (
       JSON.stringify(['provider', target.providerKey]),
     ],
     retryBudget: params.singleAttempt ? 0 : 2,
-    collect: (target) =>
-      shouldReuseDurableSnapshot(target, params.closedRequestedUtcDay)
-        ? params.collectDurableSnapshot(target)
-        : params.collectLive(target),
+    collect: collectTarget,
     retryDisposition: (result) =>
-      result.acquisitionMode === "durable_snapshot_reuse" ||
+      result.executionState === "unknown" || result.nonRetryable === true || result.acquisitionMode === "durable_snapshot_reuse" ||
       providerMeetsProductionBlockingPolicy(result) ||
       (result.status === "failed" &&
         (result.observability.failureKind === "auth_failed" ||
           result.observability.failureKind === "invalid_query"))
         ? "none"
         : result.observability.slo.retryDisposition,
-    selectPreferredResult: selectPreferredProviderScanResult,
+    selectPreferredResult: (current, candidate) =>
+      candidate.executionState === "unknown" ? candidate :
+        current.executionState === "unknown" ? current : selectPreferredProviderScanResult(current, candidate),
     retryPlanKey: ({ target }) => successfulXCollectionRetryPlanKey(target),
     stopDuplicatePlanRetry: shouldStopSuccessfulDuplicateXRetry,
-    readinessRetry: xCollectionReadinessRetryPolicy(
-      !params.singleAttempt && params.waitForXReadiness,
-    ),
+    readinessRetry: readiness === undefined ? undefined : { ...readiness,
+      shouldRetry: (target, result) => result.executionState !== "unknown" && result.nonRetryable !== true && readiness.shouldRetry(target, result) },
   });
 
   let scheduledRetryUsed = false;
@@ -153,7 +165,8 @@ export const runCleanRealDayProviderAcquisitionPlan = async (
     let attemptCount = outcome.attempts.length;
     const latestAttempt = outcome.attempts[outcome.attempts.length - 1];
     const deferredXRetryAt = latestAttempt?.deferredXRetryAt ?? result.deferredXRetryAt;
-    if (!scheduledRetryUsed && !params.singleAttempt &&
+    if (!scheduledRetryUsed && !params.singleAttempt && result.executionState !== "unknown" && latestAttempt?.executionState !== "unknown" &&
+        latestAttempt?.nonRetryable !== true &&
         attemptCount < 3 &&
         outcome.target.providerKey === "x-twitter" &&
         latestAttempt?.status === "failed" && deferredXRetryAt !== undefined &&
@@ -161,16 +174,17 @@ export const runCleanRealDayProviderAcquisitionPlan = async (
       const retried = await retryScheduledXOnce({
         resetAt: deferredXRetryAt,
         deadlineAt: params.scheduledXRetryDeadline,
-        collect: () => params.collectLive(outcome.target),
+        collect: () => collectTarget(outcome.target),
       });
       if (retried !== undefined) {
         scheduledRetryUsed = true;
         attemptCount += 1;
-        result = selectPreferredProviderScanResult(result, retried);
+        result = retried.executionState === "unknown" ? retried : selectPreferredProviderScanResult(result, retried);
       }
     }
     const reportResult = { ...result };
     delete reportResult.deferredXRetryAt;
+    delete reportResult.nonRetryable;
     scans.push({
       ...reportResult,
       attemptCount,
@@ -178,6 +192,16 @@ export const runCleanRealDayProviderAcquisitionPlan = async (
     });
   }
   return scans;
+};
+
+const unknownExecution = (target: CleanRealDaySourceBindingTarget,
+  acquisitionMode: ProviderScanResult["acquisitionMode"], targetWindowEndedAt: Date): ProviderScanResult => {
+  const observation = unavailableProviderCollectionObservation({ targetItemCount: configuredProviderCollectionTargetItemCount(target.config),
+    status: "failed", acquisitionMode, failureKind: "unknown", targetWindowEndedAt });
+  return { providerKey: target.providerKey, bindingFingerprint: fingerprint(target.sourceBindingId), acquisitionMode,
+    status: "failed", executionState: "unknown", fetched: 0, inserted: 0, projected: 0, skippedDuplicates: 0,
+    warningCount: 0, failureFingerprint: fingerprint("execution_outcome_unknown"),
+    observability: observation };
 };
 
 export const executeCleanRealDayProviderAcquisition = async (params: {
@@ -227,6 +251,7 @@ export const executeCleanRealDayProviderAcquisition = async (params: {
     closedRequestedUtcDay,
     waitForXReadiness: params.waitForXReadiness,
     scheduledXRetryDeadline: params.scheduledXRetryDeadline,
+    failureReferenceAt: freshnessReferenceAt,
     singleAttempt: params.xMissingOnly,
     parallelInitialSources: params.parallelInitialSources,
     collectLive: (target) => {
@@ -474,6 +499,11 @@ const executeLiveTargetScan = async (
   const existingCount = missingOnlyFetcher?.skippedByScan.get(scanJobId) ?? 0;
   missingOnlyFetcher?.skippedByScan.delete(scanJobId);
   if (!result.ok) {
+    // Only a recorded failure establishes that outcome handling completed.
+    // In particular, lease-release or reporting failures may follow writes.
+    if (!(result.error instanceof DomainError) || result.error.details.reason !== "scan_failure_recorded") {
+      return unknownExecution(target, "live_collection", targetWindowEndedAt);
+    }
     const failureKind = collectionProviderFailureKind(result.error, target.providerKey);
     const rateLimited = failureKind === "rate_limited";
     const deferredXRetryAt = target.providerKey === "x-twitter"
@@ -489,6 +519,8 @@ const executeLiveTargetScan = async (
       projected: 0,
       skippedDuplicates: 0,
       warningCount: 0,
+      ...(result.error.details.sourceAdmissionRetained === true ||
+        collectionProviderFailureRetryable(result.error, target.providerKey) === false ? { nonRetryable: true as const } : {}),
       ...(deferredXRetryAt === undefined ? {} : { deferredXRetryAt }),
       observability: unavailableProviderCollectionObservation({
         targetItemCount: configuredProviderCollectionTargetItemCount(

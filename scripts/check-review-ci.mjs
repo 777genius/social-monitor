@@ -287,6 +287,14 @@ if (packageJson.scripts?.["check:telegram-channel-native"] !== telegramNativeCom
 if (!(packageJson.scripts?.["check:code-quality"] ?? "").split(" && ").includes("npm run check:collection-outage-lifecycle")) {
   violations.push("package.json: run collection outage isolation in the quality gate");
 }
+const providerInitializationCommand = 'node scripts/run-with-timeout.mjs --timeout-ms 90000 --clean-env --node-options "--max-old-space-size=1024 --experimental-vm-modules" -- jest --config jest.config.ts --runInBand --runTestsByPath test/e2e/support/provider-initialization-test-env.spec.ts scripts/lib/clean-real-day-provider-initialization.spec.ts scripts/lib/clean-real-day-unknown-execution.spec.ts scripts/lib/provider-collection-observability.spec.ts libs/ingestion/interfaces/source/source-provider-registry.providers.spec.ts libs/ingestion/adapters/source/circuit-breaker-source-fetcher.adapter.spec.ts && ' +
+  'node scripts/run-with-timeout.mjs --timeout-ms 90000 --clean-env --node-options "--max-old-space-size=1024 --experimental-vm-modules" -- jest --config test/jest-e2e.config.ts --runInBand --runTestsByPath test/e2e/provider-initialization-isolation.e2e-spec.ts test/e2e/provider-nest-reddit-isolation.e2e-spec.ts test/e2e/provider-circuit-isolation.e2e-spec.ts';
+if (packageJson.scripts?.["check:provider-initialization-isolation"] !== providerInitializationCommand) {
+  violations.push("package.json: retain provider initialization unit and E2E checks");
+}
+if (!(packageJson.scripts?.["check:code-quality"] ?? "").split(" && ").includes("npm run check:provider-initialization-isolation")) {
+  violations.push("package.json: run provider initialization isolation in the quality gate");
+}
 if (lifecycleUsesRunner || preservedLifecycleSerial !== undefined) {
   const typedCheck = "tsc --project ops/ci/tsconfig.production-lifecycle.json && " +
     "node --experimental-strip-types --test --test-name-pattern='actual registry' ops/ci/production-lifecycle-runner.test.mts && " +
@@ -300,7 +308,7 @@ if (lifecycleUsesRunner || preservedLifecycleSerial !== undefined) {
         "node --experimental-strip-types --test ops/ci/production-lifecycle-runner.test.mts && " +
         "SOURCE_CONTAINMENT_CGROUP_TEST=1 node --experimental-strip-types --test ops/deploy/provider-isolation/run-contained-test.test.mts" ||
       packageJson.scripts?.["check:code-quality"] !==
-        "node scripts/check-code-quality.mjs && npm run check:production-lifecycle-runner && npm run check:telegram-channel-native && npm run check:collection-outage-lifecycle") {
+        "node scripts/check-code-quality.mjs && npm run check:production-lifecycle-runner && npm run check:telegram-channel-native && npm run check:collection-outage-lifecycle && npm run check:provider-initialization-isolation") {
     violations.push("package.json: typed lifecycle must retain all 29 serial commands and run portable registry checks plus mandatory native containment and Telegram native checks, including the collection outage lifecycle");
   }
 }
