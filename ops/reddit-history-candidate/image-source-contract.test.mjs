@@ -47,5 +47,6 @@ test('sandbox overlay includes the historical recovery runtime and its execution
   assert.ok(runner.includes('  ops/reddit-history-candidate/render-preclaim-candidate.py \\\n'));
   const operator = readFileSync('ops/reddit-history-candidate/synthetic-operator.py', 'utf8');
   assert.ok(operator.includes('renderer.prepare_reddit_cleanup(source)'));
+  assert.ok(operator.includes("'--testNamePattern', '^persists a new fixture item through the insert-only repository and feed projection$'"));
   assert.ok(!operator.includes('cleanup.replace(old,'));
 });

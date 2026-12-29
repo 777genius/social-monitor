@@ -140,3 +140,11 @@ and confirms a later failed projection rolls back its receipt event. This also
 passed locally using SCRAM authentication and a randomly generated fixture
 password. The implementation still has no production receipt installation,
 attempt binding, host verification or release qualification.
+
+The sandbox operator now selects only the fixture collector test that produces
+its report. Running the entire suite as the fixture collector also attempted
+role-management tests, even though that collector role has no CREATEROLE
+privilege. The selected test passed with a separate non-superuser,
+non-CREATEROLE login and SCRAM on disposable PostgreSQL 17. This narrows the
+operator fixture to its intended test and does not substitute for the separate
+full PostgreSQL suite or for running the actual production operator.
