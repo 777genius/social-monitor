@@ -71,7 +71,7 @@ export class HttpRedditClient implements RedditClientPort, RedditPostsByIdsClien
       },
     );
 
-    return this.fetchListing(url, request.accessToken, request.userAgent);
+    return this.fetchListing(url, request.accessToken, request.userAgent, request.signal);
   }
 
   async searchPosts(
@@ -87,7 +87,7 @@ export class HttpRedditClient implements RedditClientPort, RedditPostsByIdsClien
       raw_json: '1',
     });
 
-    return this.fetchListing(url, request.accessToken, request.userAgent);
+    return this.fetchListing(url, request.accessToken, request.userAgent, request.signal);
   }
 
   async listPostComments(
@@ -106,6 +106,7 @@ export class HttpRedditClient implements RedditClientPort, RedditPostsByIdsClien
       url,
       request.accessToken,
       request.userAgent,
+      request.signal,
     );
     const commentListing = response.value[1];
 
@@ -119,11 +120,13 @@ export class HttpRedditClient implements RedditClientPort, RedditPostsByIdsClien
     url: URL,
     accessToken: string,
     userAgent: string | undefined,
+    signal?: AbortSignal,
   ): Promise<RedditListingPage> {
     const response = await this.fetchJson<RedditApiListingResponse>(
       url,
       accessToken,
       userAgent,
+      signal,
     );
     const posts = (response.value.data?.children ?? []).flatMap((child) =>
       normalizePost(child.data),
@@ -140,6 +143,7 @@ export class HttpRedditClient implements RedditClientPort, RedditPostsByIdsClien
     url: URL,
     accessToken: string,
     userAgent: string | undefined,
+    signal?: AbortSignal,
   ): Promise<{
     readonly value: TValue;
     readonly rateLimit: RedditRateLimitBudget;
@@ -150,7 +154,8 @@ export class HttpRedditClient implements RedditClientPort, RedditPostsByIdsClien
         accept: 'application/json',
         'user-agent': userAgent ?? 'social-monitor-mvp/0.1',
       },
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal: signal === undefined ? AbortSignal.timeout(this.timeoutMs) :
+        AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]),
     });
 
     if (!response.ok) {

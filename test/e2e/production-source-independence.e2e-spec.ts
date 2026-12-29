@@ -128,11 +128,12 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
     const blocker = new Client({ connectionString: url });
     await blocker.connect();
     let second: ReturnType<typeof executeCleanRealDayProviderAcquisition> | undefined;
+    const registrySpy = jest.spyOn(RegistrySourceFetcherAdapter.prototype, 'fetch');
     try {
       await blocker.query('BEGIN');
       const locked = await blocker.query('SELECT id FROM feed_items WHERE source_binding_id=$1 FOR UPDATE', [hn.binding]);
       expect(locked.rowCount).toBe(1);
-      jest.spyOn(RegistrySourceFetcherAdapter.prototype, 'fetch').mockImplementation(async (command) => {
+      registrySpy.mockImplementation(async (command) => {
         const isHn = command.sourceBindingId === hn.binding;
         if (!isHn && command.sourceBindingId !== reddit.binding) throw new Error('Unexpected source');
         return { items: [{ externalId: isHn ? 'synthetic-hn' : 'synthetic-reddit',
@@ -165,27 +166,35 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
     } finally {
       await blocker.query('ROLLBACK'); await blocker.end();
       if (second) await second.catch(() => undefined);
+      registrySpy.mockRestore();
     }
     // A provider that resolves after its deadline must never resume ingestion.
-    let releaseLate!: (value: Awaited<ReturnType<RegistrySourceFetcherAdapter['fetch']>>) => void;
+    let releaseLate!: (value: Response) => void;
     let observedLateStart!: () => void;
+    let httpSignal: AbortSignal | undefined;
     const lateStarted = new Promise<void>((resolve) => { observedLateStart = resolve; });
-    jest.spyOn(RegistrySourceFetcherAdapter.prototype, 'fetch').mockImplementation((command) => {
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const address = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (!address.startsWith('https://oauth.reddit.com/search?')) throw new Error('Unexpected fixture HTTP');
+      httpSignal = init?.signal ?? undefined;
       observedLateStart();
-      return new Promise((resolve, reject) => {
+      return new Promise<Response>((resolve, reject) => {
         releaseLate = resolve;
-        command.signal?.addEventListener('abort', () => reject(new Error('Synthetic cancellation')), { once: true });
+        httpSignal?.addEventListener('abort', () => reject(new Error('Synthetic cancellation')), { once: true });
       });
     });
-    const lateRun = executeCleanRealDayProviderAcquisition({ targets: [redditTargetForDeadline(reddit, target(hn))], connection,
+    const deadlineTarget = { ...redditTargetForDeadline(reddit, target(hn)),
+      config: { mode: 'search', limit: 1, accessToken: 'fixture' } };
+    const lateRun = executeCleanRealDayProviderAcquisition({ targets: [deadlineTarget], connection,
       durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader, requestedUtcDay: day,
       targetWindowEndedAt: end, runStartedAt: new Date(), waitForXReadiness: false, sourceFetchDeadlineMs: 100 });
     await lateStarted;
     const lateResult = await lateRun;
     expect(lateResult[0]).toMatchObject({ status: 'failed', attemptCount: 1,
       observability: { failureKind: 'unavailable' } });
-    releaseLate({ items: [{ externalId: 'synthetic-too-late', canonicalUrl: 'https://example.test/too-late',
-      title: 'Synthetic', body: 'Synthetic', publishedAt: now }], nextCursor: 'must-not-commit', warnings: [] });
+    expect(httpSignal?.aborted).toBe(true);
+    releaseLate(new Response(JSON.stringify({ data: { children: [{ data: { id: 'synthetic-too-late',
+      title: 'Synthetic', created_utc: Math.floor(now.getTime() / 1000) } }] } }), { status: 200 }));
     await new Promise<void>((resolve) => setTimeout(resolve, 50));
     const afterDeadline = await admin.query<{ source: boolean; cursor: boolean }>(
       "SELECT EXISTS(SELECT 1 FROM source_items WHERE source_binding_id=$1 AND provider_item_id='synthetic-too-late') AS source, "

@@ -96,11 +96,13 @@ export class RedditSourceProvider implements SourceProviderPort {
     plan: SourceProviderScanPlan,
     context: SourceProviderScanContext,
   ): Promise<SourceProviderScanResult> {
+    context.signal?.throwIfAborted();
     const accessToken = await resolveRedditAccessToken({
       context,
       tokenProvider: this.tokenProvider,
       refreshTokenProvider: this.refreshTokenProvider,
     });
+    context.signal?.throwIfAborted();
     const userAgent = readOptionalString(context.config?.userAgent);
     const minScore = readOptionalNonNegativeInteger(
       context.config?.minScore,
@@ -132,6 +134,7 @@ export class RedditSourceProvider implements SourceProviderPort {
       return collectRedditScanPasses(this.client, {
         accessToken,
         userAgent,
+        signal: context.signal,
         plan,
         passes: scanPasses,
         fallbackMinScore: minScore,
@@ -154,6 +157,7 @@ export class RedditSourceProvider implements SourceProviderPort {
         ? await this.client.listSubredditPosts({
             accessToken,
             userAgent,
+            signal: context.signal,
             ...listingQuery,
             ...(listingQuery.listing === "top"
               ? { topTime: readTopTime(context.config?.topTime) }
@@ -164,16 +168,19 @@ export class RedditSourceProvider implements SourceProviderPort {
         : await this.client.searchPosts({
             accessToken,
             userAgent,
+            signal: context.signal,
             query: plan.query.query,
             sort: readOptionalSearchSort(context.config?.searchSort),
             time: readOptionalSearchTime(context.config?.searchTime),
             limit: plan.maxItems,
             after: plan.cursor,
           });
+    context.signal?.throwIfAborted();
     const normalized = await normalizeRedditPostsWithOptionalComments({
       client: this.client,
       accessToken,
       userAgent,
+      signal: context.signal,
       posts: page.posts,
       minScore,
       includeComments,
@@ -184,6 +191,7 @@ export class RedditSourceProvider implements SourceProviderPort {
       sourceQueryLane: sourceQueryLaneForPlan(plan),
     });
 
+    context.signal?.throwIfAborted();
     return {
       items: rankSourceItems(normalized.items, rankingPlan),
       conversationUnits: normalized.conversationUnits,

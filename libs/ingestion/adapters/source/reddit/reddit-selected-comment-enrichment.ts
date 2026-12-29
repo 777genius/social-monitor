@@ -88,6 +88,7 @@ export const withMergedRedditCommentExpansion = (
 export const fetchSelectedRedditCandidateComments = async (params: {
   readonly client: RedditClientPort;
   readonly accessToken: string;
+  readonly signal?: AbortSignal;
   readonly userAgent: string | undefined;
   readonly candidates: readonly RedditScanCandidate[];
 }): Promise<RedditConversationExpansionResult> => {
@@ -98,6 +99,7 @@ export const fetchSelectedRedditCandidateComments = async (params: {
   const warnings: string[] = [];
 
   for (const candidate of params.candidates) {
+    params.signal?.throwIfAborted();
     const expansion = candidate.commentExpansion;
     if (expansion === undefined) {
       continue;
@@ -107,6 +109,7 @@ export const fetchSelectedRedditCandidateComments = async (params: {
     try {
       comments = await params.client.listPostComments({
         accessToken: params.accessToken,
+        signal: params.signal,
         userAgent: params.userAgent,
         postId: candidate.post.id,
         subreddit: candidate.post.subreddit,
@@ -115,6 +118,7 @@ export const fetchSelectedRedditCandidateComments = async (params: {
         sort: expansion.commentSort,
       });
     } catch (error) {
+      params.signal?.throwIfAborted();
       warnings.push(formatSelectedCommentWarning(candidate, error));
       continue;
     }
@@ -128,6 +132,7 @@ export const fetchSelectedRedditCandidateComments = async (params: {
     }
   }
 
+  params.signal?.throwIfAborted();
   return {
     conversationUnits: [...conversationUnitsByProviderUnitId.values()],
     warnings,
@@ -137,6 +142,7 @@ export const fetchSelectedRedditCandidateComments = async (params: {
 export const normalizeRedditPostsWithOptionalComments = async (params: {
   readonly client: RedditClientPort;
   readonly accessToken: string;
+  readonly signal?: AbortSignal;
   readonly userAgent: string | undefined;
   readonly posts: readonly RedditPost[];
   readonly minScore: number | undefined;
@@ -153,6 +159,7 @@ export const normalizeRedditPostsWithOptionalComments = async (params: {
   let commentedPostCount = 0;
 
   for (const post of params.posts) {
+    params.signal?.throwIfAborted();
     const normalizedPostItems = normalizePost(
       post,
       params.minScore,
@@ -175,6 +182,7 @@ export const normalizeRedditPostsWithOptionalComments = async (params: {
     try {
       comments = await params.client.listPostComments({
         accessToken: params.accessToken,
+        signal: params.signal,
         userAgent: params.userAgent,
         postId: post.id,
         subreddit: post.subreddit,
@@ -183,6 +191,7 @@ export const normalizeRedditPostsWithOptionalComments = async (params: {
         sort: params.commentSort,
       });
     } catch (error) {
+      params.signal?.throwIfAborted();
       warnings.push(
         formatSelectedCommentWarning({ item: rootItem, post }, error),
       );
@@ -196,6 +205,7 @@ export const normalizeRedditPostsWithOptionalComments = async (params: {
     );
   }
 
+  params.signal?.throwIfAborted();
   return { items, conversationUnits, warnings };
 };
 
