@@ -106,6 +106,7 @@ const expectedScripts = [
   'scripts/lib/scheduled-x-deferred-retry.ts',
   'scripts/lib/provider-scan-result-selection.ts',
   'scripts/lib/quality-gates.ts',
+  'scripts/lib/reddit-historical-atomic-projection.ts',
   'scripts/lib/reddit-historical-missing-only.ts',
   'scripts/lib/reader-summary-clean-real-day-collection-artifact.ts',
   'scripts/lib/reader-summary-clean-real-day-collection-cli.ts',

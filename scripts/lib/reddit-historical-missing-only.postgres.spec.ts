@@ -219,7 +219,7 @@ sqlTest('runs atomic Reddit projection through the guarded Prisma runtime', asyn
           (tenant_id::text=current_setting('social_monitor.tenant_id',true) AND workspace_id::text=current_setting('social_monitor.workspace_id',true))`);
     }
     const registry = new PostgresRuntimePoolRegistry({
-      createPool: config => guardPostgresPoolCommitAcknowledgements(new Pool({ ...config,
+      createPool: config => guardPostgresPoolCommitAcknowledgements(new Pool({ ...config, min: 0, max: 1,
         options: `-c search_path=${schema} -c role=${role}` })),
       createAdapter: pool => new PrismaPg(pool, { schema, disposeExternalPool: false }),
     });
