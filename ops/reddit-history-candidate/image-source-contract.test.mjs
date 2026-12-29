@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 
 test('sandbox overlay includes the historical recovery runtime and its execution boundary', () => {
   const dockerfile = readFileSync('ops/reddit-history-candidate/Dockerfile', 'utf8');
+  const runner = readFileSync('ops/reddit-history-candidate/synthetic-operator-linux.sh', 'utf8');
   const copies = new Map();
   for (const line of dockerfile.split('\n')) {
     const match = /^COPY --chmod=0644 (\S+) (\S+)$/.exec(line);
@@ -39,5 +40,6 @@ test('sandbox overlay includes the historical recovery runtime and its execution
   ]) {
     assert.ok(existsSync(source), `missing source ${source}`);
     assert.equal(copies.get(source), `/app/${source}`, `missing or misplaced overlay ${source}`);
+    assert.ok(runner.includes(`  ${source} \\\n`), `fixture runner does not verify ${source}`);
   }
 });

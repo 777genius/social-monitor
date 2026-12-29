@@ -9,6 +9,11 @@ contract test checks those paths. This does not establish the base image's
 source identity or prove the resulting image's behavior. Older image evidence
 is invalid for this overlay; a clean rebuild and source-to-image proof remain
 required before any production qualification.
+The synthetic image builder copies only its five named operator-fixture files,
+excluding local evidence and other untracked files. Its Linux runner now checks
+the image hashes of all 23 changed collection runtime sources before starting
+the fixture. The local build-context probe used a stub Docker command; it did
+not build or run an image. Linux container verification remains required.
 
 For Reddit, the candidate limits target dates to closed UTC days 2026-12-19 through 2026-12-26 and reports `BEST_EFFORT_PARTIAL`. Search/listing API bounds do not establish complete historical coverage. It suppresses identities already present in the scoped feed and may reuse an unchanged source to restore a missing feed projection. Reuse requires the same binding, canonical URL and publication timestamp; any mismatch fails closed. New source and feed writes are insert-only. It disables the live cursor, enrichment and comment fetch, and fails on ambiguous scope, duplicate identities, unexpected conversation units or a conflicting feed insert. These are local implementation changes, not an installed release.
 
