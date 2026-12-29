@@ -32,6 +32,11 @@ jobs:
           version: v29.8.2
           set-host: true
           daemon-config: '{"features":{"containerd-snapshotter":true}}'
+      - name: Test synthetic receipt attribution on PostgreSQL 18
+        run: |
+          set -euo pipefail
+          docker pull postgres:18-alpine
+          bash ops/reddit-history-candidate/sandbox-receipt-docker.sh
       - name: Build and verify disposable fixture image
         run: |
           set -euo pipefail
