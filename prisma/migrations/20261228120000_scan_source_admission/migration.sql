@@ -67,7 +67,10 @@ CREATE TABLE "source_scan_role_scopes" (
   "source_binding_id" UUID NOT NULL,
   "provider_key" TEXT NOT NULL CHECK (length("provider_key")>0),
   "purpose" TEXT NOT NULL DEFAULT 'scan' CHECK ("purpose" IN ('scan','project')),
-  "bound_scan_job_id" UUID CHECK ("purpose"='scan' OR "bound_scan_job_id" IS NULL),
+  "bound_scan_job_id" UUID,
+  "bound_admission_id" UUID,
+  CHECK (("bound_scan_job_id" IS NULL AND "bound_admission_id" IS NULL) OR
+    ("purpose"='scan' AND "bound_scan_job_id" IS NOT NULL AND "bound_admission_id" IS NOT NULL)),
   "binding_epoch" UUID NOT NULL,
   "catalog_epoch" UUID NOT NULL,
   "profile_epoch" UUID NOT NULL,
@@ -75,6 +78,7 @@ CREATE TABLE "source_scan_role_scopes" (
   "retired_at" TIMESTAMPTZ(6),
   CONSTRAINT "source_scan_role_scopes_pkey" PRIMARY KEY ("role_oid")
 );
+CREATE UNIQUE INDEX "source_role_bound_admission_key" ON "source_scan_role_scopes" ("bound_admission_id");
 CREATE UNIQUE INDEX "source_scan_role_scopes_role_name_key" ON "source_scan_role_scopes" ("role_name");
 -- Retired role identities are retained permanently. Only one generation can
 -- be active for each source and purpose; another role may be provisioned before cutover.
@@ -113,8 +117,8 @@ BEGIN
     IF NOT FOUND THEN RAISE EXCEPTION 'source authority scope not found' USING ERRCODE='23514'; END IF;
     RETURN NEW;
   END IF;
-  IF (NEW.role_oid,NEW.role_name,NEW.tenant_id,NEW.workspace_id,NEW.source_binding_id,NEW.provider_key,NEW.purpose,NEW.bound_scan_job_id,NEW.binding_epoch,NEW.catalog_epoch,NEW.profile_epoch)
-      IS DISTINCT FROM (OLD.role_oid,OLD.role_name,OLD.tenant_id,OLD.workspace_id,OLD.source_binding_id,OLD.provider_key,OLD.purpose,OLD.bound_scan_job_id,OLD.binding_epoch,OLD.catalog_epoch,OLD.profile_epoch) THEN
+  IF (NEW.role_oid,NEW.role_name,NEW.tenant_id,NEW.workspace_id,NEW.source_binding_id,NEW.provider_key,NEW.purpose,NEW.bound_scan_job_id,NEW.bound_admission_id,NEW.binding_epoch,NEW.catalog_epoch,NEW.profile_epoch)
+      IS DISTINCT FROM (OLD.role_oid,OLD.role_name,OLD.tenant_id,OLD.workspace_id,OLD.source_binding_id,OLD.provider_key,OLD.purpose,OLD.bound_scan_job_id,OLD.bound_admission_id,OLD.binding_epoch,OLD.catalog_epoch,OLD.profile_epoch) THEN
     RAISE EXCEPTION 'source role identity is immutable' USING ERRCODE='23514';
   END IF;
   IF NEW.retired_at IS DISTINCT FROM OLD.retired_at THEN
@@ -262,20 +266,20 @@ CREATE POLICY "source_scope" ON "source_scan_admissions" AS RESTRICTIVE
 
 -- A source role can optionally be immutable and dedicated to one scan job.
 -- Unbound legacy roles remain candidate-only and are not attempt fences.
-CREATE FUNCTION public."source_role_job_allowed"(p_job UUID)
+CREATE FUNCTION public."source_role_job_allowed"(p_job UUID,p_admission UUID)
 RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
 BEGIN
   PERFORM 1 FROM public.source_scan_role_scopes s
     JOIN pg_catalog.pg_roles r ON r.oid::bigint=s.role_oid AND r.rolname=s.role_name
     WHERE r.rolname=session_user AND s.purpose='scan' AND s.active
-      AND (s.bound_scan_job_id IS NULL OR s.bound_scan_job_id=p_job) FOR SHARE OF s;
+      AND (s.bound_scan_job_id IS NULL OR (s.bound_scan_job_id=p_job AND s.bound_admission_id=p_admission)) FOR SHARE OF s;
   RETURN FOUND;
 END;
 $$;
-GRANT EXECUTE ON FUNCTION public."source_role_job_allowed"(UUID) TO PUBLIC;
+GRANT EXECUTE ON FUNCTION public."source_role_job_allowed"(UUID,UUID) TO PUBLIC;
 CREATE POLICY "source_role_job" ON "source_scan_admissions" AS RESTRICTIVE
-  USING (public.source_role_job_allowed("scan_job_id"))
-  WITH CHECK (public.source_role_job_allowed("scan_job_id"));
+  USING (public.source_role_job_allowed("scan_job_id","id"))
+  WITH CHECK (public.source_role_job_allowed("scan_job_id","id"));
 -- A job-bound login is consumed when its exact admission is closed. The
 -- scope lifecycle makes retirement irreversible; the same credential cannot
 -- recreate either that admission or a later job's admission.
@@ -283,7 +287,7 @@ CREATE FUNCTION public."source_retire_job_bound_role"()
 RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 BEGIN
   UPDATE public.source_scan_role_scopes SET active=false
-    WHERE active AND purpose='scan' AND bound_scan_job_id=OLD.scan_job_id
+    WHERE active AND purpose='scan' AND bound_scan_job_id=OLD.scan_job_id AND bound_admission_id=OLD.id
       AND tenant_id=OLD.tenant_id AND workspace_id=OLD.workspace_id
       AND source_binding_id=OLD.source_binding_id AND provider_key=OLD.provider_key;
   RETURN OLD;
@@ -292,6 +296,30 @@ $$;
 REVOKE ALL ON FUNCTION public."source_retire_job_bound_role"() FROM PUBLIC;
 CREATE TRIGGER source_retire_job_bound_role AFTER DELETE ON "source_scan_admissions"
   FOR EACH ROW EXECUTE FUNCTION public."source_retire_job_bound_role"();
+
+-- Resolve a preassigned admission only for the authenticated job-specific
+-- role and the still-enqueued job. The acquisition transaction locks both.
+CREATE FUNCTION public."source_expected_admission_id"(
+  p_tenant UUID,p_workspace UUID,p_binding UUID,p_provider TEXT,p_job UUID)
+RETURNS UUID LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE expected UUID;
+BEGIN
+  IF public.social_monitor_rls_workspace_match(p_tenant,p_workspace) IS DISTINCT FROM TRUE OR
+     public.source_scan_scope_matches(p_tenant,p_workspace,p_binding,p_provider) IS DISTINCT FROM TRUE THEN
+    RAISE EXCEPTION 'source attempt authority unavailable' USING ERRCODE='42501';
+  END IF;
+  SELECT s.bound_admission_id INTO expected FROM public.source_scan_role_scopes s
+    JOIN pg_catalog.pg_roles r ON r.oid::bigint=s.role_oid AND r.rolname=s.role_name
+    JOIN public.scan_jobs j ON j.id=s.bound_scan_job_id AND j.tenant_id=s.tenant_id
+      AND j.workspace_id=s.workspace_id AND j.source_binding_id=s.source_binding_id AND j.status='ENQUEUED'
+    WHERE r.rolname=session_user AND s.active AND s.purpose='scan' AND s.tenant_id=p_tenant
+      AND s.workspace_id=p_workspace AND s.source_binding_id=p_binding AND s.provider_key=p_provider
+      AND s.bound_scan_job_id=p_job AND s.bound_admission_id IS NOT NULL FOR SHARE OF s,j;
+  IF NOT FOUND THEN RAISE EXCEPTION 'source attempt authority unavailable' USING ERRCODE='42501'; END IF;
+  RETURN expected;
+END;
+$$;
+REVOKE ALL ON FUNCTION public."source_expected_admission_id"(UUID,UUID,UUID,TEXT,UUID) FROM PUBLIC;
 
 -- Source workers must not mutate another binding's admitted workflow.
 -- The invoker sees only admissions allowed by the existing tenant and source
@@ -814,9 +842,9 @@ REVOKE ALL ON FUNCTION public."source_projection_recover_context"(UUID,UUID,UUID
 CREATE FUNCTION public."source_scoped_shared_row_allowed"(
   p_tenant UUID,p_workspace UUID,p_binding UUID,p_provider TEXT)
 RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
-DECLARE mapped_purpose TEXT; bound_job UUID;
+DECLARE mapped_purpose TEXT; bound_job UUID; bound_admission UUID;
 BEGIN
-  SELECT s.purpose,s.bound_scan_job_id INTO mapped_purpose,bound_job FROM public.source_scan_role_scopes s
+  SELECT s.purpose,s.bound_scan_job_id,s.bound_admission_id INTO mapped_purpose,bound_job,bound_admission FROM public.source_scan_role_scopes s
     JOIN pg_catalog.pg_roles r ON r.oid::bigint=s.role_oid AND r.rolname=s.role_name
     WHERE r.rolname=session_user;
   IF NOT FOUND THEN
@@ -833,7 +861,7 @@ BEGIN
     IF bound_job IS NULL THEN RETURN true; END IF;
     PERFORM 1 FROM public.source_scan_admissions a
       WHERE a.tenant_id=p_tenant AND a.workspace_id=p_workspace AND a.source_binding_id=p_binding
-        AND a.provider_key=p_provider AND a.scan_job_id=bound_job FOR SHARE OF a;
+        AND a.provider_key=p_provider AND a.scan_job_id=bound_job AND a.id=bound_admission FOR SHARE OF a;
     RETURN FOUND;
   END IF;
   IF mapped_purpose='project' THEN

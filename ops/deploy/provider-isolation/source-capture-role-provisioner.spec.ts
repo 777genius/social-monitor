@@ -4,7 +4,7 @@ import { prepareCaptureRole, type CaptureRoleRequest } from './source-capture-ro
 const request: CaptureRoleRequest = { roleName: 'sm_capture_0123456789abcdef0123456789abcdef',
   tenantId: '10000000-0000-4000-8000-000000000001', workspaceId: '10000000-0000-4000-8000-000000000002',
   sourceBindingId: '10000000-0000-4000-8000-000000000003', scanJobId: '10000000-0000-4000-8000-000000000004',
-  providerKey: 'reddit' };
+  admissionId: '10000000-0000-4000-8000-000000000005', providerKey: 'reddit' };
 
 it('refuses an unsafe SQL identifier before using the connection', async () => {
   const query = jest.fn();

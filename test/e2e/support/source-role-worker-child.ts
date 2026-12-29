@@ -3,6 +3,9 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { Client } from 'pg';
 import { CryptoIdGenerator, tenantId, workspaceId } from '@social-monitor/shared-kernel';
 import { runWithTenantDatabaseAccess } from '@social-monitor/platform-persistence';
+import { PrismaScanLeaseAdapter } from '../../../libs/ingestion/adapters/persistence/prisma/prisma-scan-lease.adapter';
+import { resolveAttemptAdmissionId } from '../../../libs/ingestion/adapters/persistence/prisma/prisma-attempt-admission-id';
+import type { PrismaIngestionClient } from '../../../libs/ingestion/adapters/persistence/prisma/prisma-ingestion-client';
 import { PrismaSourceObservationInbox } from '../../../libs/ingestion/adapters/persistence/prisma/prisma-source-observation-inbox';
 import { PrismaSourceObservationBatchReader } from '../../../libs/ingestion/adapters/persistence/prisma/prisma-source-observation-batch-reader';
 import { createSourceBinding } from '../../../libs/ingestion/domain';
@@ -110,7 +113,9 @@ const run = async (): Promise<void> => {
       const command = { ...scope, scanJobId: fixture.job, interestId: fixture.interest,
         sourceBindingId: fixture.binding, scanPolicyId: fixture.policy, providerKey: 'fake-source',
         sourceQuery: { mode: 'search' as const, query: 'synthetic query' }, correlationId: 'fixture', causationId: 'fixture' };
-      const leasePort = moduleRef.get<ScanLeasePort>(INGESTION_SCAN_LEASE);
+      const leasePort: ScanLeasePort = fixture.role.startsWith('sm_capture_')
+        ? new PrismaScanLeaseAdapter(activePrisma as PrismaIngestionClient, new CryptoIdGenerator(), resolveAttemptAdmissionId)
+        : moduleRef.get<ScanLeasePort>(INGESTION_SCAN_LEASE);
       const started = new Date();
       const lease = await runWithTenantDatabaseAccess(scope, () => leasePort.acquire({ ...scope, scanJobId: fixture.job,
         sourceBindingId: fixture.binding, providerKey: command.providerKey, workerId: 'capture-fixture', leasedAt: started, ttlSeconds: 120 }));

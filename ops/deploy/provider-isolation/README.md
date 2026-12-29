@@ -515,7 +515,7 @@ and migration/rollback on the actual schema. A blocked revocation is not closure
 ## Candidate capture-role preparation
 
 `source-capture-role-provisioner.ts` prepares an already-created login for one
-published scan command. It rejects unexpected existing table, column,
+published scan command and a distinct preassigned admission UUID. It rejects unexpected existing table, column,
 sequence, schema or security-definer privileges, role settings and live
 sessions; grants only capture staging, lease and cursor-read permissions; and
 records an inactive job-bound role scope in one transaction. A lost commit
@@ -526,7 +526,9 @@ snapshot, not a fence against concurrent administrative changes or logins.
 The disposable PostgreSQL 17 process fixture tests denial of pre-existing
 privileges, settings, unsafe functions, live sessions and a missing command,
 then runs two separately authenticated capture processes using the prepared
-roles. It does not create or protect real credentials, claim a queue delivery,
+roles. Each worker resolves its admission UUID from its authenticated database
+role, and a duplicate admission assignment fails atomically. It does not
+create or protect real credentials, claim a queue delivery,
 activate a production role, isolate a cgroup, close PostgreSQL sessions, or
 qualify the production schema/grant inventory. No production path calls this
 candidate; the native controller must prove those properties and revalidate

@@ -7,6 +7,7 @@ export type CaptureRoleRequest = {
   readonly sourceBindingId: string;
   readonly providerKey: string;
   readonly scanJobId: string;
+  readonly admissionId: string;
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -21,8 +22,8 @@ const PROVIDER = /^[a-z][a-z0-9-]{0,63}$/;
  * revalidate the grants and scope before activation and dispatch.
  */
 export async function prepareCaptureRole(client: Client, request: CaptureRoleRequest): Promise<{ readonly roleOid: string }> {
-  const { roleName, tenantId, workspaceId, sourceBindingId, providerKey, scanJobId } = request;
-  if (!ROLE.test(roleName) || ![tenantId, workspaceId, sourceBindingId, scanJobId].every(value => UUID.test(value)) ||
+  const { roleName, tenantId, workspaceId, sourceBindingId, providerKey, scanJobId, admissionId } = request;
+  if (!ROLE.test(roleName) || ![tenantId, workspaceId, sourceBindingId, scanJobId, admissionId].every(value => UUID.test(value)) ||
       !PROVIDER.test(providerKey)) throw new Error('Invalid source capture role request');
   // Identifier is strictly allowlisted above; values remain query parameters.
   const identifier = `"${roleName}"`;
@@ -39,7 +40,7 @@ export async function prepareCaptureRole(client: Client, request: CaptureRoleReq
     const preflight = await client.query<{ sessions: string; database_connect: boolean; schema_create: boolean; table_access: boolean; sequence_access: boolean; role_settings: boolean; unsafe_function: boolean; safe_helpers_present: boolean }>(`
       SELECT (SELECT count(*)::text FROM pg_catalog.pg_stat_activity WHERE usename=$1) AS sessions,
         pg_catalog.has_database_privilege($1,pg_catalog.current_database(),'CONNECT') AS database_connect,
-        (pg_catalog.to_regprocedure('public.source_role_job_allowed(uuid)') IS NOT NULL AND
+        (pg_catalog.to_regprocedure('public.source_role_job_allowed(uuid,uuid)') IS NOT NULL AND
           pg_catalog.to_regprocedure('public.source_scoped_shared_row_allowed(uuid,uuid,uuid,text)') IS NOT NULL) AS safe_helpers_present,
         EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname NOT IN ('pg_catalog','information_schema')
           AND n.nspname NOT LIKE 'pg_%' AND pg_catalog.has_schema_privilege($1,n.oid,'CREATE')) AS schema_create,
@@ -55,7 +56,7 @@ export async function prepareCaptureRole(client: Client, request: CaptureRoleReq
             AND CASE WHEN c.relkind='S' THEN pg_catalog.has_sequence_privilege($1,c.oid,'USAGE,SELECT,UPDATE') ELSE false END) AS sequence_access,
         EXISTS (SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
           WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_%' AND p.prosecdef AND pg_catalog.has_function_privilege($1,p.oid,'EXECUTE')
-            AND p.oid NOT IN (pg_catalog.to_regprocedure('public.source_role_job_allowed(uuid)'),
+            AND p.oid NOT IN (pg_catalog.to_regprocedure('public.source_role_job_allowed(uuid,uuid)'),
               pg_catalog.to_regprocedure('public.source_scoped_shared_row_allowed(uuid,uuid,uuid,text)'))) AS unsafe_function`, [roleName]);
     const facts = preflight.rows[0];
     if (facts === undefined || facts.sessions !== '0' || !facts.database_connect || !facts.safe_helpers_present || facts.schema_create || facts.table_access || facts.sequence_access || facts.role_settings || facts.unsafe_function) {
@@ -90,12 +91,13 @@ export async function prepareCaptureRole(client: Client, request: CaptureRoleReq
       public.source_active_admission_matches(uuid,uuid,uuid,uuid),public.source_scan_cursor_generation(uuid,uuid,uuid,text,uuid,uuid),
       public.source_scan_cursor_generation_matches(uuid,uuid,uuid,text,uuid,uuid,uuid),
       public.source_scan_cursor_admission_matches(uuid,uuid,uuid,text),public.source_active_job_admission_matches(uuid,uuid,uuid),
-      public.source_projection_scope_matches(uuid,uuid,uuid,text),public.source_observation_generation_matches(uuid,uuid,uuid,text,uuid,uuid,uuid)
+      public.source_projection_scope_matches(uuid,uuid,uuid,text),public.source_observation_generation_matches(uuid,uuid,uuid,text,uuid,uuid,uuid),
+      public.source_expected_admission_id(uuid,uuid,uuid,text,uuid)
       TO ${identifier}`);
     const inserted = await client.query<{ role_oid: string }>('INSERT INTO public.source_scan_role_scopes '
-      + '(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key,bound_scan_job_id) '
-      + 'VALUES ($1::bigint,$2,$3::uuid,$4::uuid,$5::uuid,$6,$7::uuid) RETURNING role_oid::text',
-    [roleOid, roleName, tenantId, workspaceId, sourceBindingId, providerKey, scanJobId]);
+      + '(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key,bound_scan_job_id,bound_admission_id) '
+      + 'VALUES ($1::bigint,$2,$3::uuid,$4::uuid,$5::uuid,$6,$7::uuid,$8::uuid) RETURNING role_oid::text',
+    [roleOid, roleName, tenantId, workspaceId, sourceBindingId, providerKey, scanJobId, admissionId]);
     if (inserted.rows.length !== 1 || inserted.rows[0]!.role_oid !== roleOid) throw new Error('Source capture mapping unavailable');
     commitStarted = true;
     await client.query('COMMIT');

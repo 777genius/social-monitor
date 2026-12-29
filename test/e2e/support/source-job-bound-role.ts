@@ -6,24 +6,28 @@ type Scope = { tenant: string; workspace: string; interest: string; templateBind
 /** The caller has already checked the private synthetic database identity. */
 export async function checkJobBoundSourceRole(admin: Client, databaseUrl: string, scope: Scope): Promise<void> {
   const role = 'source_worker_job_bound_fixture', binding = randomUUID(), job = randomUUID(), source = randomUUID();
-  const secondJob = randomUUID(), admission = randomUUID();
+  const secondJob = randomUUID(), admission = randomUUID(), policy = randomUUID();
   await admin.query('INSERT INTO source_bindings(id,tenant_id,workspace_id,interest_id,source_catalog_entry_id,capability_profile_version,status,config,updated_at) '
     + "SELECT $1,tenant_id,workspace_id,interest_id,source_catalog_entry_id,capability_profile_version,'ENABLED','{}',now() FROM source_bindings WHERE id=$2",
   [binding, scope.templateBinding]);
+  await admin.query('INSERT INTO scan_policies(id,tenant_id,workspace_id,source_binding_id,interval_seconds,freshness_seconds,retry_budget,next_run_at,updated_at) '
+    + 'VALUES($1,$2,$3,$4,3600,3600,0,now(),now())', [policy, scope.tenant, scope.workspace, binding]);
+  await admin.query('INSERT INTO scan_jobs(id,tenant_id,workspace_id,source_binding_id,scan_policy_id,status,idempotency_key,requested_at,updated_at) '
+    + "VALUES($1,$2,$3,$4,$5,'ENQUEUED',$6,now(),now())", [job, scope.tenant, scope.workspace, binding, policy, `job-bound-${job}`]);
   const unsafeRole = 'source_test_unsafe_principal';
   await admin.query(`CREATE ROLE ${unsafeRole} LOGIN NOINHERIT BYPASSRLS`);
   try {
-    await expect(admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key,bound_scan_job_id) '
-      + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source',$4 FROM pg_roles WHERE rolname=$5",
-    [scope.tenant, scope.workspace, binding, job, unsafeRole])).rejects.toMatchObject({ code: '23514' });
+    await expect(admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key,bound_scan_job_id,bound_admission_id) '
+      + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source',$4,$5 FROM pg_roles WHERE rolname=$6",
+    [scope.tenant, scope.workspace, binding, job, admission, unsafeRole])).rejects.toMatchObject({ code: '23514', message: 'source role principal is unsafe' });
   } finally { await admin.query(`DROP ROLE ${unsafeRole}`); }
   await admin.query(`CREATE ROLE ${role} LOGIN NOINHERIT NOBYPASSRLS`);
   await admin.query(`GRANT USAGE ON SCHEMA public TO ${role}`);
   await admin.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON source_scan_admissions,source_items,feed_items TO ${role}`);
-  await admin.query(`GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid,text) TO ${role}`);
-  await admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key,bound_scan_job_id) '
-    + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source',$4 FROM pg_roles WHERE rolname=$5",
-  [scope.tenant, scope.workspace, binding, job, role]);
+  await admin.query(`GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid,text),public.source_expected_admission_id(uuid,uuid,uuid,text,uuid) TO ${role}`);
+  await admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key,bound_scan_job_id,bound_admission_id) '
+    + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source',$4,$5 FROM pg_roles WHERE rolname=$6",
+  [scope.tenant, scope.workspace, binding, job, admission, role]);
   await admin.query('UPDATE source_scan_role_scopes SET active=true WHERE role_name=$1', [role]);
   await admin.query('INSERT INTO source_items(id,tenant_id,workspace_id,source_binding_id,provider_key,provider_item_id,canonical_url,title,body,published_at,content_hash,observed_at,metadata) '
     + "VALUES($1,$2,$3,$4,'fake-source','job-bound-fixture','https://example.test/job-bound','Original','Fixture',now(),'fixture',now(),'{}')",
@@ -46,6 +50,11 @@ export async function checkJobBoundSourceRole(admin: Client, databaseUrl: string
       .rejects.toMatchObject({ code: '23514' });
     await begin();
     expect((await stale.query('SELECT id FROM source_items WHERE id=$1', [source])).rowCount).toBe(0);
+    expect((await stale.query('SELECT public.source_expected_admission_id($1,$2,$3,$4,$5) AS id',
+      [scope.tenant, scope.workspace, binding, 'fake-source', job])).rows).toEqual([{ id: admission }]);
+    await stale.query('SAVEPOINT wrong_admission');
+    await expect(insert(randomUUID(), job)).rejects.toMatchObject({ code: '42501' });
+    await stale.query('ROLLBACK TO SAVEPOINT wrong_admission');
     await stale.query('SAVEPOINT wrong_job');
     await expect(insert(randomUUID(), secondJob)).rejects.toMatchObject({ code: '42501' });
     await stale.query('ROLLBACK TO SAVEPOINT wrong_job');

@@ -553,6 +553,7 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
       { binding: randomUUID(), policy: randomUUID(), role: `sm_capture_${randomUUID().replaceAll('-', '')}` },
     ];
     const captureJobs = [randomUUID(), randomUUID()];
+    const captureAdmissions = [randomUUID(), randomUUID()];
     for (const [index, source] of captureSources.entries()) {
       await admin.query('INSERT INTO source_bindings(id,tenant_id,workspace_id,interest_id,source_catalog_entry_id,capability_profile_version,status,config,updated_at) '
         + "SELECT $1,tenant_id,workspace_id,interest_id,source_catalog_entry_id,capability_profile_version,'ENABLED','{}',now() FROM source_bindings WHERE id=$2",
@@ -570,7 +571,7 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
       [captureJobs[index], fixture.tenant, fixture.workspace, payload]);
       await admin.query(`CREATE ROLE ${source.role} LOGIN NOINHERIT NOBYPASSRLS`); boundRoles.push(source.role);
       const request = { roleName: source.role, tenantId: fixture.tenant, workspaceId: fixture.workspace,
-        sourceBindingId: source.binding, providerKey: 'fake-source', scanJobId: captureJobs[index]! };
+        sourceBindingId: source.binding, providerKey: 'fake-source', scanJobId: captureJobs[index]!, admissionId: captureAdmissions[index]! };
       if (index === 0) {
         await admin.query(`GRANT SELECT ON source_items TO ${source.role}`);
         await expect(prepareCaptureRole(admin, request)).rejects.toThrow('not pristine');
@@ -598,6 +599,11 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
         try { await expect(prepareCaptureRole(admin, request)).rejects.toThrow('not pristine'); }
         finally { await live.end(); }
       }
+      if (index === 1) {
+        await expect(prepareCaptureRole(admin, { ...request, admissionId: captureAdmissions[0]! })).rejects.toMatchObject({ code: '23505' });
+        expect((await admin.query('SELECT has_table_privilege($1,$2,$3) AS allowed',
+          [source.role, 'public.source_scan_admissions', 'SELECT,INSERT,UPDATE,DELETE'])).rows).toEqual([{ allowed: false }]);
+      }
       await prepareCaptureRole(admin, request);
       await admin.query('UPDATE source_scan_role_scopes SET active=true WHERE role_name=$1', [source.role]);
       expect((await admin.query('SELECT has_table_privilege($1,$2,$3) AS allowed',
@@ -610,8 +616,12 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     [fixture.tenant, captureSources.map(source => source.binding)]);
     const captureA = start(captureSources[0]!, 'capture-only', captureJobs[0]);
     expect(await captureA.receive()).toEqual({ kind: 'captured-only', state: 'staged', fetched: 1 });
+    expect((await admin.query('SELECT id FROM source_scan_admissions WHERE scan_job_id=$1', [captureJobs[0]])).rows)
+      .toEqual([{ id: captureAdmissions[0] }]);
     const captureB = start(captureSources[1]!, 'capture-only', captureJobs[1]);
     expect(await captureB.receive()).toEqual({ kind: 'captured-only', state: 'staged', fetched: 1 });
+    expect((await admin.query('SELECT id FROM source_scan_admissions WHERE scan_job_id=$1', [captureJobs[1]])).rows)
+      .toEqual([{ id: captureAdmissions[1] }]);
     expect((await admin.query('SELECT count(*)::int AS count FROM source_observation_batches WHERE scan_job_id=ANY($1::uuid[]) AND sealed', [captureJobs])).rows)
       .toEqual([{ count: 2 }]);
     expect((await admin.query('SELECT count(*)::int AS count FROM scan_attempts WHERE scan_job_id=ANY($1::uuid[])', [captureJobs])).rows)
