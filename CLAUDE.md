@@ -1,3 +1,5 @@
+@AGENTS.md
+
 # Social Monitor Claude Rules
 
 Social Monitor is a backend/API-first NestJS and TypeScript monitoring platform. Treat this repository as a Clean Architecture codebase with DDD bounded contexts, lightweight-to-expanded DDD feature folders, explicit inner contracts, generated contracts and executable release gates.

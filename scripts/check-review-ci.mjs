@@ -75,6 +75,8 @@ export function releaseGateCiViolations(source, assets) {
     "sudo mkdir -p /root/social-monitor-release-contract-tests/ops/release /root/social-monitor-release-contract-tests/node_modules",
     "sudo cp -R ops/release/hetzner /root/social-monitor-release-contract-tests/ops/release/",
     "sudo cp -R ops/ci /root/social-monitor-release-contract-tests/ops/",
+    "sudo mkdir -p /root/social-monitor-release-contract-tests/prisma",
+    "sudo cp -R prisma/migrations /root/social-monitor-release-contract-tests/prisma/",
     "sudo mkdir -p /root/social-monitor-release-contract-tests/.github/workflows",
     "sudo cp .github/workflows/pull-request.yml /root/social-monitor-release-contract-tests/.github/workflows/",
     "sudo mkdir -p /root/social-monitor-release-contract-tests/ops/deploy /root/social-monitor-release-contract-tests/scripts/sql",
@@ -82,6 +84,7 @@ export function releaseGateCiViolations(source, assets) {
     "sudo cp ops/deploy/reader-summary-publication-post-migration.sql /root/social-monitor-release-contract-tests/ops/deploy/",
     "sudo mkdir -p /root/social-monitor-release-contract-tests/ops/deploy/production-runtime",
     "sudo cp ops/deploy/production-runtime/compose.jev-child-init.yml /root/social-monitor-release-contract-tests/ops/deploy/production-runtime/",
+    "sudo cp ops/deploy/production-runtime/x-launch-guard.py /root/social-monitor-release-contract-tests/ops/deploy/production-runtime/",
     "sudo cp scripts/sql/reader-summary-publication-tenant-ownership.sql /root/social-monitor-release-contract-tests/scripts/sql/",
     "sudo cp -R \"$RELEASE_GATE_VENV\" /root/social-monitor-release-contract-tests/python",
     "sudo test -f /root/social-monitor-release-contract-tests/ops/ci/static-quality-root.sh",
@@ -134,7 +137,7 @@ export function hetznerReleaseCiViolations(source, scripts) {
   const fail = ["Static architecture and quality must run the exact unconditional Hetzner strict typecheck and native tests once after Node 24.22.3 and npm ci"];
   const expected = {
     "check:hetzner-release-typecheck": "tsc -p scripts/ci/tsconfig.hetzner-release.json",
-    "check:hetzner-release-tests": "node --experimental-strip-types --test scripts/ci/hetzner-release-client.test.mjs scripts/ci/hetzner-release-authority.test.mts scripts/ci/hetzner-release-observe.test.mts scripts/ci/hetzner-release-migration.test.mts scripts/ci/preliminary-web-admission.test.mts scripts/ci/hetzner-release-preflight.test.mts scripts/ci/hetzner-release-host-denials.test.mts scripts/ci/review-ci/release-workflow-contract.test.mts scripts/ci/review-ci/candidate-workflow-contract.test.mts scripts/ci/candidate-runtime.test.mts",
+    "check:hetzner-release-tests": "node --experimental-strip-types --test scripts/ci/hetzner-release-client.test.mjs scripts/ci/hetzner-x-release.test.mts scripts/ci/hetzner-release-authority.test.mts scripts/ci/hetzner-release-observe.test.mts scripts/ci/hetzner-release-migration.test.mts scripts/ci/preliminary-web-admission.test.mts scripts/ci/hetzner-release-preflight.test.mts scripts/ci/hetzner-release-host-denials.test.mts scripts/ci/review-ci/release-workflow-contract.test.mts scripts/ci/review-ci/candidate-workflow-contract.test.mts scripts/ci/candidate-runtime.test.mts",
     "check:hetzner-release-contract": "node --experimental-strip-types scripts/ci/check-hetzner-release-workflow.mts",
   };
   if (Object.entries(expected).some(([key, value]) => scripts?.[key] !== value)) return fail;
@@ -265,6 +268,15 @@ const lifecycleRunnerCommand =
 const preservedLifecycleSerial =
   packageJson.scripts?.["check:production-deploy-lifecycle:serial"];
 const lifecycleUsesRunner = productionDeployLifecycle === lifecycleRunnerCommand;
+const telegramNativeCommand = "python3 -m unittest discover -s ops/deploy/telegram-channel -p 'test_*.py' && " +
+  "bash -n ops/deploy/telegram-channel/telegram-channel-mode.sh ops/deploy/telegram-channel/bootstrap-binding.sh && " +
+  "sh -n ops/deploy/telegram-channel/collection-entrypoint.sh && npm run check:collector-coordination-native";
+const collectorCoordinationCommand = "python3 -B -m unittest discover -s ops/deploy/collector-coordination -p 'test_*.py' && " +
+  "bash -n ops/deploy/collector-coordination/coordinator-hook.sh";
+if (packageJson.scripts?.["check:telegram-channel-native"] !== telegramNativeCommand ||
+    packageJson.scripts?.["check:collector-coordination-native"] !== collectorCoordinationCommand) {
+  violations.push("package.json: retain Telegram native commands and mandatory collector coordination scratch checks");
+}
 const providerInitializationCommand = 'node scripts/run-with-timeout.mjs --timeout-ms 90000 --clean-env --node-options "--max-old-space-size=1024 --experimental-vm-modules" -- jest --config jest.config.ts --runInBand --runTestsByPath test/e2e/support/provider-initialization-test-env.spec.ts scripts/lib/clean-real-day-provider-initialization.spec.ts scripts/lib/clean-real-day-unknown-execution.spec.ts scripts/lib/provider-collection-observability.spec.ts libs/ingestion/interfaces/source/source-provider-registry.providers.spec.ts libs/ingestion/adapters/source/circuit-breaker-source-fetcher.adapter.spec.ts && ' +
   'node scripts/run-with-timeout.mjs --timeout-ms 90000 --clean-env --node-options "--max-old-space-size=1024 --experimental-vm-modules" -- jest --config test/jest-e2e.config.ts --runInBand --runTestsByPath test/e2e/provider-initialization-isolation.e2e-spec.ts test/e2e/provider-nest-initialization.e2e-spec.ts test/e2e/provider-circuit-isolation.e2e-spec.ts';
 if (packageJson.scripts?.["check:provider-initialization-isolation"] !== providerInitializationCommand) {

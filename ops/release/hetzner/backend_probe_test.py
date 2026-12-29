@@ -30,6 +30,7 @@ class Runner:
         self.marker = {'marker': 'social-monitor-worker-modules-drained-v1', 'signal': 'SIGTERM',
                        'pid': 1, 'completed_at_ms': 1794272400500}
         self.source, self.calls = SOURCE, []
+        self.credentials = b'Name:\tMainThread\nPid:\t1\nTgid:\t1\nUid:\t1000\t1000\t1000\t1000\nGid:\t1000\t1000\t1000\t1000\nNoNewPrivs:\t1\n'
 
     def run(self, argv, **kwargs):
         self.calls.append(argv)
@@ -37,6 +38,7 @@ class Runner:
         if 'logs' in argv: return canonical(self.marker) + b'\n'
         if 'sha256sum' in argv:
             return (self.source + '  /app/node_modules/@nestjs/core/nest-application-context.js\n').encode()
+        if '/proc/1/status' in argv: return self.credentials
         if '/bin/sh' in argv: return b''
         raise AssertionError(argv)
 

@@ -7,12 +7,16 @@ import { PreliminaryPublicationDayController } from "@social-monitor/summary/int
 import { PreliminaryPublicationWriteController } from "@social-monitor/summary/interfaces/rest/preliminary-publication-write.controller";
 import { ReadPreliminaryPublicationUseCase } from "@social-monitor/summary/features/read-preliminary-publication/read-preliminary-publication.use-case";
 import { ReadPreliminaryPublicationDayUseCase } from "@social-monitor/summary/features/read-preliminary-publication/read-preliminary-publication-day.use-case";
+import { DiscoverPreliminaryPublicationsUseCase } from "@social-monitor/summary/features/discover-preliminary-publications/discover-preliminary-publications.use-case";
 import { PublishPreliminarySummaryUseCase } from "@social-monitor/summary/features/publish-preliminary-summary/publish-preliminary-summary.use-case";
 import { ReconcilePreliminaryPublicationUseCase } from "@social-monitor/summary/features/publish-preliminary-summary/reconcile-preliminary-publication.use-case";
 import { ReaderPostsController } from "@social-monitor/summary/interfaces/rest/reader-posts.controller";
+import { HnCohortAuditController } from "@social-monitor/summary/interfaces/rest/hn-cohort-audit.controller";
+import { AuditHnCohortUseCase } from "@social-monitor/summary/features/audit-hn-cohort/audit-hn-cohort.use-case";
 import { PreliminarySummaryPreviewController } from "@social-monitor/summary/interfaces/rest/preliminary-summary-preview.controller";
 import { PreviewPreliminarySummaryUseCase } from "@social-monitor/summary/features/preview-preliminary-summary/preview-preliminary-summary.use-case";
 import { ListReaderPostsUseCase } from "@social-monitor/summary/features/list-reader-posts/list-reader-posts.use-case";
+import { AuditReaderPostAssessmentsUseCase } from "@social-monitor/summary/features/audit-reader-post-assessments/audit-reader-post-assessments.use-case";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, relative } from "node:path";
 
@@ -299,10 +303,13 @@ const useCaseProviders = [
   GetReaderSummaryQualityRejectionUseCase,
   GetReaderSummaryUseCase,
   ListReaderPostsUseCase,
+  AuditReaderPostAssessmentsUseCase,
+  AuditHnCohortUseCase,
   PreviewPreliminarySummaryUseCase,
   ReadPreliminarySourceReferencesUseCase,
   ReadPreliminaryPublicationUseCase,
   ReadPreliminaryPublicationDayUseCase,
+  DiscoverPreliminaryPublicationsUseCase,
   PublishPreliminarySummaryUseCase,
   WithdrawPreliminaryPublicationUseCase,
   ReconcilePreliminaryPublicationUseCase,
@@ -386,6 +393,7 @@ const useCaseProviders = [
     ReaderSummaryWeeklyProjectionController,
     ReaderSummaryController,
     ReaderPostsController,
+    HnCohortAuditController,
     PreliminarySummaryPreviewController,
     PreliminarySourceReferencesController,
     PreliminaryPublicationController,

@@ -175,7 +175,8 @@ class _SummariesBody extends StatelessWidget {
     );
 
     final topPostsSummary = _summaryForTopPosts(workspaceSummaryState);
-    final showPostFallback = allowUnpublishedDays &&
+    final showPostFallback =
+        allowUnpublishedDays &&
         readerPostsBrowseStore != null &&
         selectedPreset == SummaryPeriodPreset.daily &&
         _isMissingWorkspaceSummary(workspaceSummaryState);

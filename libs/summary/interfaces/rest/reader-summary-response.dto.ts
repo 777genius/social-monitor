@@ -18,6 +18,7 @@ import {
   ReaderSummaryUsageDto,
 } from "./reader-summary-metadata.dto";
 import { ReaderSummaryReaderBriefDto } from "./reader-summary-reader.dto";
+import { PreliminaryPublicationAddressDto } from "./preliminary-publication-address.dto";
 import {
   ReaderSummaryPeriodDto,
   ReaderSummaryScopeDto,
@@ -112,6 +113,10 @@ export class ReaderSummaryResponseDto extends ReaderSummaryArtifactResponseDto {
 export class ListReaderSummariesResponseDto {
   @ApiProperty({ type: () => [ReaderSummaryArtifactResponseDto] })
   declare readonly items: readonly ReaderSummaryArtifactResponseDto[];
+
+  @ApiPropertyOptional({ type: () => [PreliminaryPublicationAddressDto], description:
+    "Exact-day published preliminary addresses, only when preliminaryLocalDay and explicit timezone are supplied with durable user authorization. Denied or unavailable native reads fail closed." })
+  declare readonly preliminaryPublications?: readonly PreliminaryPublicationAddressDto[];
 
   @ApiPropertyOptional()
   declare readonly nextCursor?: string;

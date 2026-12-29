@@ -109,14 +109,20 @@ export function command(verb, args = []) {
     'cohort-rollback': [SHA, RUN], 'cohort-verify': [SHA, RUN],
     'cohort-receipt': [/^[0-9a-f]{40}-[1-9][0-9]{0,14}(?:-rollback)?$/u],
     'cohort-receive-backend': [SHA, RUN, DIGEST, DIGEST, /^[1-9][0-9]{0,11}$/u],
+    'x-receive': [SHA, RUN, RUN, DIGEST, DIGEST, /^[1-9][0-9]{0,11}$/u],
+    'x-github-auth': [SHA, RUN], 'x-github-auth-clear': [SHA, RUN],
+    'x-admit': [SHA, RUN], 'x-activate': [SHA, RUN], 'x-recover': [SHA, RUN], 'x-verify': [SHA, RUN],
+    'x-rollback': [SHA, RUN], 'x-receipt': [/^[0-9a-f]{40}-[1-9][0-9]{0,14}(?:-rollback)?$/u],
+    'x-session-refresh': [SHA, RUN, /^[A-Za-z0-9_]{1,15}$/u, RUN],
     'backend-preflight': [], 'backend-receive': [SHA, RUN, DIGEST, DIGEST, /^[1-9][0-9]{0,11}$/u],
     'backend-admit': [SHA, RUN], 'backend-activate': [SHA, RUN], 'backend-verify': [SHA, RUN],
     'backend-rollback': [SHA, RUN], 'backend-receipt': [/^[0-9a-f]{40}-[1-9][0-9]{0,14}(?:-rollback)?$/u],
   };
   requireThat(Object.hasOwn(patterns, verb) && Array.isArray(args)
     && args.length === patterns[verb].length
-    && args.every((arg, i) => typeof arg === 'string' && patterns[verb][i].test(arg)), 'ssh-grammar');
+    && args.every((arg, i) => typeof arg === 'string' && !/\s/u.test(arg) && patterns[verb][i].test(arg)), 'ssh-grammar');
   requireThat(!['receive', 'backend-receive', 'cohort-receive-backend'].includes(verb) || Number(args[4]) <= MAX_ARCHIVE, 'ssh-grammar');
+  requireThat(verb !== 'x-receive' || Number(args[5]) <= MAX_ARCHIVE, 'ssh-grammar');
   return [verb, ...args].join(' ');
 }
 export function sshArgs(config, wire) {

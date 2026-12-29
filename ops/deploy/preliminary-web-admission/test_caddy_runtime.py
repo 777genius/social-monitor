@@ -17,6 +17,10 @@ from test_caddy_admission import FIXTURE
 
 @unittest.skipUnless(os.environ.get('PRELIMINARY_TEST_CADDY'), 'explicit isolated Caddy fixture required')
 class CaddyRuntimeTests(unittest.TestCase):
+    policy = staticmethod(transform)
+    expected_path = None
+    initial_source = FIXTURE
+    original_closed_path = PATHS[0]
     @classmethod
     def setUpClass(cls):
         if os.readlink('/proc/self/ns/net') == os.readlink('/proc/1/ns/net'):
@@ -40,14 +44,15 @@ class CaddyRuntimeTests(unittest.TestCase):
         cls.server = ThreadingHTTPServer(('127.0.0.1', 8083), Upstream)
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
         cls.binary = os.environ['PRELIMINARY_TEST_CADDY']
-        cls.start(FIXTURE)
-        if cls.request('POST', PATHS[0])[0] != 405:
+        cls.start(cls.initial_source)
+        if cls.request('POST', cls.original_closed_path)[0] != 405:
             raise RuntimeError('synthetic-original-edge-not-readonly')
         cls.stop()
-        candidate = transform(FIXTURE)
+        candidate = cls.policy(cls.initial_source)
         cls.config = cls.root / 'Caddyfile'
         cls.config.write_bytes(candidate)
-        verify_compiled_policy(adapted(cls.binary, cls.config))
+        if cls.expected_path is None:verify_compiled_policy(adapted(cls.binary, cls.config))
+        else:verify_compiled_policy(adapted(cls.binary, cls.config), cls.expected_path)
         result = subprocess.run([cls.binary, 'validate', '--config', str(cls.config), '--adapter', 'caddyfile'], capture_output=True, timeout=10)
         if result.returncode:raise RuntimeError('synthetic-caddy-validation-failed')
         cls.start(candidate)
@@ -123,3 +128,48 @@ class CaddyRuntimeTests(unittest.TestCase):
         for host in ('social-monitor.app', 'admin.social-monitor.app'):
             for method in ('GET', 'HEAD', 'OPTIONS'):
                 self.assertEqual(self.request(method, '/existing-read', host=host)[0], 200)
+
+
+class HnCaddyRuntimeTests(CaddyRuntimeTests):
+    from hn_audit_admission import WRITE_PATH as expected_path
+
+    @staticmethod
+    def policy(original):
+        from hn_audit_admission import caddy
+        return caddy(transform(original))
+
+    def test_hn_exact_private_post_and_closed_aliases(self):
+        from hn_audit_admission import PATH
+        self.assertEqual(self.request('POST', PATH), (200, ('synthetic-upstream:POST:' + PATH).encode()))
+        self.assertEqual(self.request('POST', PATH, authenticated=False)[0], 401)
+        self.assertEqual(self.request('POST', PATH, host='social-monitor.app')[0], 405)
+        for method, path in (('POST', '/api' + PATH), ('POST', PATH + '/'), ('POST', PATH + '/extra'),
+                             ('PUT', PATH), ('DELETE', PATH), ('PATCH', PATH)):
+            self.assertEqual(self.request(method, path)[0], 405)
+        for origin in (None, 'null', 'https://foreign.invalid'):
+            self.assertEqual(self.request('POST', PATH, origin=origin)[0], 405)
+        for content_type in (None, 'text/plain', 'application/jsonp'):
+            self.assertEqual(self.request('POST', PATH, content_type=content_type)[0], 405)
+        self.assertEqual(self.request('POST', PATH, content_type='application/json; charset=utf-8')[0], 200)
+
+
+class LegacyHnCaddyRuntimeTests(HnCaddyRuntimeTests):
+    from test_hn_legacy_fixtures import CADDY as initial_source
+    from hn_audit_admission import LEGACY_WRITE_PATH as expected_path, PATH as original_closed_path
+    # This new fixture preserves historical broad withdrawal behavior; the current
+    # profile's strict-UUID test remains unchanged in both original test classes.
+    test_withdrawal_grouped_hex_cases_and_queries = None
+
+    @staticmethod
+    def policy(original):
+        from hn_audit_admission import caddy
+        return caddy(original)
+
+    def test_legacy_publication_queries_and_broad_withdrawal_are_unchanged(self):
+        for publication in ('-' * 36, '0' * 36, 'ABCDEF12-3456-4ABC-8DEF-123456ABCDEF'):
+            for query in ('', '?interestId=synthetic%2Fquery'):
+                path = '/preliminary-publications/' + publication + '/withdraw' + query
+                self.assertEqual(self.request('POST', path), (200, ('synthetic-upstream:POST:' + path).encode()))
+        for path in PATHS:
+            self.assertEqual(self.request('POST', path + '?retained=yes')[0], 200)
+        self.assertEqual(self.request('POST', '/preliminary-publications/invalid/withdraw')[0], 405)

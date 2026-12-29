@@ -56,9 +56,16 @@ enum SummaryPeriodPreset {
     };
   }
 
-  SummaryPeriod resolveForCalendarDate(DateTime date, {DateTime? now}) {
+  SummaryPeriod resolveForCalendarDate(
+    DateTime date, {
+    DateTime? now,
+    bool includeCurrentDay = false,
+  }) {
     final selectedDay = _calendarDayStart(date);
-    final latestDay = latestSelectableCalendarDate(now: now);
+    final latestDay = latestSelectableCalendarDate(
+      now: now,
+      includeCurrentDay: includeCurrentDay,
+    );
     final day = selectedDay.isAfter(latestDay) ? latestDay : selectedDay;
 
     return switch (this) {
@@ -90,10 +97,16 @@ enum SummaryPeriodPreset {
     };
   }
 
-  DateTime currentPeriodEndedAt({DateTime? now}) {
+  DateTime currentPeriodEndedAt({
+    DateTime? now,
+    bool includeCurrentDay = false,
+  }) {
     final todayStart = _utcDayStart(now ?? DateTime.now());
     return switch (this) {
-      SummaryPeriodPreset.daily => todayStart,
+      SummaryPeriodPreset.daily =>
+        includeCurrentDay
+            ? todayStart.add(const Duration(days: 1))
+            : todayStart,
       SummaryPeriodPreset.twoWeeks ||
       SummaryPeriodPreset.threeWeeks => todayStart,
       SummaryPeriodPreset.weekly => todayStart.subtract(
@@ -106,8 +119,14 @@ enum SummaryPeriodPreset {
     };
   }
 
-  DateTime latestSelectableCalendarDate({DateTime? now}) {
-    return currentPeriodEndedAt(now: now).subtract(const Duration(days: 1));
+  DateTime latestSelectableCalendarDate({
+    DateTime? now,
+    bool includeCurrentDay = false,
+  }) {
+    return currentPeriodEndedAt(
+      now: now,
+      includeCurrentDay: includeCurrentDay,
+    ).subtract(const Duration(days: 1));
   }
 
   DateTime previousPeriodEndedAt(DateTime currentEndedAt) {
@@ -125,9 +144,16 @@ enum SummaryPeriodPreset {
     };
   }
 
-  DateTime nextPeriodEndedAt(DateTime currentEndedAt, {DateTime? now}) {
+  DateTime nextPeriodEndedAt(
+    DateTime currentEndedAt, {
+    DateTime? now,
+    bool includeCurrentDay = false,
+  }) {
     final endedAt = _utcDayStart(currentEndedAt);
-    final latestEndedAt = currentPeriodEndedAt(now: now);
+    final latestEndedAt = currentPeriodEndedAt(
+      now: now,
+      includeCurrentDay: includeCurrentDay,
+    );
     final nextEndedAt = switch (this) {
       SummaryPeriodPreset.daily => endedAt.add(const Duration(days: 1)),
       SummaryPeriodPreset.weekly => endedAt.add(const Duration(days: 7)),
@@ -143,10 +169,14 @@ enum SummaryPeriodPreset {
     return nextEndedAt.isAfter(latestEndedAt) ? latestEndedAt : nextEndedAt;
   }
 
-  bool canNavigateNext(DateTime currentEndedAt, {DateTime? now}) {
-    return _utcDayStart(
-      currentEndedAt,
-    ).isBefore(currentPeriodEndedAt(now: now));
+  bool canNavigateNext(
+    DateTime currentEndedAt, {
+    DateTime? now,
+    bool includeCurrentDay = false,
+  }) {
+    return _utcDayStart(currentEndedAt).isBefore(
+      currentPeriodEndedAt(now: now, includeCurrentDay: includeCurrentDay),
+    );
   }
 }
 

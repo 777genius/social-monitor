@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { preliminaryPublicationAuthViolations } from './lib/preliminary-publication-auth-matrix.mjs';
+import { readerPostAssessmentAuditAuthViolations } from './lib/reader-post-assessment-audit-auth.ts';
 
 const matrixPath = 'ops/security/production-auth-matrix.json';
 const packagePath = 'package.json';
@@ -142,7 +143,7 @@ for (const surface of matrix.surfaces ?? []) {
         }
       }
     }
-    const preliminaryIssues = preliminaryPublicationAuthViolations(operation);
+    const preliminaryIssues = preliminaryPublicationAuthViolations(operation) ?? readerPostAssessmentAuditAuthViolations(operation);
     if (preliminaryIssues !== null) {
       for (const issue of preliminaryIssues) violations.push(`${matrixPath}: protected operation "${key}" ${issue}`);
       continue;

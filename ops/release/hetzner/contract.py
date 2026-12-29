@@ -31,6 +31,11 @@ GRAMMAR.update({'cohort-migration-' + verb: [SHA, RUN] for verb in
                 ('prepare', 'run', 'recover', 'activate', 'rollback', 'cancel')})
 GRAMMAR['cohort-receipt'] = [KEY + r'(?:-rollback)?']
 GRAMMAR.update({verb: [SHA, RUN] for verb in ('github-auth', 'github-auth-clear')})
+GRAMMAR['x-receive'] = [SHA, RUN, RUN, DIGEST, DIGEST, r'[1-9][0-9]{0,11}']
+GRAMMAR.update({'x-' + verb: [SHA, RUN] for verb in ('admit', 'activate', 'recover', 'verify', 'rollback')})
+GRAMMAR['x-receipt'] = [KEY + r'(?:-rollback)?']
+GRAMMAR.update({verb: [SHA, RUN] for verb in ('x-github-auth', 'x-github-auth-clear')})
+GRAMMAR['x-session-refresh'] = [SHA, RUN, r'[A-Za-z0-9_]{1,15}', RUN]
 
 
 class Denied(Exception):

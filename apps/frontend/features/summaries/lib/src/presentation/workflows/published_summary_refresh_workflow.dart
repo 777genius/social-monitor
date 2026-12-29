@@ -11,18 +11,27 @@ extension PublishedSummaryRefreshWorkflow on PublishedSummaryStore {
       _ => null,
     };
     if (current == null) {
-      await load();
+      if (canBrowseUnpublishedDaily) {
+        await _loadSelectedPeriod();
+      } else {
+        await load();
+      }
       return;
     }
 
+    final period = selectedPeriod;
+    final selectionGeneration = _generationGuard.generation;
     final generation = _historyGenerationGuard.markOperationStarted();
     final result = await _loadHistory(
       LoadWorkspaceSummaryQuery(
         scope: _scope,
-        period: SummaryPeriodPreset.daily.resolve(),
+        period: canBrowseUnpublishedDaily
+            ? period
+            : SummaryPeriodPreset.daily.resolve(),
       ),
     );
-    if (!_historyGenerationGuard.isCurrent(generation)) {
+    if (!_historyGenerationGuard.isCurrent(generation) ||
+        !_generationGuard.isCurrent(selectionGeneration)) {
       return;
     }
     final snapshot = result.fold(
@@ -42,7 +51,11 @@ extension PublishedSummaryRefreshWorkflow on PublishedSummaryStore {
       snapshot.availableSummaryReferences,
     );
     final latest = _latestReference(
-      refreshedReferences,
+      canBrowseUnpublishedDaily
+          ? refreshedReferences.where(
+              (reference) => sameSummaryPeriodWindow(reference.period, period),
+            )
+          : refreshedReferences,
       SummaryPeriodPreset.daily,
     );
     if (latest == null || latest.summaryId == current.id) {

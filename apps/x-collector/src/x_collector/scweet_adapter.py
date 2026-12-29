@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
+from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from .canonical_search_invocation import CanonicalInvocation
@@ -245,6 +246,15 @@ class ScweetDailySearchCollector(DailySearchCollectorPort):
                 request_404_retries=0 if strict_lookup else 1,
                 **lookup_config,
             )
+            # Startup never performs session-refresh HTTP. Existing configured
+            # pools are reused; only the explicit one-shot operator can rotate
+            # them. Known-id lookup already holds the same run lock.
+            prepared = bool(strict_lookup and settings.scweet_cookies_file)
+            if (not prepared and settings.scweet_cookies_file
+                    and settings.scweet_db_path != ":memory:"):
+                from .sqlite_verified_session_repository import has_existing_accounts
+
+                prepared = has_existing_accounts(Path(settings.scweet_db_path).absolute())
             return with_legacy_bootstrap(Scweet)(
                 cookies_file=settings.scweet_cookies_file,
                 auth_token=settings.scweet_auth_token,
@@ -254,7 +264,7 @@ class ScweetDailySearchCollector(DailySearchCollectorPort):
                     settings.scweet_manifest_scrape_on_init
                 ),
                 config=config,
-                provision=True,
+                provision=not prepared,
             )
 
         shared_account_pool_ledger = (

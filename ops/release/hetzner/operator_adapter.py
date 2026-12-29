@@ -12,7 +12,8 @@ import time
 INSTALL = Path('/opt/social-monitor-release')
 MODULES = ('contract', 'evidence', 'prisma_history', 'operator_adapter', 'operator_config', 'operator_github',
            'operator_backup', 'operator_database', 'operator_probe', 'worker_host', 'frontend_authority',
-           'operator_restore', 'exact_migration_policy')
+           'operator_restore', 'exact_migration_policy', 'exact_d5_target_policy', 'exact_d5_target_runtime',
+           'adapter_denial', 'hn823_release_profile')
 
 # Only the fixed installed code directory enters the isolated interpreter path.
 # Normal test imports use the canonical worktree modules; ignored copies never load.
@@ -48,6 +49,7 @@ if __name__ == '__main__':
 
 from contract import DIGEST, RUN, SHA, MACHINE, Denied, canonical, require, trusted
 from operator_config import ENV, EXECUTABLES, decode, exact, load, match, private_bytes
+from adapter_denial import failure
 import operator_backup
 import operator_database
 import operator_github
@@ -72,6 +74,8 @@ REQUESTS['worker-probe'] = {**REQUESTS['probe'], 'runtime_sha256': DIGEST,
                             'restart_policy_sha256': DIGEST}
 REQUESTS['cohort-worker-probe-v1'] = REQUESTS['worker-probe']
 REQUESTS['migration-restore-proof'] = STANDARD
+REQUESTS['x-release-evidence'] = {**STANDARD, 'ci_run_attempt': RUN,
+                                  'archive_bytes': r'[1-9][0-9]{0,11}'}
 
 
 def request(verb, raw):
@@ -148,13 +152,17 @@ class Runner:
 
 
 def dispatch(verb, binding, config, runner):
-    authenticated = verb in ('cohort-frontend-authority', 'cohort-backend-release-evidence')
+    authenticated = verb in ('cohort-frontend-authority', 'cohort-backend-release-evidence', 'x-release-evidence')
     config.github_binding = ({key: binding[key] for key in ('sha', 'ci_run_id')}
                             if authenticated else None)
-    if authenticated:
+    if verb.startswith('cohort-') and authenticated:
         verb = verb[len('cohort-'):]
     now = int(time.time())
-    if verb == 'postgres-identity':
+    if verb == 'x-release-evidence':
+        trusted(Path(__file__).with_name('operator_x.py'))
+        import operator_x
+        result = operator_x.authority(config, runner, binding)
+    elif verb == 'postgres-identity':
         result = operator_database.identity(config, runner)
     elif verb == 'database':
         result = operator_database.database(config, runner)
@@ -207,6 +215,7 @@ def read_request(stream):
 
 
 def main():
+    verb = None
     try:
         require(len(sys.argv) == 2, 'operator-arguments')
         verb = sys.argv[1]
@@ -218,8 +227,9 @@ def main():
         config = load()
         sys.stdout.buffer.write(dispatch(verb, binding, config, runner))
         return 0
-    except Exception:
+    except Exception as error:
         # Never expose config, tokens, SQL, provider bodies, manifest or exceptions.
+        sys.stdout.buffer.write(failure(verb, error))
         sys.stderr.write('operator-denied\n')
         return 1
 

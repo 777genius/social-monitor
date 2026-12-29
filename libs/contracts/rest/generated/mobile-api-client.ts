@@ -1499,6 +1499,62 @@ export const mobileApiOperations = [
     ]
   },
   {
+    "operationId": "ReaderPostsController_assessmentAudit",
+    "clientName": "ReaderPostsController_assessmentAudit",
+    "method": "GET",
+    "path": "/reader-posts/assessment-audit",
+    "tags": [
+      "reader-summaries"
+    ],
+    "summary": "Audit saved current assessment outcomes for one selected-interest window; read-only, no model calls or repairs.",
+    "pathParameters": [],
+    "queryParameters": [
+      "endedAt",
+      "interestId",
+      "startedAt"
+    ],
+    "requiredHeaders": [
+      "x-tenant-id",
+      "x-workspace-id"
+    ],
+    "optionalHeaders": [],
+    "requiresTenantWorkspace": true,
+    "supportsBearerApiKey": false,
+    "requiresBearerJwt": true,
+    "usesDevOnlyWorkspaceRoleHeader": false,
+    "devOnlyWorkspaceRoleRequired": false,
+    "requestBodySchemaRef": null,
+    "successResponseSchemaRefs": [
+      "#/components/schemas/ReaderPostAssessmentAuditDto"
+    ]
+  },
+  {
+    "operationId": "HnCohortAuditController_read",
+    "clientName": "HnCohortAuditController_read",
+    "method": "POST",
+    "path": "/reader-posts/hn-cohort-audit",
+    "tags": [
+      "reader-summaries"
+    ],
+    "summary": "Read-only aggregate HN cohort observation; no upstream, eligibility or recovery authorization.",
+    "pathParameters": [],
+    "queryParameters": [],
+    "requiredHeaders": [
+      "x-tenant-id",
+      "x-workspace-id"
+    ],
+    "optionalHeaders": [],
+    "requiresTenantWorkspace": true,
+    "supportsBearerApiKey": false,
+    "requiresBearerJwt": true,
+    "usesDevOnlyWorkspaceRoleHeader": false,
+    "devOnlyWorkspaceRoleRequired": false,
+    "requestBodySchemaRef": "#/components/schemas/HnCohortAuditInputDto",
+    "successResponseSchemaRefs": [
+      "#/components/schemas/HnCohortAuditDto"
+    ]
+  },
+  {
     "operationId": "ReaderSummaryController_list",
     "clientName": "ReaderSummaryController_list",
     "method": "GET",
@@ -1517,6 +1573,7 @@ export const mobileApiOperations = [
       "memoryGuidanceApplied",
       "periodEndedAt",
       "periodStartedAt",
+      "preliminaryLocalDay",
       "providerKey",
       "scopeType",
       "subscriptionId",

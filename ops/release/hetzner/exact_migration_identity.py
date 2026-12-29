@@ -22,9 +22,9 @@ class IdentityLease:
         self.marker = 'social-monitor-exact-migration-' + nonce
 
     @staticmethod
-    def command(args, *, data=None, application_name=None):
+    def command(args, *, data=None, application_name=None, read_only=False):
         env = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C',
-               'PGOPTIONS': '-c default_transaction_read_only=off'}
+               'PGOPTIONS': '-c default_transaction_read_only=' + ('on' if read_only else 'off')}
         identity = {}
         if application_name is not None:
             account = pwd.getpwnam('postgres')

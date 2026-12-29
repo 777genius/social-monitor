@@ -14,14 +14,25 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+type LockedProcess = {
+  child: ChildProcess;
+  completion: Promise<{ code: number | null; stderr: string }>;
+};
+
 describe("reader-summary common date lock", () => {
   let directory: string;
+  let processes: LockedProcess[];
 
   beforeEach(() => {
     directory = mkdtempSync(join(tmpdir(), "reader-summary-date-lock-"));
+    processes = [];
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    for (const { child } of processes) {
+      if (child.stdin?.writable) child.stdin.end("release\n");
+    }
+    await Promise.all(processes.map(({ completion }) => completion));
     rmSync(directory, { recursive: true, force: true });
   });
 
@@ -29,20 +40,34 @@ describe("reader-summary common date lock", () => {
     const daily = startLocked({
       date: "2026-08-01",
       name: "daily",
-      holdSeconds: "0.25",
+      holdUntilReleased: true,
       global: false,
     });
     await waitFor(join(directory, "daily.started"));
+    const blocked = startLocked({
+      date: "2026-08-01",
+      name: "blocked-migration",
+      holdUntilReleased: false,
+      global: true,
+      waitSeconds: 0,
+    });
+
+    const denied = await blocked.completion;
+    expect(denied.code).toBe(75);
+    expect(denied.stderr).toContain("timed out for 2026-08-01");
+    expect(existsSync(join(directory, "blocked-migration.started"))).toBe(false);
+    expect(existsSync(join(directory, "blocked-migration.token"))).toBe(false);
+    expect(existsSync(join(directory, "daily.done"))).toBe(false);
+
+    daily.child.stdin?.end("release\n");
+    expect(await daily.completion).toEqual({ code: 0, stderr: "" });
     const migration = startLocked({
       date: "2026-08-01",
       name: "migration",
-      holdSeconds: "0",
+      holdUntilReleased: false,
       global: true,
     });
-
-    await new Promise((resolveWait) => setTimeout(resolveWait, 50));
-    expect(existsSync(join(directory, "migration.started"))).toBe(false);
-    await Promise.all([completed(daily), completed(migration)]);
+    expect(await migration.completion).toEqual({ code: 0, stderr: "" });
 
     expect(readFileSync(join(directory, "daily.token"), "utf8").trim()).toBe(
       "reader-summary-date:2026-08-01:1",
@@ -56,20 +81,41 @@ describe("reader-summary common date lock", () => {
     const daily = startLocked({
       date: "2026-08-01",
       name: "daily-global",
-      holdSeconds: "0.25",
+      holdUntilReleased: true,
       global: true,
     });
     await waitFor(join(directory, "daily-global.started"));
+    const blocked = startLocked({
+      date: "2026-08-02",
+      name: "blocked-migration-global",
+      holdUntilReleased: false,
+      global: true,
+      waitSeconds: 0,
+    });
+
+    const denied = await blocked.completion;
+    expect(denied.code).toBe(75);
+    expect(denied.stderr).toContain("timed out waiting for daily-run.lock");
+    expect(
+      existsSync(join(directory, "blocked-migration-global.started")),
+    ).toBe(false);
+    expect(
+      existsSync(join(directory, "blocked-migration-global.token")),
+    ).toBe(false);
+    expect(existsSync(join(directory, "daily-global.done"))).toBe(false);
+
+    daily.child.stdin?.end("release\n");
+    expect(await daily.completion).toEqual({ code: 0, stderr: "" });
     const migration = startLocked({
       date: "2026-08-02",
       name: "migration-global",
-      holdSeconds: "0",
+      holdUntilReleased: false,
       global: true,
     });
-
-    await new Promise((resolveWait) => setTimeout(resolveWait, 50));
-    expect(existsSync(join(directory, "migration-global.started"))).toBe(false);
-    await Promise.all([completed(daily), completed(migration)]);
+    expect(await migration.completion).toEqual({ code: 0, stderr: "" });
+    expect(
+      readFileSync(join(directory, "migration-global.token"), "utf8").trim(),
+    ).toBe("reader-summary-date:2026-08-02:1");
   });
 
   it("fails closed unless migration lock witnesses resolve to the same inode", () => {
@@ -161,15 +207,16 @@ describe("reader-summary common date lock", () => {
   const startLocked = (input: {
     date: string;
     name: string;
-    holdSeconds: string;
+    holdUntilReleased: boolean;
     global: boolean;
-  }): ChildProcess => {
+    waitSeconds?: number;
+  }): LockedProcess => {
     const args = [
       lockScript(),
       "--date", input.date,
       "--date-lock-dir", join(directory, "date-locks"),
       "--fence-dir", join(directory, "fences"),
-      "--wait-seconds", "5",
+      "--wait-seconds", String(input.waitSeconds ?? 5),
       "--token-output", join(directory, `${input.name}.token`),
       ...(input.global
         ? ["--global-lock", join(directory, "daily-run.lock")]
@@ -177,9 +224,25 @@ describe("reader-summary common date lock", () => {
       "--",
       "bash",
       "-c",
-      `printf started >'${join(directory, `${input.name}.started`)}'; sleep ${input.holdSeconds}; printf done >'${join(directory, `${input.name}.done`)}'`,
+      [
+        'printf started > "$1"',
+        ...(input.holdUntilReleased
+          ? ['IFS= read -r -t 5 release && [[ "$release" == release ]] || exit 1']
+          : []),
+        'printf done > "$2"',
+      ].join("; "),
+      "--",
+      join(directory, `${input.name}.started`),
+      join(directory, `${input.name}.done`),
     ];
-    return spawn("bash", args, { stdio: "pipe" });
+    const child = spawn("bash", args, {
+      stdio: "pipe",
+      timeout: 5_000,
+      killSignal: "SIGKILL",
+    });
+    const running = { child, completion: completed(child) };
+    processes.push(running);
+    return running;
   };
 });
 
@@ -188,16 +251,22 @@ const lockScript = (): string => resolve(
   "ops/deploy/production-runtime/reader-summary-date-lock.sh",
 );
 
-const completed = (child: ChildProcess): Promise<void> =>
-  new Promise((resolveDone, reject) => {
+const completed = (
+  child: ChildProcess,
+): LockedProcess["completion"] =>
+  new Promise((resolveDone) => {
     let stderr = "";
     child.stderr?.on("data", (chunk) => {
       stderr += String(chunk);
     });
-    child.once("error", reject);
-    child.once("exit", (code) => {
-      if (code === 0) resolveDone();
-      else reject(new Error(`date-lock subprocess exited ${code}: ${stderr}`));
+    child.stdin?.once("error", (error: Error) => {
+      stderr += error.message;
+    });
+    child.once("error", (error) => {
+      resolveDone({ code: null, stderr: error.message });
+    });
+    child.once("close", (code) => {
+      resolveDone({ code, stderr });
     });
   });
 

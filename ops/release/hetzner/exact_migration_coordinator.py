@@ -12,6 +12,7 @@ import cohort_compose
 from exact_migration_identity import IdentityLease
 from exact_migration_policy import BASE, MIGRATION_SHA256, observe_delta
 from exact_migration_runner import PrismaRunner
+from exact_transition_profiles import select
 from worker_host import SERVICE
 
 
@@ -23,6 +24,7 @@ class ExactMigrationCoordinator:
         self.key, self.item = key, item
         self.frontend_proof, self.desired_sources = frontend_proof, desired_sources
         self.archive, self.verifier = archive, verifier
+        self.policy = select(item)
         require(key == item['sha'] + '-' + item['ci_run_id'] and item == journal.item,
                 'exact-transition-binding')
 
@@ -38,7 +40,10 @@ class ExactMigrationCoordinator:
         for value in values.values():
             cohort.roots(value)
         revisions = {s: self.core.previous_revision(targets[s]['image']) for s in cohort_compose.BACKEND}
-        require(all(value == BASE for value in revisions.values()), 'exact-transition-binding')
+        require(all(value == self.policy.BASE for value in revisions.values()), 'exact-transition-binding')
+        if hasattr(self.policy, 'ROLLBACK_MODE'):
+            require(all(targets[s]['image'] == self.policy.OLD_IMAGE for s in cohort_compose.BACKEND),
+                    'exact-transition-binding')
         env = values[SERVICE].get('Config', {}).get('Env')
         require(isinstance(env, list) and all(isinstance(entry, str) for entry in env),
                 'cohort-worker-pause')
@@ -51,7 +56,7 @@ class ExactMigrationCoordinator:
         snapshot_hash = digest(snapshot)
         binding = {**self.core.binding(self.item), 'api_revision': revisions['api'],
                    'worker_revision': revisions[SERVICE], 'non_target_snapshot_sha256': snapshot_hash}
-        delta = observe_delta(self.github_config, self.github, binding)
+        delta = self.policy.observe_delta(self.github_config, self.github, binding)
         # This is the existing strict policy. No exact-delta observation or
         # caller-supplied flag can turn a rejection into compatibility.
         compatibility = cohort.evidence(self.item, revisions, snapshot_hash)
@@ -59,6 +64,19 @@ class ExactMigrationCoordinator:
         cohort.staged(self.item, self.frontend_proof, self.desired_sources, self.verifier, compatibility)
         cohort.archive({**self.item, 'backend_archive': str(self.archive)})
         backup = self.core.backup(self.item)
+        if hasattr(self.policy, 'ROLLBACK_MODE'):
+            from exact_d5_target_runtime import qualification
+            restore = qualification(self.github_config)
+        else:
+            restore = self.historical_restore(backup)
+        database = self.observe_database()
+        self.journal.inventory(database, 'before')
+        if hasattr(self.policy, 'ROLLBACK_MODE'):
+            from exact_d5_target_publications import empty
+            require(empty(self.core, absent=True)['tables'] == 0, 'database-evidence')
+        return delta, backup, restore, database
+
+    def historical_restore(self, backup):
         restore = self.core.host.evidence('migration-restore-proof', self.core.binding(self.item))
         require(restore.get('backup_id') == backup.get('backup_id')
                 and restore.get('manifest_sha256') == backup.get('manifest', {}).get('sha256')
@@ -67,9 +85,7 @@ class ExactMigrationCoordinator:
                 and all(restore.get(name) is True for name in ('restore_succeeded',
                     'recovery_finished', 'prisma_migration_applied', 'legacy_sql_compatible')),
                 'exact-transition-restore-proof')
-        database = self.observe_database()
-        self.journal.inventory(database, 'before')
-        return delta, backup, restore, database
+        return restore
 
     def prepare(self):
         delta, backup, restore, database = self.preflight()
@@ -82,7 +98,8 @@ class ExactMigrationCoordinator:
         require(digest(delta) == state['delta_sha256']
                 and backup.get('backup_id') == state['backup'].get('backup_id')
                 and backup.get('manifest', {}).get('sha256') == state['backup'].get('manifest', {}).get('sha256')
-                and restore.get('proof_sha256') == state['restore'].get('proof_sha256')
+                and restore.get('proof_sha256') == state[
+                    'rollback_qualification' if hasattr(self.policy, 'ROLLBACK_MODE') else 'restore'].get('proof_sha256')
                 and isinstance(restore.get('proof_sha256'), str)
                 and re.fullmatch(DIGEST, restore['proof_sha256']),
                 'exact-transition-evidence-changed')

@@ -5,9 +5,11 @@ from operator_config import exact, match
 from operator_github import GitHub, REPO
 
 
-def _artifact(gh, run, repo_id):
+def _artifact(gh, run, repo_id, *, component='frontend'):
+    require(component in ('frontend', 'x-collector'), 'artifact-component')
     sha, run_id, attempt = run['head_sha'], str(run['id']), str(run['run_attempt'])
-    name = f'frontend-candidate-{sha}-{run_id}-{attempt}'
+    name = (f'frontend-candidate-{sha}-{run_id}-{attempt}' if component == 'frontend'
+            else f'x-collector-image-{run_id}-{attempt}')
     observed, ids, total = [], set(), None
     for page in range(1, 101):
         value = gh.get(f'actions/runs/{run_id}/artifacts?per_page=100&page={page}')
@@ -35,7 +37,7 @@ def _artifact(gh, run, repo_id):
             and type(producer.get('repository_id')) is int and producer.get('head_repository_id') == repo_id
             and type(producer.get('head_repository_id')) is int and item.get('expired') is False
             and isinstance(item.get('digest'), str) and re.fullmatch(r'sha256:[0-9a-f]{64}', item['digest'])
-            and type(item.get('size_in_bytes')) is int and 0 < item['size_in_bytes'] <= 300_000_000,
+            and type(item.get('size_in_bytes')) is int and 0 < item['size_in_bytes'] <= (300_000_000 if component == 'frontend' else 10_000_000_000),
             'frontend-artifact-binding')
     return {'sha': sha, 'ci_run_id': run_id, 'ci_run_attempt': attempt,
             'artifact_id': str(item['id']), 'artifact_name': name,

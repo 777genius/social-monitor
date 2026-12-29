@@ -16,6 +16,12 @@ const allowedDevOnlyWorkspaceRoleOperations = new Set([
 ]);
 const frontendCriticalOperations = [
   {
+    operationId: 'ReaderPostsController_assessmentAudit',
+    requiredQueryParameters: ['interestId', 'startedAt', 'endedAt'],
+    requiredResponseSchemaRefs: ['#/components/schemas/ReaderPostAssessmentAuditDto'],
+    requiresBearerJwt: true,
+  },
+  {
     operationId: 'FeedController_list',
     requiredQueryParameters: [
       'cursor',

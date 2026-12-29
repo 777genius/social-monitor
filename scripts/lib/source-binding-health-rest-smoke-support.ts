@@ -73,7 +73,7 @@ export const readHealth = async (params: {
   readonly interestId: string;
   readonly sourceBindingId: string;
   readonly headers: RequestHeaders;
-}) =>
+}): Promise<request.Response> =>
   request(params.httpServer)
     .get(`/interests/${params.interestId}/source-bindings/${params.sourceBindingId}/health`)
     .set(params.headers)

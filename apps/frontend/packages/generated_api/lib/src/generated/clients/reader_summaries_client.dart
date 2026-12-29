@@ -10,6 +10,8 @@ import '../models/cadence.dart';
 import '../models/decide_reader_summary_topic_recommendation_request_dto.dart';
 import '../models/decide_reader_summary_topic_recommendation_response_dto.dart';
 import '../models/freshness_status.dart';
+import '../models/hn_cohort_audit_dto.dart';
+import '../models/hn_cohort_audit_input_dto.dart';
 import '../models/list_reader_summaries_response_dto.dart';
 import '../models/list_reader_summary_periods_response_dto.dart';
 import '../models/list_reader_summary_topic_recommendations_response_dto.dart';
@@ -23,6 +25,7 @@ import '../models/preliminary_source_references_request_dto.dart';
 import '../models/preliminary_source_references_response_dto.dart';
 import '../models/preliminary_summary_preview_request_dto.dart';
 import '../models/preliminary_summary_preview_response_dto.dart';
+import '../models/reader_post_assessment_audit_dto.dart';
 import '../models/reader_posts_page_dto.dart';
 import '../models/reader_summary_job_status_response_dto.dart';
 import '../models/reader_summary_quality_rejection_response_dto.dart';
@@ -136,7 +139,31 @@ abstract class ReaderSummariesClient {
     @Header('x-workspace-role') String? xWorkspaceRole,
   });
 
+  /// Audit saved current assessment outcomes for one selected-interest window; read-only, no model calls or repairs.
+  @GET('/reader-posts/assessment-audit')
+  Future<ReaderPostAssessmentAuditDto> readerPostsControllerAssessmentAudit({
+    @Query('interestId') required String interestId,
+    @Query('endedAt') required String endedAt,
+    @Query('startedAt') required String startedAt,
+    @Header('x-workspace-id') required String xWorkspaceId,
+    @Header('x-tenant-id') required String xTenantId,
+  });
+
+  /// Read-only aggregate HN cohort observation; no upstream, eligibility or recovery authorization.
+  ///
+  /// Private body, at most 200 distinct HN IDs, half-open window [startedAt,endedAt) at most seven days. Requires fixed Content-Length and uncompressed application/json; raw and decoded UTF8 bounds are 64KiB.
+  ///
+  /// [body] - Name not received - field will be skipped.
+  @POST('/reader-posts/hn-cohort-audit')
+  Future<HnCohortAuditDto> hnCohortAuditControllerRead({
+    @Header('x-workspace-id') required String xWorkspaceId,
+    @Header('x-tenant-id') required String xTenantId,
+    @Body() required HnCohortAuditInputDto body,
+  });
+
   /// List tenant/workspace summaries with cursor pagination.
+  ///
+  /// [preliminaryLocalDay] - Exact YYYY-MM-DD for minimal published preliminary addresses. Requires explicit timezone, workspace scope and durable user authorization; API keys and development roles are insufficient.
   ///
   /// [authorization] - Optional Bearer API key. Requires read:summaries. If supplied, x-workspace-role is not required.
   ///
@@ -145,6 +172,7 @@ abstract class ReaderSummariesClient {
   Future<ListReaderSummariesResponseDto> readerSummaryControllerList({
     @Header('x-workspace-id') required String xWorkspaceId,
     @Header('x-tenant-id') required String xTenantId,
+    @Query('preliminaryLocalDay') String? preliminaryLocalDay,
     @Query('cursor') String? cursor,
     @Query('limit') num? limit,
     @Query('memoryGuidanceApplied') bool? memoryGuidanceApplied,

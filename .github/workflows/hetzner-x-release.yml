@@ -1,0 +1,102 @@
+name: Hetzner standalone X release
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact CI source SHA or existing qualified transaction SHA
+        required: true
+        type: string
+      ci_run_id:
+        description: Exact successful main push CI run ID
+        required: true
+        type: string
+      action:
+        description: One X intent; recover resumes a journal, activate starts an admitted-only release
+        required: true
+        default: verify
+        type: choice
+        options: [activate, recover, verify, rollback, session-refresh]
+      username:
+        description: Existing nonsecret account handle; only for session-refresh
+        required: false
+        default: ""
+        type: string
+
+permissions: {}
+
+jobs:
+  x-component:
+    if: github.actor == '777genius' && github.ref == 'refs/heads/main' && (vars.HETZNER_RELEASE_MODE == 'manual' || vars.HETZNER_RELEASE_MODE == 'auto')
+    concurrency:
+      group: social-monitor-hetzner-production
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production-hetzner
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Independently observe current trusted source
+        id: main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_CONFIG_DIR: ${{ runner.temp }}/hetzner-x-main-gh
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$GITHUB_REPOSITORY" = 777genius/social-monitor
+          test ! -e "$GH_CONFIG_DIR"
+          mkdir -m 700 "$GH_CONFIG_DIR"
+          trap 'rm -rf -- "$GH_CONFIG_DIR"' EXIT
+          observed="$(timeout 60 gh api --hostname github.com --method GET repos/777genius/social-monitor/git/ref/heads/main --jq 'if .ref == "refs/heads/main" and .object.type == "commit" then .object.sha else error("main") end' 2>/dev/null)"
+          [[ "$observed" =~ ^[0-9a-f]{40}$ ]]
+          printf 'sha=%s\n' "$observed" >> "$GITHUB_OUTPUT"
+      - name: Check out trusted main
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          repository: 777genius/social-monitor
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Verify checkout before executing scripts
+        shell: bash
+        env:
+          TRUSTED_MAIN: ${{ steps.main.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$TRUSTED_MAIN" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse --verify HEAD)" = "$TRUSTED_MAIN"
+      - name: Set up Node 24.22.3
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.22.3'
+      - name: Execute one finite X intent
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_CONFIG_DIR: ${{ runner.temp }}/hetzner-x-gh
+          HETZNER_RELEASE_MODE: ${{ vars.HETZNER_RELEASE_MODE }}
+          TRUSTED_MAIN: ${{ steps.main.outputs.sha }}
+          HETZNER_HOST: ${{ vars.HETZNER_HOST }}
+          HETZNER_PORT: ${{ vars.HETZNER_PORT }}
+          HETZNER_PRIVATE_KEY: ${{ secrets.HETZNER_PRIVATE_KEY }}
+          HETZNER_KNOWN_HOSTS: ${{ secrets.HETZNER_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test ! -e "$GH_CONFIG_DIR"
+          mkdir -m 700 "$GH_CONFIG_DIR"
+          trap 'rm -rf -- "$GH_CONFIG_DIR"' EXIT
+          node --experimental-strip-types scripts/ci/hetzner-x-release.mts
+      - name: Preserve bounded X receipt
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: hetzner-x-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/hetzner-x-receipt.json
+          if-no-files-found: ignore
+          retention-days: 90

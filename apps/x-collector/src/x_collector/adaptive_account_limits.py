@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -108,19 +109,34 @@ def adapt_account_limit(
 def read_sqlite_account_limit_observations(
     db_path: str,
     now: datetime,
+    *, strict: bool = False,
 ) -> dict[str, AccountLimitObservation]:
     if db_path == ":memory:":
+        if strict:
+            raise sqlite3.OperationalError("Persistent account observations required")
         return {}
     path = Path(db_path)
     if not path.exists():
+        if strict:
+            raise sqlite3.OperationalError("Account observations unavailable")
         return {}
 
     try:
-        with sqlite3.connect(path) as connection:
+        with closing(sqlite3.connect(
+            path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1 if strict else 5,
+        )) as connection:
             connection.row_factory = sqlite3.Row
-            account_rows = read_account_rows(connection, now)
-            event_rows = read_usage_event_rows(connection, now)
+            connection.execute("PRAGMA query_only=ON")
+            connection.execute("PRAGMA trusted_schema=OFF")
+            connection.execute("BEGIN")
+            try:
+                account_rows = read_account_rows(connection, now)
+                event_rows = read_usage_event_rows(connection, now)
+            finally:
+                connection.rollback()
     except sqlite3.Error:
+        if strict:
+            raise
         return {}
 
     observations: dict[str, AccountLimitObservation] = {}

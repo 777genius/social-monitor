@@ -3,6 +3,7 @@ import json
 import subprocess
 from contract import DIGEST, SHA, Denied, atomic, digest, fresh, require, private_file_digest
 import re
+from adapter_denial import AdapterDenied, from_response
 from compose_contract import fixed_roots
 
 
@@ -68,6 +69,10 @@ class Host:
                                          'HOME': '/nonexistent', 'LC_ALL': 'C', 'COMPOSE_DISABLE_ENV_FILE': '1'})
         except subprocess.TimeoutExpired:
             raise Denied('host-command-timeout') from None
+        except subprocess.CalledProcessError as error:
+            if len(argv) == 2 and argv[0] == self.c.get('adapter'):
+                raise from_response(argv[1], error.returncode, error.stdout) from None
+            raise failed_command(argv) from None
         except (subprocess.SubprocessError, OSError):
             raise failed_command(argv) from None
         return result.stdout
@@ -79,6 +84,8 @@ class Host:
         try:
             raw = self.command([self.c['adapter'], verb], json.dumps(binding).encode())
         except Denied as error:
+            if isinstance(error, AdapterDenied):
+                raise
             if str(error) == 'host-command-failed':
                 raise Denied('host-adapter-failed') from None
             raise

@@ -1470,6 +1470,217 @@
         ],
         "type": "object"
       },
+      "HnCohortAuditDto": {
+        "properties": {
+          "binding": {
+            "$ref": "#/components/schemas/HnCohortBindingObservationDto"
+          },
+          "candidateCount": {
+            "type": "number"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/HnCohortCoverageDto"
+          },
+          "endedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "interestId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "observedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "overlaps": {
+            "additionalProperties": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "description": "Overlapping observational counters; not a partition and never insertion eligibility.",
+            "type": "object"
+          },
+          "partition": {
+            "additionalProperties": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "description": "Mutually exclusive primary states, summing to candidateCount. Unknown includes unobservable cross-workspace key absence.",
+            "type": "object"
+          },
+          "scanPolicyId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "sourceBindingId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "observedAt",
+          "interestId",
+          "sourceBindingId",
+          "scanPolicyId",
+          "startedAt",
+          "endedAt",
+          "candidateCount",
+          "partition",
+          "overlaps",
+          "binding",
+          "coverage"
+        ],
+        "type": "object"
+      },
+      "HnCohortAuditInputDto": {
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/HnCohortCandidateDto"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "type": "array"
+          },
+          "endedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "expectedBindingConfigSha256": {
+            "description": "SHA256 of exact PostgreSQL config::text UTF8 bytes (postgres-jsonb-text.v1), not arbitrary legacy packet config bytes.",
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          },
+          "interestId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "scanPolicyId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "sourceBindingId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "interestId",
+          "sourceBindingId",
+          "scanPolicyId",
+          "startedAt",
+          "endedAt",
+          "expectedBindingConfigSha256",
+          "candidates"
+        ],
+        "type": "object"
+      },
+      "HnCohortBindingObservationDto": {
+        "properties": {
+          "configDigestEncoding": {
+            "enum": [
+              "postgres-jsonb-text.v1"
+            ],
+            "type": "string"
+          },
+          "configSha256": {
+            "nullable": true,
+            "type": "string"
+          },
+          "matchesExpectedConfig": {
+            "nullable": true,
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "current",
+              "unavailable"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "configDigestEncoding",
+          "configSha256",
+          "matchesExpectedConfig"
+        ],
+        "type": "object"
+      },
+      "HnCohortCandidateDto": {
+        "properties": {
+          "externalId": {
+            "pattern": "^hn:[1-9][0-9]*$",
+            "type": "string"
+          },
+          "observedExternalUrl": {
+            "maxLength": 8192,
+            "nullable": true,
+            "type": "string"
+          },
+          "publishedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "externalId",
+          "publishedAt",
+          "observedExternalUrl"
+        ],
+        "type": "object"
+      },
+      "HnCohortCoverageDto": {
+        "properties": {
+          "feed": {
+            "enum": [
+              "selected_interest_all_row_statuses_within_workspace"
+            ],
+            "type": "string"
+          },
+          "outsideWorkspaceKeyCollisions": {
+            "enum": [
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "recoveryAuthorized": {
+            "enum": [
+              false
+            ],
+            "type": "boolean"
+          },
+          "source": {
+            "enum": [
+              "caller_observations_not_upstream_attestation"
+            ],
+            "type": "string"
+          },
+          "visibleRowStatusIsBrowseEligibility": {
+            "enum": [
+              false
+            ],
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "source",
+          "feed",
+          "outsideWorkspaceKeyCollisions",
+          "visibleRowStatusIsBrowseEligibility",
+          "recoveryAuthorized"
+        ],
+        "type": "object"
+      },
       "InterestCoveragePlanAlternativeDraftDto": {
         "properties": {
           "config": {
@@ -2425,6 +2636,13 @@
           },
           "nextCursor": {
             "type": "string"
+          },
+          "preliminaryPublications": {
+            "description": "Exact-day published preliminary addresses, only when preliminaryLocalDay and explicit timezone are supplied with durable user authorization. Denied or unavailable native reads fail closed.",
+            "items": {
+              "$ref": "#/components/schemas/PreliminaryPublicationAddressDto"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -2869,6 +3087,34 @@
         },
         "required": [
           "interestId"
+        ],
+        "type": "object"
+      },
+      "PreliminaryPublicationAddressDto": {
+        "properties": {
+          "digest": {
+            "type": "string"
+          },
+          "interestId": {
+            "type": "string"
+          },
+          "localDay": {
+            "example": "2026-11-28",
+            "type": "string"
+          },
+          "publicationId": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "interestId",
+          "publicationId",
+          "localDay",
+          "timezone",
+          "digest"
         ],
         "type": "object"
       },
@@ -3462,6 +3708,155 @@
         },
         "required": [
           "rankedItems"
+        ],
+        "type": "object"
+      },
+      "ReaderPostAssessmentAuditConfigurationDto": {
+        "properties": {
+          "inputBuilderVersion": {
+            "type": "string"
+          },
+          "modelConfigVersion": {
+            "type": "string"
+          },
+          "provider": {
+            "description": "Configured scoring provider; not an attestation of each historical provider call.",
+            "type": "string"
+          },
+          "requestedModel": {
+            "type": "string"
+          },
+          "resultSchemaVersion": {
+            "description": "Actual result validator schema; invalid or oversized saved results are unavailable, never valid.",
+            "type": "string"
+          },
+          "rubricSha256": {
+            "type": "string"
+          },
+          "rubricVersion": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "requestedModel",
+          "modelConfigVersion",
+          "inputBuilderVersion",
+          "rubricVersion",
+          "rubricSha256",
+          "resultSchemaVersion"
+        ],
+        "type": "object"
+      },
+      "ReaderPostAssessmentAuditCountsDto": {
+        "properties": {
+          "backlogCount": {
+            "description": "Current-input pending/running/retryable work, unexpired or actively pinned, in this selected visible window only. Separate from the reason partition: expired pinned work may count here with reason expired.",
+            "minimum": 0,
+            "type": "number"
+          },
+          "denominator": {
+            "description": "Visible, safe, deduplicated collected posts in this exact selected window; not upstream coverage.",
+            "minimum": 0,
+            "type": "number"
+          },
+          "oldestBacklogAgeMs": {
+            "description": "Age since creation of oldest eligible backlog row; null when none. Not a global worker-health signal.",
+            "minimum": 0,
+            "nullable": true,
+            "type": "number"
+          },
+          "reasons": {
+            "additionalProperties": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "description": "Closed partition: valid, unsupported_kind, incomplete_source, invalid_input, empty_input, configuration_invalid, missing, stale_identity, input_mismatch, expired, pending, running, retryable_failed, permanent_failed, invalid_result, ambiguous, unknown_state. Counts sum to denominator. Valid wins; otherwise no current identity, input mismatch, expiry, mixed states, then current state are considered in order.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "denominator",
+          "reasons",
+          "backlogCount",
+          "oldestBacklogAgeMs"
+        ],
+        "type": "object"
+      },
+      "ReaderPostAssessmentAuditDto": {
+        "properties": {
+          "configuration": {
+            "$ref": "#/components/schemas/ReaderPostAssessmentAuditConfigurationDto"
+          },
+          "endedAt": {
+            "type": "string"
+          },
+          "interestId": {
+            "type": "string"
+          },
+          "observedAt": {
+            "type": "string"
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/ReaderPostAssessmentAuditProviderDto"
+            },
+            "type": "array"
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "total": {
+            "$ref": "#/components/schemas/ReaderPostAssessmentAuditCountsDto"
+          }
+        },
+        "required": [
+          "observedAt",
+          "interestId",
+          "startedAt",
+          "endedAt",
+          "configuration",
+          "total",
+          "providers"
+        ],
+        "type": "object"
+      },
+      "ReaderPostAssessmentAuditProviderDto": {
+        "properties": {
+          "backlogCount": {
+            "description": "Current-input pending/running/retryable work, unexpired or actively pinned, in this selected visible window only. Separate from the reason partition: expired pinned work may count here with reason expired.",
+            "minimum": 0,
+            "type": "number"
+          },
+          "denominator": {
+            "description": "Visible, safe, deduplicated collected posts in this exact selected window; not upstream coverage.",
+            "minimum": 0,
+            "type": "number"
+          },
+          "oldestBacklogAgeMs": {
+            "description": "Age since creation of oldest eligible backlog row; null when none. Not a global worker-health signal.",
+            "minimum": 0,
+            "nullable": true,
+            "type": "number"
+          },
+          "providerKey": {
+            "type": "string"
+          },
+          "reasons": {
+            "additionalProperties": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "description": "Closed partition: valid, unsupported_kind, incomplete_source, invalid_input, empty_input, configuration_invalid, missing, stale_identity, input_mismatch, expired, pending, running, retryable_failed, permanent_failed, invalid_result, ambiguous, unknown_state. Counts sum to denominator. Valid wins; otherwise no current identity, input mismatch, expiry, mixed states, then current state are considered in order.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "denominator",
+          "reasons",
+          "backlogCount",
+          "oldestBacklogAgeMs",
+          "providerKey"
         ],
         "type": "object"
       },
@@ -14290,10 +14685,142 @@
         ]
       }
     },
+    "/reader-posts/assessment-audit": {
+      "get": {
+        "operationId": "ReaderPostsController_assessmentAudit",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "interestId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "endedAt",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "startedAt",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-workspace-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderPostAssessmentAuditDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Audit saved current assessment outcomes for one selected-interest window; read-only, no model calls or repairs.",
+        "tags": [
+          "reader-summaries"
+        ]
+      }
+    },
+    "/reader-posts/hn-cohort-audit": {
+      "post": {
+        "description": "Private body, at most 200 distinct HN IDs, half-open window [startedAt,endedAt) at most seven days. Requires fixed Content-Length and uncompressed application/json; raw and decoded UTF8 bounds are 64KiB.",
+        "operationId": "HnCohortAuditController_read",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-workspace-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HnCohortAuditInputDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HnCohortAuditDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Read-only aggregate HN cohort observation; no upstream, eligibility or recovery authorization.",
+        "tags": [
+          "reader-summaries"
+        ]
+      }
+    },
     "/reader-summaries": {
       "get": {
         "operationId": "ReaderSummaryController_list",
         "parameters": [
+          {
+            "description": "Exact YYYY-MM-DD for minimal published preliminary addresses. Requires explicit timezone, workspace scope and durable user authorization; API keys and development roles are insufficient.",
+            "in": "query",
+            "name": "preliminaryLocalDay",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "in": "query",
             "name": "cursor",

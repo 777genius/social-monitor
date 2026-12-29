@@ -1,4 +1,6 @@
 import { ReaderPostsController } from "./reader-posts.controller";
+import { HnCohortAuditController } from "./hn-cohort-audit.controller";
+import { hnCohortAuditProviders } from "./hn-cohort-audit.providers";
 import { PreliminarySummaryPreviewController } from "./preliminary-summary-preview.controller";
 import { PreliminarySourceReferencesController } from "./preliminary-source-references.controller";
 import { preliminarySummaryPreviewProviders } from "./preliminary-summary-preview.providers";
@@ -141,6 +143,7 @@ import { SummaryController } from "./summary.controller";
     PreliminaryPublicationWriteController,
     PreliminaryPublicationWithdrawController,
     ReaderPostsController,
+    HnCohortAuditController,
     ReaderSummaryWeeklyProjectionController,
     ReaderSummaryController,
     ReaderSummaryJobController,
@@ -156,6 +159,7 @@ import { SummaryController } from "./summary.controller";
     ...preliminarySummaryPreviewProviders,
     ...preliminaryPublicationProviders,
     ...readerPostsProviders,
+    ...hnCohortAuditProviders,
     summaryPersistenceModeProvider,
     summaryJobQueueModeProvider,
     summaryModelProviderModeProvider,

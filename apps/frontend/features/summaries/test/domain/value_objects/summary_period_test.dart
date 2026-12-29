@@ -59,4 +59,64 @@ void main() {
     expect(period.startedAt, DateTime.utc(2026, 6));
     expect(period.endedAt, DateTime.utc(2026, 7));
   });
+
+  test('daily read opt-in permits today and clamps tomorrow to today', () {
+    final now = DateTime.utc(2026, 12, 5, 14, 38);
+    final today = SummaryPeriodPreset.daily.resolveForCalendarDate(
+      DateTime(2026, 12, 5),
+      now: now,
+      includeCurrentDay: true,
+    );
+    final future = SummaryPeriodPreset.daily.resolveForCalendarDate(
+      DateTime(2026, 12, 6),
+      now: now,
+      includeCurrentDay: true,
+    );
+
+    expect(today.startedAt, DateTime.utc(2026, 12, 5));
+    expect(today.endedAt, DateTime.utc(2026, 12, 6));
+    expect(future, today);
+    expect(
+      SummaryPeriodPreset.daily.canNavigateNext(
+        DateTime.utc(2026, 12, 5),
+        now: now,
+        includeCurrentDay: true,
+      ),
+      isTrue,
+    );
+    expect(
+      SummaryPeriodPreset.daily.nextPeriodEndedAt(
+        DateTime.utc(2026, 12, 5),
+        now: now,
+        includeCurrentDay: true,
+      ),
+      DateTime.utc(2026, 12, 6),
+    );
+    expect(
+      SummaryPeriodPreset.daily.canNavigateNext(
+        today.endedAt,
+        now: now,
+        includeCurrentDay: true,
+      ),
+      isFalse,
+    );
+    expect(
+      SummaryPeriodPreset.daily.canNavigateNext(
+        DateTime.utc(2026, 12, 5),
+        now: now,
+      ),
+      isFalse,
+    );
+  });
+
+  test('current-day opt-in preserves weekly completed-period policy', () {
+    final now = DateTime.utc(2026, 12, 5, 14, 38);
+    expect(
+      SummaryPeriodPreset.weekly.latestSelectableCalendarDate(
+        now: now,
+        includeCurrentDay: true,
+      ),
+      DateTime.utc(2026, 11, 29),
+    );
+  });
 }

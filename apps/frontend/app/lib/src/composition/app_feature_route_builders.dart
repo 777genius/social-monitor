@@ -17,6 +17,7 @@ import 'runtime_unavailable_feature_page.dart';
 
 typedef AppRouteWidgetBuilder = Widget Function(BuildContext context, Uri uri);
 
+
 AppRouteWidgetBuilder authFeatureBuilder({
   required bool useDemoRoutes,
   required AppRuntimeController runtimeController,
@@ -226,6 +227,8 @@ AppRouteWidgetBuilder summariesFeatureBuilder({
         }
         return PreliminarySummariesFeatureRoute.generatedApi(
           key: ValueKey((
+            generatedApiRuntime,
+            scope,
             runtime.session.userId,
             runtime.session.userRole,
             runtime.workspace.workspaceRole,
@@ -249,6 +252,13 @@ AppRouteWidgetBuilder summariesFeatureBuilder({
             ? null
             : summaryId;
         return PublishedSummariesFeatureRoute.generatedApi(
+          key: ValueKey((
+            generatedApiRuntime,
+            scope,
+            runtime.session.userId,
+            runtime.session.userRole,
+            runtime.workspace.workspaceRole,
+          )),
           generatedApiRuntime: generatedApiRuntime,
           scope: scope,
           summaryId: normalizedSummaryId,
@@ -258,6 +268,13 @@ AppRouteWidgetBuilder summariesFeatureBuilder({
         );
       }
       return SummariesFeatureRoute.generatedApi(
+        key: ValueKey((
+          generatedApiRuntime,
+          scope,
+          runtime.session.userId,
+          runtime.session.userRole,
+          runtime.workspace.workspaceRole,
+        )),
         generatedApiRuntime: generatedApiRuntime,
         scope: scope,
         userId: runtime.session.userId,

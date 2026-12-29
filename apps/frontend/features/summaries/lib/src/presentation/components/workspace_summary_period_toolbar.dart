@@ -34,6 +34,7 @@ class WorkspaceSummaryPeriodToolbar extends StatelessWidget {
     this.collectionStatsSummary,
     this.calendarNow,
     this.allowUnpublishedDates = false,
+    this.allowCurrentDay = false,
   });
 
   final SummaryPeriod selectedPeriod;
@@ -51,6 +52,7 @@ class WorkspaceSummaryPeriodToolbar extends StatelessWidget {
   final ReaderSummary? collectionStatsSummary;
   final DateTime? calendarNow;
   final bool allowUnpublishedDates;
+  final bool allowCurrentDay;
 
   @override
   Widget build(BuildContext context) {
@@ -161,7 +163,10 @@ class WorkspaceSummaryPeriodToolbar extends StatelessWidget {
 
   Future<void> _choosePeriodDate(BuildContext context) async {
     final lastDate = _datePickerDate(
-      selectedPreset.latestSelectableCalendarDate(now: calendarNow),
+      selectedPreset.latestSelectableCalendarDate(
+        now: calendarNow,
+        includeCurrentDay: allowCurrentDay,
+      ),
     );
     final firstDate = DateTime(2020);
     final initialDate = _clampDate(
@@ -179,7 +184,8 @@ class WorkspaceSummaryPeriodToolbar extends StatelessWidget {
         selectedPreset: selectedPreset,
         selectablePeriods: selectablePeriods,
         calendarNow: calendarNow,
-        allowUnpublishedDates: allowUnpublishedDates &&
+        allowUnpublishedDates:
+            allowUnpublishedDates &&
             selectedPreset == SummaryPeriodPreset.daily,
       ),
     );
@@ -194,7 +200,7 @@ class WorkspaceSummaryPeriodToolbar extends StatelessWidget {
       return false;
     }
     final selectedDate = selectedPeriod.calendarFocusDate;
-    final today = calendarNow ?? DateTime.now();
+    final today = (calendarNow ?? DateTime.now()).toUtc();
     return selectedDate.year == today.year &&
         selectedDate.month == today.month &&
         selectedDate.day == today.day;
@@ -245,7 +251,11 @@ bool _hasAvailablePeriodForDate({
   required List<SummaryPeriod> availablePeriods,
   required DateTime? calendarNow,
 }) {
-  final period = preset.resolveForCalendarDate(date, now: calendarNow);
+  final period = preset.resolveForCalendarDate(
+    date,
+    now: calendarNow,
+    includeCurrentDay: true,
+  );
   return availablePeriods.any(
     (available) => _sameSummaryPeriod(available, period),
   );

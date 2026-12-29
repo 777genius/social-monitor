@@ -101,6 +101,8 @@ class BackendRelease:
 
     def admit(self, key):
         item = read_json(self.path('imports', key))
+        from exact_d5_target_policy import selected
+        require(not selected(item), 'backend-sensitive-files')
         snapshot, targets, values = self.observe()
         self.host.roots_match(values)
         self.host.assert_runtime_model(values, key)

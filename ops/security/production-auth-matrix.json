@@ -84,6 +84,7 @@
     {
       "surfaceId": "feed",
       "evidenceFiles": [
+        "libs/summary/interfaces/rest/reader-post-assessment-audit.controller.spec.ts",
         "test/e2e/feed.items.list.e2e-spec.ts",
         "test/e2e/feed.tenant-scope.e2e-spec.ts",
         "test/e2e/read-surfaces.api-key-scope.e2e-spec.ts",
@@ -95,6 +96,7 @@
         { "method": "GET", "path": "/feed/items", "action": "feed.read", "apiKeyScope": "read:feed", "roles": ["owner", "admin", "member", "viewer"] },
         { "method": "GET", "path": "/feed/items/{feedItemId}", "action": "feed.read", "apiKeyScope": "read:feed", "roles": ["owner", "admin", "member", "viewer"] },
         { "method": "GET", "path": "/reader-posts", "action": "feed.read", "apiKeyScope": "read:feed", "roles": ["owner", "admin", "member", "viewer"] },
+        { "method": "GET", "path": "/reader-posts/assessment-audit", "action": "feed.read", "authModes": ["bearer-oidc-jwt"], "durableMembershipRequired": true, "roles": ["owner", "admin", "member", "viewer"] },
         { "method": "GET", "path": "/relevance/users/{userId}/digest", "action": "feed.read", "apiKeyScope": "read:feed", "roles": ["owner", "admin", "member", "viewer"] },
         { "method": "GET", "path": "/relevance/users/{userId}/feed", "action": "feed.read", "apiKeyScope": "read:feed", "roles": ["owner", "admin", "member", "viewer"] },
         { "method": "POST", "path": "/social-research/explain-plan", "action": "social_research.read", "apiKeyScope": "read:feed", "roles": ["owner", "admin", "member", "viewer"] },

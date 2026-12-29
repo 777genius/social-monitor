@@ -21,6 +21,7 @@ from readiness import observe_recreated
 
 @unittest.skipUnless(os.environ.get('PRELIMINARY_TEST_NGINX'), 'explicit isolated nginx fixture required')
 class NginxTests(unittest.TestCase):
+    policy = staticmethod(transform)
     @classmethod
     def setUpClass(cls):
         import crypt  # Ubuntu TEST Python 3.12 only; not an application dependency.
@@ -41,7 +42,7 @@ class NginxTests(unittest.TestCase):
         cls.existing_auth = 'Basic ' + base64.b64encode(('existing_test:' + password).encode()).decode()
         (cls.root / 'static').mkdir()
         (cls.root / 'static' / 'index.html').write_text('synthetic-static-fallback')
-        body = transform(FIXTURE).replace(BASIC_ACTIVE.encode(), str(cls.root / 'users').encode())
+        body = cls.policy(FIXTURE).replace(BASIC_ACTIVE.encode(), str(cls.root / 'users').encode())
         body = body.replace(b'/fixture/static', str(cls.root / 'static').encode())
         temp_paths = ''.join(f'{kind}_temp_path {cls.root}/{kind};\n'
                              for kind in ('client_body', 'proxy', 'fastcgi', 'scgi', 'uwsgi'))
@@ -211,6 +212,80 @@ class NginxTests(unittest.TestCase):
         for content_type in (None, 'text/plain', 'application/x-www-form-urlencoded', 'application/jsonp'):
             self.assertEqual(self.request('POST', PATHS[0], content_type=content_type)[0], 405)
         self.assertEqual(self.request('POST', PATHS[0], content_type='application/json; charset=utf-8')[0], 200)
+
+
+class HnNginxTests(NginxTests):
+    @staticmethod
+    def policy(original):
+        from hn_audit_admission import nginx
+        return nginx(transform(original))
+
+    def test_hn_post_forwards_existing_server_bearer_and_aliases_stay_closed(self):
+        from hn_audit_admission import PATH
+        self.assertEqual(self.request('POST', PATH), (200, ('POST:' + PATH + ':Bearer synthetic-fixture-only').encode()))
+        self.assertEqual(self.request('POST', PATH, auth='existing')[0], 200)
+        self.assertEqual(self.request('POST', PATH, auth=None)[0], 401)
+        self.assertEqual(self.request('POST', PATH, host=PUBLIC)[0], 405)
+        for method, path in (('POST', '/api' + PATH), ('POST', PATH + '/'), ('POST', PATH + '?x=1'),
+          ('POST', '/reader-posts/%68n-cohort-audit'), ('POST', '/x/..' + PATH), ('POST', '/' + PATH),
+          ('PUT', PATH), ('DELETE', PATH), ('PATCH', PATH)):
+            self.assertEqual(self.request(method, path)[0], 405)
+        for origin in (None, 'null', 'https://foreign.invalid'):
+            self.assertEqual(self.request('POST', PATH, origin=origin)[0], 405)
+        for content_type in (None, 'text/plain', 'application/jsonp'):
+            self.assertEqual(self.request('POST', PATH, content_type=content_type)[0], 405)
+        self.assertEqual(self.request('POST', PATH, content_type='application/json; charset=utf-8')[0], 200)
+
+
+class LegacyHnNginxTests(HnNginxTests):
+    # Historical normalized publication routes intentionally accept these paths.
+    # Current-profile strict checks stay active in the original two test classes.
+    test_noncanonical_raw_paths_and_malformed_withdrawal_ids_are_refused = None
+
+    @staticmethod
+    def policy(original):
+        from hn_audit_admission import nginx
+        from test_hn_legacy_fixtures import NGINX
+        return nginx(NGINX)
+
+    def test_legacy_publication_normalization_queries_and_broad_withdrawal_are_unchanged(self):
+        for path in ('/preliminary-summary-%70reviews', '/x/../preliminary-summary-previews', '//preliminary-summary-previews'):
+            self.assertEqual(self.request('POST', path)[0], 200)
+        for publication in ('-' * 36, '0' * 36, '00000000-0000-0000-8000-000000000001'):
+            path = '/preliminary-publications/' + publication + '/withdraw?retained=yes'
+            self.assertEqual(self.request('POST', path), (200, ('POST:' + path + ':Bearer synthetic-fixture-only').encode()))
+        self.assertEqual(self.request('POST', '/preliminary-publications/invalid/withdraw')[0], 405)
+
+
+class SharedHnNginxTests(HnNginxTests):
+    @staticmethod
+    def policy(original):
+        from hn_audit_admission import nginx
+        from test_hn_shared_host import shared_preimage
+        return nginx(shared_preimage(transform(original)))
+
+    def test_shared_alias_and_unknown_default_host_cannot_use_hn_with_valid_origin_and_basic(self):
+        from hn_audit_admission import PATH
+        from test_hn_shared_host import ALIAS
+        self.assertEqual(self.request('POST', PATH)[0], 200)
+        self.assertEqual(self.request('POST', PATH, host=ADMIN + ':8080')[0], 200)
+        for host in (ALIAS, 'unknown.invalid', ADMIN + '.evil.invalid', '127.0.0.1'):
+            self.assertEqual(self.request('GET', '/auth/session', host=host)[0], 200)
+            self.assertEqual(self.request('POST', PATHS[0], host=host)[0], 200)
+            self.assertEqual(self.request('POST', PATH, host=host)[0], 405)
+        self.assertEqual(self.request('POST', PATH, host=PUBLIC)[0], 405)
+
+
+class SharedLegacyHnNginxTests(LegacyHnNginxTests):
+    @staticmethod
+    def policy(original):
+        from hn_audit_admission import nginx
+        from test_hn_legacy_fixtures import NGINX
+        from test_hn_shared_host import shared_preimage
+        return nginx(shared_preimage(NGINX))
+
+    test_shared_alias_and_unknown_default_host_cannot_use_hn_with_valid_origin_and_basic = (
+      SharedHnNginxTests.test_shared_alias_and_unknown_default_host_cannot_use_hn_with_valid_origin_and_basic)
 
 
 if __name__ == '__main__':

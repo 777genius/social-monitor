@@ -150,12 +150,17 @@ class GitHub:
         trees = (self.tree(base), self.tree(head))
         stable_767 = not (reviewed_767 or reviewed_764) and trees[0].get('Dockerfile', {}).get('sha') == core_policies.REVIEW_767_DOCKERFILE
         stable_764 = not (reviewed_767 or reviewed_764) and trees[0].get('Dockerfile', {}).get('sha') == core_policies.REVIEW_764_DOCKERFILE
+        stable_current = not (reviewed_767 or reviewed_764) and trees[0].get('Dockerfile', {}).get('sha') == core_policies.PACKAGE_BUILD_CURRENT['files']['Dockerfile']
+        build = core_policies.package_build_contract(reviewed_767, stable_767, reviewed_764, stable_764,
+                                                    stable_current)
         for index, tree in enumerate(trees):
             # No copied source may redirect through a link to an otherwise un-copied CI file.
             require(all(entry['type'] == 'blob' and entry['mode'] in ('100644', '100755')
                         for entry in tree.values()), 'operator-package-build-contract')
             require('binding.gyp' not in tree, 'operator-package-build-contract')
-            for path, sha in core_policies.PACKAGE_BUILD['files'].items():
+            require(not any(path in tree for path in build.get('absent_files', ())),
+                    'operator-package-build-contract')
+            for path, sha in build['files'].items():
                 if path == 'Dockerfile' and (stable_767 or reviewed_767 and index == 1):
                     sha = core_policies.REVIEW_767_DOCKERFILE
                 if path == 'Dockerfile' and reviewed_764:
@@ -180,8 +185,8 @@ class GitHub:
             require(isinstance(document, dict) and isinstance(document.get('scripts'), dict)
                     and all(isinstance(v, str) for v in document['scripts'].values()), 'operator-package-json')
             scripts = document['scripts']
-            require(all(scripts.get(k) == v for k, v in core_policies.PACKAGE_BUILD['scripts'].items())
-                    and not set(scripts).intersection(core_policies.PACKAGE_BUILD['absent_hooks']),
+            require(all(scripts.get(k) == v for k, v in build['scripts'].items())
+                    and not set(scripts).intersection(build['absent_hooks']),
                     'operator-package-build-contract')
             documents.append(document)
             records.append({'blob': entry['sha'], 'sha256': sha_bytes(raw)})
@@ -192,11 +197,12 @@ class GitHub:
         stable = [{**doc, 'scripts': {k: v for k, v in doc['scripts'].items()
                    if not core_policies.package_check_key(k)}} for doc in documents]
         require(canonical(stable[0]) == canonical(stable[1]), 'operator-package-fields')
+        require(not stable_current or all(digest(doc) == build['package_fields_sha256'] for doc in stable),
+                'operator-package-build-contract')
         return {'base': base, 'head': head, 'delta_sha256': delta, 'changed_scripts': changed,
                 'before_blob': records[0]['blob'], 'after_blob': records[1]['blob'],
                 'before_sha256': records[0]['sha256'], 'after_sha256': records[1]['sha256'],
-                'build_contract_sha256': digest(core_policies.package_build_contract(reviewed_767, stable_767,
-                                                                                     reviewed_764, stable_764))}
+                'build_contract_sha256': digest(build)}
 
 
 def scope(paths):
@@ -256,6 +262,13 @@ def backend_release(config, runner, binding):
         if base not in observed:
             paths, checksum = ([], digest([])) if base == sha else gh.delta(base, sha)
             reviewed, review_field = None, None
+            import exact_d5_target_policy as d5_target
+            if sha == d5_target.TARGET:
+                require(base == d5_target.BASE, 'exact-transition-binding')
+                reviewed = d5_target.observe_delta(config, gh, binding)
+                require(reviewed['delta_sha256'] == checksum
+                        and reviewed['changed_path_count'] == len(paths), 'operator-reviewed-delta')
+                review_field = 'reviewed_d5_target_transition'
             from exact_migration_policy import (BASE as EXACT_BASE, TARGET as EXACT_REVIEW_HEAD,
                                                 CONTINUATION_RUNTIME, CONTINUATION_STATIC, observe_delta)
             exact_paths = set(CONTINUATION_RUNTIME) | set(CONTINUATION_STATIC)
@@ -266,8 +279,16 @@ def backend_release(config, runner, binding):
                     require(reviewed['delta_sha256'] == checksum
                             and reviewed['changed_path_count'] == len(paths), 'operator-reviewed-delta')
                     review_field = 'reviewed_exact_transition'
+            import hn823_release_profile as hn823
+            if reviewed is None and base == hn823.BASE:
+                reviewed = hn823.observe(gh, base, sha, checksum,
+                    build_contract=core_policies.PACKAGE_BUILD_CURRENT,
+                    is_ci_path=core_policies.package_ci_path, is_check_key=core_policies.package_check_key)
+                review_field = 'reviewed_hn823'
             reviews = (('reviewed_231421', core_policies.REVIEW_BASE, core_policies.REVIEW_HEAD,
                         core_policies.REVIEW_DIGEST, core_policies.REVIEW_PATHS),
+                       ('reviewed_041', core_policies.REVIEW_041_BASE, core_policies.REVIEW_041_HEAD,
+                        core_policies.REVIEW_041_DIGEST, core_policies.REVIEW_041_PATHS),
                        ('reviewed_746', core_policies.REVIEW_746_BASE, core_policies.REVIEW_746_HEAD,
                         core_policies.REVIEW_746_DIGEST, core_policies.REVIEW_746_PATHS),
                        ('reviewed_767', core_policies.REVIEW_767_BASE, core_policies.REVIEW_767_HEAD,
@@ -289,7 +310,7 @@ def backend_release(config, runner, binding):
                             'review_delta_sha256': reviewed_digest, 'continuation': continuation}
                 review_field = field
             package = None
-            if 'package.json' in paths and review_field != 'reviewed_exact_transition':
+            if 'package.json' in paths and review_field not in ('reviewed_exact_transition', 'reviewed_d5_target_transition'):
                 package = (gh.package_scripts(base, sha, checksum, reviewed_767=True) if review_field == 'reviewed_767'
                            else gh.package_scripts(base, sha, checksum, reviewed_764=True) if review_field == 'reviewed_764'
                            else gh.package_scripts(base, sha, checksum))
