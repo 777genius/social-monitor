@@ -14,6 +14,21 @@ test('proves four unique suites with a declared distinct-suite exclusion', () =>
   assert.deepEqual(verifyShardReports(completeReports()), { shards: 4, suites: 4, tests: 4 });
 });
 
+test('runs the excluded Reddit history SQL suite in the required PostgreSQL 18 job', () => {
+  const suite = 'scripts/lib/reddit-historical-missing-only.postgres.spec.ts';
+  const exclusions = parseExclusions(readFileSync('ops/ci/jest-inventory-exclusions.txt', 'utf8'));
+  assert.equal(exclusions.filter((path) => path === suite).length, 1);
+  const workflow = readFileSync('.github/workflows/pull-request.yml', 'utf8');
+  const start = workflow.indexOf('\n  reader_value_v3_postgres18:');
+  const end = workflow.indexOf('\n  production_candidate:', start);
+  assert.ok(start >= 0 && end > start);
+  const job = workflow.slice(start, end);
+  assert.match(job, /image: postgres:18\.4-alpine/);
+  assert.match(job, /INGESTION_CAPTURE_TEST_DATABASE_URL:/);
+  const command = job.split('\n').find((line) => line.includes('npx jest --config jest.config.ts --runInBand --runTestsByPath'));
+  assert.ok(command?.includes(suite));
+});
+
 const mutations = [
   ['missing shard', (value) => value.reports.pop()],
   ['empty inventory', (value) => value.reports[0].inventory = []],
