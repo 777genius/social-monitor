@@ -136,7 +136,10 @@ export const runCleanRealDayProviderAcquisitionPlan = async (
     collect: collectTarget,
     retryDisposition: (result) =>
       result.executionState === "unknown" || result.acquisitionMode === "durable_snapshot_reuse" ||
-      providerMeetsProductionBlockingPolicy(result)
+      providerMeetsProductionBlockingPolicy(result) ||
+      (result.status === "failed" &&
+        (result.observability.failureKind === "auth_failed" ||
+          result.observability.failureKind === "invalid_query"))
         ? "none"
         : result.observability.slo.retryDisposition,
     selectPreferredResult: (current, candidate) =>

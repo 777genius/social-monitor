@@ -23,6 +23,24 @@ import {
 } from "../run-reader-summary-clean-real-day-collection";
 
 describe("clean real-day provider acquisition", () => {
+  it.each(["auth_failed", "invalid_query"] as const)(
+    "does not immediately retry terminal provider failure %s",
+    async (failureKind) => {
+      const failed = target("x-twitter"), healthy = target("hacker-news");
+      const collectLive = jest.fn(async (item: typeof failed) => item === failed
+        ? { ...liveScan(item, 0), status: "failed" as const,
+            observability: unavailableProviderCollectionObservation({ targetItemCount: 10,
+              status: "failed", failureKind, targetWindowEndedAt: new Date() }) }
+        : liveScan(item, 10));
+      const scans = await runCleanRealDayProviderAcquisitionPlan({ targets: [failed, healthy],
+        closedRequestedUtcDay: false, collectLive, collectDurableSnapshot: jest.fn(), waitForXReadiness: false });
+      expect(collectLive.mock.calls.filter(([item]) => item === failed)).toHaveLength(1);
+      expect(collectLive.mock.calls.some(([item]) => item === healthy)).toBe(true);
+      expect(scans[0]).toMatchObject({ status: "failed", attemptCount: 1, observability: { failureKind } });
+      expect(scans[1]).toMatchObject({ status: "succeeded" });
+    },
+  );
+
   it("retries only a scheduled X rate limit with a reset inside the deadline", async () => {
     const x = target("x-twitter");
     const rateLimited = {
