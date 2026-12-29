@@ -126,7 +126,6 @@ def main(termination):
                    'ALTER TABLE scan_failure_queue_entries DROP COLUMN last_claimed_at; '
                    'DROP INDEX scan_retry_lane_pending_idx; '
                    'CREATE ROLE social_monitor_public_schema_owner NOLOGIN; '
-                   'CREATE ROLE social_monitor_app NOLOGIN; '
                    'CREATE ROLE social_monitor_tenant_system_runtime NOLOGIN; '
                    'CREATE ROLE social_monitor_reader_summary_publication_owner NOLOGIN; '
                    'GRANT USAGE,CREATE ON SCHEMA public TO social_monitor_public_schema_owner; '

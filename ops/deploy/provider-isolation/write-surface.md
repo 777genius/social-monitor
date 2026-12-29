@@ -78,6 +78,12 @@ synthetic lanes and a 10-item claim took about 197 ms for 20,000 rows and
 local test ran took about 47 ms and 640 ms. These are local observations, not
 production capacity evidence; index build and migration locking are not
 qualified for production. It does not isolate a hung handler or connection pool.
+The lane grant targets the existing NOLOGIN system capability, not an assumed
+application login. A read-only production role inventory found the dedicated
+system runtime inherits that capability while the ordinary app and collection
+roles do not. The isolated PostgreSQL fixture checks an inheriting worker and
+system-context RLS. This inventory is not a complete transitive grant audit or
+proof that the deployed scheduler will use the expected connection.
 Full schema, migration rollout and queue-grant validation remain required.
 
 The PostgreSQL 18 weekly-publication CI failure is one concrete example: its

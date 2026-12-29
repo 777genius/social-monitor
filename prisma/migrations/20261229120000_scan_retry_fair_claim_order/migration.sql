@@ -29,10 +29,10 @@ CREATE POLICY "lane_claim_update" ON public."scan_retry_lane_service" FOR UPDATE
   WITH CHECK (current_user = 'social_monitor_public_schema_owner' OR public.social_monitor_rls_system_access());
 DO $lane_grants$
 BEGIN
-  -- Some migration-only databases do not provision an application login.
-  -- A production cutover must independently verify this grant after roles exist.
-  IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'social_monitor_app') THEN
-    GRANT SELECT, UPDATE ("last_served") ON public."scan_retry_lane_service" TO "social_monitor_app";
+  -- The queue claimant uses the system capability, not the API login. Some
+  -- migration-only databases omit roles entirely; cutover must verify grants.
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'social_monitor_tenant_system_runtime') THEN
+    GRANT SELECT, UPDATE ("last_served") ON public."scan_retry_lane_service" TO "social_monitor_tenant_system_runtime";
   END IF;
 END;
 $lane_grants$;

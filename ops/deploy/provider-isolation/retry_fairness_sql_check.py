@@ -14,15 +14,20 @@ OWNER = 'social_monitor_public_schema_owner'
 def check(case):
     bootstrap = case.connect(case.user, 'postgres'); bootstrap.autocommit = True
     admin = None
-    created_role = created_app = created_db = False
+    created_role = created_capability = created_worker = created_db = False
     try:
         with bootstrap.cursor() as cur:
             cur.execute('SELECT 1 FROM pg_roles WHERE rolname=%s', (OWNER,))
             if cur.fetchone() is None:
                 cur.execute(f'CREATE ROLE {OWNER} NOLOGIN'); created_role = True
-            cur.execute("SELECT 1 FROM pg_roles WHERE rolname='social_monitor_app'")
+            cur.execute("SELECT 1 FROM pg_roles WHERE rolname='social_monitor_tenant_system_runtime'")
             if cur.fetchone() is None:
-                cur.execute('CREATE ROLE social_monitor_app NOLOGIN'); created_app = True
+                cur.execute('CREATE ROLE social_monitor_tenant_system_runtime NOLOGIN'); created_capability = True
+            cur.execute("SELECT 1 FROM pg_roles WHERE rolname='test_lane_worker'")
+            if cur.fetchone() is not None:
+                raise AssertionError('test worker role already exists')
+            cur.execute('CREATE ROLE test_lane_worker NOLOGIN INHERIT'); created_worker = True
+            cur.execute('GRANT social_monitor_tenant_system_runtime TO test_lane_worker')
             cur.execute(f'CREATE DATABASE {DATABASE}'); created_db = True
         admin = case.connect(case.user, DATABASE); admin.autocommit = True
         with admin.cursor() as cur:
@@ -96,7 +101,7 @@ def check(case):
                 case.assertEqual({str(row[0]): row[1] for row in cur.fetchall()}, {binding_a: False, binding_b: True})
             finally:
                 held.close()
-            cur.execute('SET ROLE social_monitor_app')
+            cur.execute('SET ROLE test_lane_worker')
             try:
                 cur.execute("SELECT set_config('fixture.workspace',%s,false)", (workspace,))
                 cur.execute('SELECT count(*) FROM scan_retry_lane_service'); case.assertEqual(cur.fetchone(), (2,))
@@ -177,7 +182,8 @@ def check(case):
         with bootstrap.cursor() as cur:
             if created_db: cur.execute(f'DROP DATABASE {DATABASE}')
             if created_role: cur.execute(f'DROP ROLE {OWNER}')
-            if created_app: cur.execute('DROP ROLE social_monitor_app')
+            if created_worker: cur.execute('DROP ROLE test_lane_worker')
+            if created_capability: cur.execute('DROP ROLE social_monitor_tenant_system_runtime')
         bootstrap.close()
 
 
@@ -218,7 +224,7 @@ def check_backup_round_trip(case, admin_cursor, tenant, workspace, binding):
         bootstrap.close()
 
 
-def check_without_application_role(case):
+def check_without_runtime_roles(case):
     """Ordered migration must also work in a role-free disposable database."""
     bootstrap = case.connect(case.user, 'postgres'); bootstrap.autocommit = True
     database = 'test_retry_migration_no_app'
@@ -226,9 +232,9 @@ def check_without_application_role(case):
     created_db = created_owner = False
     try:
         with bootstrap.cursor() as cur:
-            cur.execute("SELECT 1 FROM pg_roles WHERE rolname='social_monitor_app'")
+            cur.execute("SELECT 1 FROM pg_roles WHERE rolname IN ('social_monitor_app','social_monitor_tenant_system_runtime')")
             if cur.fetchone() is not None:
-                raise AssertionError('test requires an absent application role')
+                raise AssertionError('test requires absent runtime roles')
             cur.execute('SELECT 1 FROM pg_roles WHERE rolname=%s', (OWNER,))
             if cur.fetchone() is None:
                 cur.execute(f'CREATE ROLE {OWNER} NOLOGIN'); created_owner = True
@@ -244,7 +250,7 @@ def check_without_application_role(case):
             cur.execute((REPO / 'prisma/migrations/20261229120000_scan_retry_fair_claim_order/migration.sql').read_text())
             cur.execute("SELECT to_regclass('public.scan_retry_lane_service') IS NOT NULL")
             case.assertEqual(cur.fetchone(), (True,))
-            cur.execute("SELECT 1 FROM pg_roles WHERE rolname='social_monitor_app'")
+            cur.execute("SELECT 1 FROM pg_roles WHERE rolname IN ('social_monitor_app','social_monitor_tenant_system_runtime')")
             case.assertIsNone(cur.fetchone())
     finally:
         if admin is not None: admin.close()
