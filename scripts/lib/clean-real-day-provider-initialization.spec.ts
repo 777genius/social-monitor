@@ -35,13 +35,16 @@ it('isolates malformed Reddit initialization from other collection providers', a
   }
 });
 
-it('times out an unresponsive local X collector and persists a later source', async () => {
+it.each([false, true])('times out an unresponsive local X collector and persists a later source (parallel=%s)', async (parallel) => {
   const server = new Server();
   let requests = 0, cancellations = 0;
-  let sawCancellation!: () => void;
+  let sawCancellation!: () => void, sawRequest!: () => void, sawXFinished!: () => void;
   const cancelled = new Promise<void>((resolve) => { sawCancellation = resolve; });
+  const requested = new Promise<void>((resolve) => { sawRequest = resolve; });
+  const xFinished = new Promise<void>((resolve) => { sawXFinished = resolve; });
   server.addService(XCollectorServiceService, { collectDailySearch(call: ServerUnaryCall<CollectDailySearchRequest, CollectDailySearchResponse>) {
     requests += 1;
+    sawRequest();
     call.on('cancelled', () => { cancellations += 1; sawCancellation(); });
   } });
   const port = await new Promise<number>((resolve, reject) => {
@@ -52,12 +55,17 @@ it('times out an unresponsive local X collector and persists a later source', as
     timeout: process.env.X_COLLECTOR_GRPC_TIMEOUT_MS };
   process.env.X_COLLECTOR_ENABLED = '1';
   process.env.X_COLLECTOR_GRPC_ADDRESS = `127.0.0.1:${port}`;
-  process.env.X_COLLECTOR_GRPC_TIMEOUT_MS = '1000';
+  process.env.X_COLLECTOR_GRPC_TIMEOUT_MS = parallel ? '4000' : '1000';
   const clients: XCollectorServiceClient[] = [];
   jest.spyOn(GrpcXDailyCollectorClient, 'connect').mockImplementation(({ address, clock, options }) => {
     const raw = new XCollectorServiceClient(address, credentials.createInsecure());
     clients.push(raw);
-    return new GrpcXDailyCollectorClient(raw, clock, options);
+    const client = new GrpcXDailyCollectorClient(raw, clock, options);
+    const collect = client.collectDailySearch.bind(client);
+    jest.spyOn(client, 'collectDailySearch').mockImplementation(async (input) => {
+      try { return await collect(input); } finally { sawXFinished(); }
+    });
+    return client;
   });
   const network = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected external network'));
   jest.spyOn(HttpReadabilityArticleContentExtractor.prototype, 'extract').mockRejectedValue(new Error('No external HTTP'));
@@ -67,6 +75,15 @@ it('times out an unresponsive local X collector and persists a later source', as
     title: 'Synthetic', body: 'Synthetic', publishedAt: now,
   }], nextCursor: 'synthetic-timeout-next', warnings: [] });
   const db = new AcquisitionDatabaseFixture();
+  let sawHealthyCursor!: () => void;
+  const healthyCursor = new Promise<void>((resolve) => { sawHealthyCursor = resolve; });
+  const cursors = db.tables.cursorCheckpoint!;
+  const createCursor = cursors.create.bind(cursors);
+  jest.spyOn(cursors, 'create').mockImplementation(async (args) => {
+    const row = await createCursor(args);
+    if (args.data?.providerKey === 'hacker-news') sawHealthyCursor();
+    return row;
+  });
   const x: CleanRealDaySourceBindingTarget = {
     tenantId: '11111111-1111-4111-8111-111111111111', workspaceId: '22222222-2222-4222-8222-222222222222',
     interestId: '33333333-3333-4333-8333-333333333333', interestQuery: 'synthetic', providerKey: 'x-twitter',
@@ -76,12 +93,24 @@ it('times out an unresponsive local X collector and persists a later source', as
   const hn: CleanRealDaySourceBindingTarget = { ...x, providerKey: 'hacker-news',
     sourceBindingId: '66666666-6666-4666-8666-666666666666', scanPolicyId: '77777777-7777-4777-8777-777777777777' };
   let timer: NodeJS.Timeout | undefined;
+  let pending: Promise<unknown> | undefined;
   try {
     const end = new Date(`${now.toISOString().slice(0, 10)}T00:00:00.000Z`);
     end.setUTCDate(end.getUTCDate() + 1);
-    const results = await executeCleanRealDayProviderAcquisition({ targets: [x, hn], connection: db.connection,
+    const collection = executeCleanRealDayProviderAcquisition({ targets: [x, hn], connection: db.connection,
       durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader, requestedUtcDay: now.toISOString().slice(0, 10),
-      targetWindowEndedAt: end, runStartedAt: now, waitForXReadiness: false });
+      targetWindowEndedAt: end, runStartedAt: now, waitForXReadiness: false, parallelInitialSources: parallel });
+    pending = collection.catch(() => undefined);
+    if (parallel) {
+      const beforeTimeout = await Promise.race([
+        Promise.all([requested, healthyCursor]).then(() => 'healthy' as const),
+        xFinished.then(() => 'finished' as const),
+        pending.then(() => 'settled' as const),
+      ]);
+      expect(beforeTimeout).toBe('healthy');
+      expect(cancellations).toBe(0);
+    }
+    const results = await collection;
     const deadline = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('No gRPC cancellation')), 2_000); });
     await Promise.race([cancelled, deadline]);
     expect(results[0]).toMatchObject({ providerKey: 'x-twitter', status: 'failed', attemptCount: 1,
@@ -99,6 +128,7 @@ it('times out an unresponsive local X collector and persists a later source', as
     if (timer) clearTimeout(timer);
     for (const client of clients) client.close();
     server.forceShutdown();
+    await pending;
     if (saved.enabled === undefined) delete process.env.X_COLLECTOR_ENABLED; else process.env.X_COLLECTOR_ENABLED = saved.enabled;
     if (saved.address === undefined) delete process.env.X_COLLECTOR_GRPC_ADDRESS; else process.env.X_COLLECTOR_GRPC_ADDRESS = saved.address;
     if (saved.timeout === undefined) delete process.env.X_COLLECTOR_GRPC_TIMEOUT_MS; else process.env.X_COLLECTOR_GRPC_TIMEOUT_MS = saved.timeout;

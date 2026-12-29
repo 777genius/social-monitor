@@ -146,20 +146,24 @@ it("continues scheduled acquisition when a provider cannot initialize", async ()
   }
 });
 
-it("persists an independent source while another initial fetch is held", async () => {
+it.each(["reddit", "x-twitter"] as const)("persists an independent source while %s is held", async (heldProvider) => {
+  const savedX = { enabled: process.env.X_COLLECTOR_ENABLED, address: process.env.X_COLLECTOR_GRPC_ADDRESS };
+  process.env.X_COLLECTOR_ENABLED = "1";
+  process.env.X_COLLECTOR_GRPC_ADDRESS = "127.0.0.1:54321";
   const db = new AcquisitionDatabaseFixture();
   const now = new Date("2026-09-04T12:00:00.000Z");
   const scope = { tenantId: "11111111-1111-4111-8111-111111111111",
     workspaceId: "22222222-2222-4222-8222-222222222222",
     interestId: "33333333-3333-4333-8333-333333333333", interestQuery: "synthetic" };
-  const held: CleanRealDaySourceBindingTarget = { ...scope, providerKey: "reddit",
+  const held: CleanRealDaySourceBindingTarget = { ...scope, providerKey: heldProvider,
     sourceBindingId: "44444444-4444-4444-8444-444444444444", scanPolicyId: "55555555-5555-4555-8555-555555555555",
     config: { mode: "search", limit: 1 }, sourceQuery: { mode: "search", query: "synthetic" } };
   const healthy: CleanRealDaySourceBindingTarget = { ...held, providerKey: "hacker-news",
     sourceBindingId: "66666666-6666-4666-8666-666666666666", scanPolicyId: "77777777-7777-4777-8777-777777777777" };
-  let releaseHeld!: () => void, markHealthyCursor!: () => void;
+  let releaseHeld!: () => void, markHealthyCursor!: () => void, markHeldStarted!: () => void;
   const hold = new Promise<void>((resolve) => { releaseHeld = resolve; });
   const healthyCursor = new Promise<void>((resolve) => { markHealthyCursor = resolve; });
+  const heldStarted = new Promise<void>((resolve) => { markHeldStarted = resolve; });
   let holding = false;
   let timer: NodeJS.Timeout | undefined;
   jest.spyOn(SystemClock.prototype, "now").mockReturnValue(now);
@@ -175,9 +179,10 @@ it("persists an independent source while another initial fetch is held", async (
   jest.spyOn(RegistrySourceFetcherAdapter.prototype, "fetch").mockImplementation(async (command) => {
     if (command.sourceBindingId === held.sourceBindingId) {
       holding = true;
+      markHeldStarted();
       await hold;
       holding = false;
-      throw new SourceFetchError({ providerKey: "reddit", kind: "rate_limited",
+      throw new SourceFetchError({ providerKey: heldProvider, kind: "rate_limited",
         retryable: true, message: "synthetic held source failure" });
     }
     if (command.sourceBindingId !== healthy.sourceBindingId) throw new Error("Unexpected synthetic binding");
@@ -192,7 +197,7 @@ it("persists an independent source while another initial fetch is held", async (
   const settled = pending.then((value) => ({ value }), (error: unknown) => ({ error }));
   try {
     const observed = await Promise.race([
-      healthyCursor.then(() => "cursor" as const),
+      Promise.all([healthyCursor, heldStarted]).then(() => "cursor" as const),
       settled.then(() => "settled" as const),
       new Promise<"timeout">((resolve) => { timer = setTimeout(() => resolve("timeout"), 5_000); }),
     ]);
@@ -207,12 +212,14 @@ it("persists an independent source while another initial fetch is held", async (
     if (timer !== undefined) clearTimeout(timer);
     releaseHeld();
     await settled;
+    if (savedX.enabled === undefined) delete process.env.X_COLLECTOR_ENABLED; else process.env.X_COLLECTOR_ENABLED = savedX.enabled;
+    if (savedX.address === undefined) delete process.env.X_COLLECTOR_GRPC_ADDRESS; else process.env.X_COLLECTOR_GRPC_ADDRESS = savedX.address;
     jest.restoreAllMocks();
   }
   const completed = await settled;
   if ("error" in completed) throw completed.error;
   expect(completed.value).toEqual(expect.arrayContaining([
-    expect.objectContaining({ providerKey: "reddit", status: "failed" }),
+    expect.objectContaining({ providerKey: heldProvider, status: "failed" }),
     expect.objectContaining({ providerKey: "hacker-news", status: "succeeded" }),
   ]));
 }, 15_000);
