@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { loadPrismaRuntimeClient } from '@social-monitor/platform-persistence/prisma-runtime-client';
+import { redditHistoricalAtomicProjection } from './reddit-historical-atomic-projection';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FixedClock, tenantId, workspaceId } from '@social-monitor/shared-kernel';
@@ -171,6 +174,57 @@ sqlTest('atomically rolls back Reddit source insertion when a feed key is alread
       if (roleCreated) await f.pool.query(`DROP OWNED BY "${role}"; DROP ROLE "${role}"`);
     } finally { await f.close(); }
   }
+}, 20_000);
+
+sqlTest('runs atomic Reddit projection through the generated Prisma client', async () => {
+  const f = await capturePostgresFixture(url!, randomUUID().replaceAll('-', ''));
+  const schema = (await f.pool.query('SELECT current_schema() AS name')).rows[0].name as string;
+  const Client = loadPrismaRuntimeClient<new (options: { adapter: PrismaPg }) => { $disconnect(): Promise<void> }>();
+  const prisma = new Client({ adapter: new PrismaPg(f.pool, { schema, disposeExternalPool: false }) });
+  try {
+    await f.pool.query(`ALTER TABLE source_items ADD COLUMN raw_pointer text,
+      ADD COLUMN schema_version integer NOT NULL DEFAULT 1,
+      ALTER COLUMN created_at SET DEFAULT now(), ADD UNIQUE (tenant_id,workspace_id,provider_key,provider_item_id);
+      CREATE TYPE "FeedItemStatus" AS ENUM ('VISIBLE','HIDDEN');
+      CREATE TABLE feed_items (id uuid PRIMARY KEY,tenant_id uuid,workspace_id uuid,interest_id uuid,
+        source_item_id uuid,source_binding_id uuid,provider_key text,dedupe_key text,canonical_url text,title text,
+        body_preview text,author_handle text,published_at timestamptz,observed_at timestamptz,status "FeedItemStatus",
+        created_at timestamptz DEFAULT now(),updated_at timestamptz NOT NULL,provider_metadata jsonb,
+        UNIQUE (tenant_id,interest_id,dedupe_key));
+      CREATE TABLE source_item_engagement_snapshots (tenant_id uuid,workspace_id uuid,source_item_id uuid,
+        provider_key text,score bigint,comments bigint,likes bigint,reposts bigint,replies bigint,quotes bigint,
+        bookmarks bigint,impressions bigint,views bigint,points bigint,stars bigint,forks bigint,stars_gained bigint,
+        provider_rank integer,upvote_ratio_bps integer,metrics_hash text,first_observed_at timestamptz,
+        last_observed_at timestamptz,last_changed_at timestamptz,last_observation_at timestamptz,
+        next_observation_due_at timestamptz,schema_version integer,created_at timestamptz,updated_at timestamptz,
+        PRIMARY KEY (tenant_id,workspace_id,source_item_id));
+      CREATE TABLE feed_signal_baseline_samples (id uuid PRIMARY KEY,tenant_id uuid,workspace_id uuid,interest_id uuid,
+        feed_item_id uuid,provider_key text,source_key text,content_type text,strength double precision,
+        published_at timestamptz,observed_at timestamptz,created_at timestamptz DEFAULT now(),updated_at timestamptz,
+        UNIQUE (tenant_id,workspace_id,feed_item_id));`);
+    const atomic = redditHistoricalAtomicProjection(prisma as never, { generate: randomUUID });
+    const binding = createSourceBinding(scope);
+    let externalId = 'reddit:prisma';
+    const collect = () => collectAndProjectScan({ ...scope, scanJobId: 'scan', correlationId: 'fixture',
+      sourceQuery: { mode: 'search', query: 'fixture' } } as never, binding,
+    { ...scope, scanJobId: 'scan', workerId: 'fixture', fencingToken: 'fixture',
+      expiresAt: new Date('2026-12-30T00:00:00Z') } as never, {
+      sourceFetcher: { fetch: async () => ({ items: [{ externalId, canonicalUrl: 'https://example.test/prisma',
+        title: 'Fixture', body: 'Fixture', publishedAt: observed }] }) },
+      sourceItems: { saveBatch: async () => { throw new Error('outside transaction'); } },
+      feedProjection: { project: async () => { throw new Error('outside transaction'); } },
+      sourceFeedTransaction: atomic, scanCursors: { findBySourceBinding: async () => null, save: async () => {} },
+      sourceItemMetadataProjection: noopSourceItemMetadataProjection, sourceItemEnrichment: noopSourceItemEnrichment,
+      conversationProjection: noopConversationProjection, candidateMemory: NOOP_SOURCE_CANDIDATE_MEMORY,
+      sourceEngagementProjection: noopSourceEngagementProjection, ids: { generate: randomUUID },
+      clock: new FixedClock(new Date('2026-12-29T00:00:00Z')),
+    });
+    await expect(collect()).resolves.toMatchObject({ projectionResult: { projected: 1 } });
+    externalId = 'reddit:conflict';
+    await expect(collect()).rejects.toMatchObject({ code: 'P2002' });
+    expect((await f.pool.query('SELECT provider_item_id FROM source_items')).rows).toEqual([{ provider_item_id: 'reddit:prisma' }]);
+    expect((await f.pool.query('SELECT count(*)::int AS n FROM feed_items')).rows[0].n).toBe(1);
+  } finally { await prisma.$disconnect(); await f.close(); }
 }, 20_000);
 
 sqlTest('historical Reddit recovery does not purge other sources engagement history', async () => {
