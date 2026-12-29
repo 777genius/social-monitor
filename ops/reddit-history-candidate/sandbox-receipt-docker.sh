@@ -17,4 +17,5 @@ docker exec "$container" pg_isready -U postgres >/dev/null
 docker exec "$container" createdb -U postgres "$database"
 docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -U postgres -d "$database" < ops/reddit-history-candidate/sandbox-receipt.sql >/dev/null
 docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -U postgres -d "$database" < ops/reddit-history-candidate/sandbox-receipt-test.sql >/dev/null
+docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -U postgres -d "$database" < ops/reddit-history-candidate/sandbox-current-guard.sql >/dev/null
 printf 'Synthetic receipt attribution passed on PostgreSQL 18\n'

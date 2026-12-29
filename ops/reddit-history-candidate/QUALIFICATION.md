@@ -170,3 +170,23 @@ write after closure. A negative control with the row lock removed fails the
 race test. This is not a production role-closure proof: the native watchdog,
 backend termination, role OID reuse, installation and trusted admission remain
 unimplemented and unqualified.
+
+Read-only production inspection on 2026-12-29 found one enabled Reddit binding
+in the scheduled tenant/workspace. PostgreSQL 18 has FORCE RLS on source and
+feed tables and already installs two `ENABLE ALWAYS` triggers on each. Their
+`social_monitor_current_source_guard` accepts only the session login
+`social_monitor_collection_v2` with pinned role OID; it rejects other logins,
+including an administrator writing directly. That role has SELECT/INSERT/UPDATE
+but not DELETE/TRUNCATE/TRIGGER on those tables, cannot create in `public` or
+set `session_replication_role`, and was closed with no active backend when
+inspected. The role's source/feed guard means per-source login roles cannot be
+introduced without a separately coordinated change to that existing guard.
+
+A disposable PostgreSQL fixture now composes an adapted copy of the observed
+row and truncate guards with the receipt trigger. It verifies the admitted
+synthetic login still records a receipt, other logins are rejected, and the
+native ALWAYS row and truncate guards are not bypassed in replica mode. A
+negative control removing ALWAYS makes the fixture fail. The synthetic role
+name differs from production and this test does not change or fully verify the
+production guard, role custody, permissions, concurrency with the live timer,
+or any future installation.
