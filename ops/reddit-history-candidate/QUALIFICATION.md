@@ -1,0 +1,42 @@
+# Historical recovery qualification, 2026-12-29
+
+This is a sandbox candidate, not authorization to install or execute it on the production writer. The production router rejects `historical-reddit`. The checked host snapshot is pinned by `render-preclaim-candidate.py`; the sandbox entrypoint and Dockerfile explicitly prohibit production use.
+
+For Reddit, the candidate limits target dates to closed UTC days 2026-12-19 through 2026-12-26 and reports `BEST_EFFORT_PARTIAL`. Search/listing API bounds do not establish complete historical coverage. It suppresses identities already present in the scoped feed and may reuse an unchanged source to restore a missing feed projection. Reuse requires the same binding, canonical URL and publication timestamp; any mismatch fails closed. New source and feed writes are insert-only. It disables the live cursor, enrichment and comment fetch, and fails on ambiguous scope, duplicate identities, unexpected conversation units or a conflicting feed insert. These are local implementation changes, not an installed release.
+
+The candidate terminal validator now refuses a report with no inserted or
+projected rows, an unknown execution state, or a receipt whose aggregate counts
+did not increase monotonically by at least the reported insert/projection counts.
+Existing posts in the requested window alone
+cannot certify a recovery. Aggregate counts do not prove which writer changed
+the data; scoped write evidence and a separate safe terminal for empty results
+remain required before use on production.
+
+Verified locally: targeted Jest tests; a disposable, networkless PostgreSQL 18 container exercised the unchanged host fence role SQL, including replacement-OID refusal; `synthetic-postgres-e2e.sh` starts an independent disposable PostgreSQL 17 cluster on a private Unix socket and exercises the real Reddit provider against a synthetic client, scoped lookup, preserved-source/missing-feed repair, new source/feed projection and mismatched-source refusal. The PostgreSQL test uses fixture persistence clients and does not exercise the complete production operator, container entrypoint, provider network, role lifecycle or receipt path. The earlier `image-evidence.json` describes an older source snapshot and cannot qualify the current files.
+
+The reproducible Linux fixture commands are `bash ops/reddit-history-candidate/build-synthetic-image.sh` followed by `bash ops/reddit-history-candidate/synthetic-operator-linux.sh`. Synthetic image `sha256:4d554a0f841afc10df7068b3d01980246007307637e62049eaca48637596a420` includes the retained-source repair and passed the pinned native lock and role SQL, conflicting second lock descriptor, termination of a separate PostgreSQL session, fixture collector, modified candidate cleanup, and state/artifact proof validation, including tampering refusal. This paragraph was updated after that image was built; no executable source changed in that update. PostgreSQL 18 and the fixture process ran without network; fixture dependencies were mounted read-only. The report and persistence clients were synthetic, cleanup was adapted in memory from the pinned router, and watchdog/container checks were simulated; native admission and a real production operator were not exercised. The first attempt exposed that jq 1.6 rejects `$end` as a variable; the validator now uses `$window_end`. The production host reports jq 1.7. This evidence is not production qualification.
+
+The operator fixture additionally checks the pinned native lock from a new OS
+process with no inherited lock descriptor: it must be blocked while the first
+process holds the lock and acquire it after release. This does not exercise the
+production admission, scheduler, watchdog, container lifecycle or crash recovery.
+
+Required before any Reddit production run: construct and review a complete host-contract integration preserving existing history, admission, role, watchdog and replay fences; test success, zero-result, failures and ambiguous writes against synthetic PostgreSQL and disposable synthetic provider/runtime; prove source-to-image and all installed pin/custody bindings; establish a safe terminal for empty/failed collection and a non-replayable receipt; verify live database scope and all source/feed/conversation/cursor side effects. No candidate has passed those gates.
+
+An independent, installed production route was invoked once for X 2026-12-20: record `20261229T093737Z-eb2a4a81-9fa8-4944-88ab-8c41a581e46c`, `COMPLETED_PARTIAL`, collector exit 1, zero rows added, proof present, watchdog inactive, container absent. Its report marks the scan failed and provider unavailable. The provider ledger records nine completed zero-result runs and one failed run; bounded service-log evidence includes rate-limit errors and status 403. The precise cause and recoverability are unproven. Do not replay the date or bypass its ledger. Read-only ledger checks permit 2026-12-21 through 2026-12-26, but available historical results and current absence of 403 are not established. Existing qualified HN/RSS/GitHub/Reddit partition manifests contain no 2026-12-19 through 2026-12-26 partitions.
+
+Read-only month inventory at 2026-12-29 10:42 UTC found no X source items by
+published UTC day on December 4–16 and 19–26, and no GitHub Trending source
+items on December 8–10 and 19–26. Reddit has at least one source item on
+December 1–18 and 27–29, and none on December 19–26; this does not establish
+that any nonempty day is complete. Telegram has no source item on December 19.
+For the fixed X recovery scope, the installed read-only ledger check allowed
+December 4–15, 19 and 21–26, but refused December 16 and 20; UTC-scoped source
+and overlapping-scan checks were empty for those candidate days. These checks
+do not authorize a run or prove upstream availability. Four-hour X collector
+logs still contained lines matching 403/authentication and rate-limit indicators, so
+consuming another dated ledger slot without proof of recovery risks losing it.
+In the 09:00 UTC hour, the account-event aggregate recorded nine successful
+passes with zero fetched items and one failed authentication pass; this is not
+proof that any other historical date is unavailable.
+The installed GitHub archive manifest has no December 8–10 or 19–26 partition.

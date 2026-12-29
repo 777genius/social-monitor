@@ -1,0 +1,13 @@
+# Disposable fixture image; never use as a production writer.
+FROM node:24-bookworm-slim
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends jq postgresql-client python3 && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY package.json package-lock.json tsconfig.json jest.config.ts ./
+COPY test/tsconfig.jest.json ./test/
+COPY apps ./apps
+COPY libs ./libs
+COPY scripts ./scripts
+COPY prisma ./prisma
+COPY ops/reddit-history-candidate ./ops/reddit-history-candidate
+RUN mkdir -p /app/node_modules /snapshot /fixture && touch /snapshot/fence /snapshot/router && chmod -R a+rX /app

@@ -144,6 +144,9 @@ export class RedditSourceProvider implements SourceProviderPort {
       });
     }
 
+    if (context.config?.redditHistoricalBestEffort === true) {
+      throw new Error('Bounded Reddit historical collection requires configured scan passes');
+    }
     const listingQuery =
       plan.query.mode === "listing"
         ? parseListingQuery(plan.query.query)

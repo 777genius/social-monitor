@@ -26,6 +26,7 @@ import {
   sourceQueryLaneForPass,
 } from './reddit-source-window-and-lanes';
 import { readAdaptivePaginationPolicy } from '../adaptive-source-pagination';
+import { historicalRedditPasses } from './reddit-historical-best-effort';
 
 /** Multi-lane retrieval, pagination, dedupe and comment hydration under one provider scan. */
 export async function collectRedditScanPasses(client: RedditClientPort, params: {
@@ -42,17 +43,21 @@ export async function collectRedditScanPasses(client: RedditClientPort, params: 
   readonly rankingPlan: SourceItemRankingPlan;
   readonly config: SourceProviderScanContext["config"];
 }): Promise<SourceProviderScanResult> {
+  const targetPublishedWindow = readTargetPublishedWindow(params.config);
+  const bestEffort = params.config?.redditHistoricalBestEffort === true;
+  const passes = bestEffort ? historicalRedditPasses(params.passes, targetPublishedWindow) : params.passes;
   const perPassFallbackLimit = Math.max(
     1,
-    Math.ceil(params.plan.maxItems / params.passes.length),
+    Math.ceil(params.plan.maxItems / passes.length),
   );
   const pagination = readAdaptivePaginationPolicy({
-    config: params.config,
+    config: bestEffort ? { ...params.config, adaptivePagination: {
+      enabled: true, maxPages: 5, minNewItemsPerPage: 1, maxDuplicateRate: 1,
+    } } : params.config,
     cursorModel: redditCapabilityProfile.cursorModel,
     firstPageLimit: params.plan.maxItems,
   });
   const paginationPolicy = pagination.enabled ? pagination.policy : undefined;
-  const targetPublishedWindow = readTargetPublishedWindow(params.config);
   const observedAt = targetPublishedWindow?.observedAt;
   const openWindow = targetPublishedWindow !== undefined && observedAt !== undefined &&
     targetPublishedWindow.startInclusive <= observedAt && observedAt < targetPublishedWindow.endExclusive;
@@ -62,18 +67,19 @@ export async function collectRedditScanPasses(client: RedditClientPort, params: 
   let incompleteScan = false;
   let firstFailure: unknown;
 
-  for (const pass of params.passes) {
+  for (const pass of passes) {
     const limit = pass.maxItems ?? perPassFallbackLimit;
     const minScore = pass.minScore ?? params.fallbackMinScore;
     const commentExpansion = selectedCommentExpansionForPass({
-      pass,
-      fallbackIncludeComments: params.fallbackIncludeComments,
+      pass: bestEffort ? { ...pass, includeComments: false } : pass,
+      fallbackIncludeComments: bestEffort ? false : params.fallbackIncludeComments,
       fallbackMaxCommentsPerPost: params.fallbackMaxCommentsPerPost,
       fallbackCommentDepth: params.fallbackCommentDepth,
       fallbackCommentSort: params.fallbackCommentSort,
       minScore,
     });
     let cursor: string | undefined;
+    const seenCursors = new Set<string>();
     let pageCount = 0;
     let passNewItemCount = 0;
     let duplicateItemCount = 0;
@@ -180,6 +186,13 @@ export async function collectRedditScanPasses(client: RedditClientPort, params: 
         break;
       }
 
+      if (bestEffort) {
+        if (seenCursors.has(nextCursor)) break;
+        seenCursors.add(nextCursor);
+        cursor = nextCursor;
+        continue;
+      }
+
       if (
         shouldContinuePastEmptyTargetWindowPage({
           pageNewItemCount,
@@ -220,7 +233,7 @@ export async function collectRedditScanPasses(client: RedditClientPort, params: 
 
   // Retry incomplete historical windows; expose partial live scans as incomplete.
   if (firstFailure !== undefined &&
-      ((targetPublishedWindow !== undefined && !openWindow) || failedPasses === params.passes.length)) {
+      ((targetPublishedWindow !== undefined && !openWindow) || failedPasses === passes.length)) {
     throw firstFailure;
   }
 
@@ -246,7 +259,7 @@ export async function collectRedditScanPasses(client: RedditClientPort, params: 
   return {
     items: rankedItems,
     conversationUnits: conversationResult.conversationUnits,
-    ...(incompleteScan ? { collection: { complete: false, backfillPending: true } } : {}),
+    ...(incompleteScan || bestEffort ? { collection: { complete: false, backfillPending: true } } : {}),
     warnings: compactUnique([...warnings, ...conversationResult.warnings]),
   };
 }

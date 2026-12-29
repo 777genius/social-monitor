@@ -114,6 +114,7 @@ const {
   outputPath,
   exactDateArtifact,
   xLateWindow,
+  redditHistoricalBestEffort,
   targetPublishedWindow,
   targetPublishedWindowConfig,
   maintenanceScope,
@@ -160,6 +161,7 @@ async function main(): Promise<void> {
       report,
       requireExactDatePath: exactDateArtifact,
       allowPartialProviderWindow: xLateWindow,
+      allowBestEffortReddit: redditHistoricalBestEffort,
       ...(xLateWindow ? { partialProviderWindow: targetPublishedWindow } : {}),
       ...(maintenanceScope === undefined
         ? {}
@@ -354,6 +356,7 @@ async function tryRunCollection(): Promise<
         ? parseScheduledXRetryDeadline(process.env.SOCIAL_MONITOR_X_DEFERRED_RETRY_DEADLINE_MS)
         : undefined,
       xMissingOnly: xLateWindow,
+      redditHistoricalBestEffort,
     });
     const completedAt = new Date();
     const freshWindow = await readFreshWindowProof(
@@ -388,7 +391,7 @@ async function tryRunCollection(): Promise<
       report: {
         ...reportWithoutSecretGate,
         qualityGates,
-        blockingPassed: !xLateWindow && Object.values(qualityGates).every(Boolean),
+        blockingPassed: !xLateWindow && !redditHistoricalBestEffort && Object.values(qualityGates).every(Boolean),
       },
     };
   } catch (error) {
@@ -513,6 +516,8 @@ function configForTargetPublishedWindow(
       ? { windowEnd: targetPublishedWindow.endExclusive,
           ...(xLateWindow ? { windowHours: (Date.parse(targetPublishedWindow.endExclusive) - Date.parse(targetPublishedWindow.startInclusive)) / 3_600_000 } : {}) }
       : {}),
+    ...(providerKey === 'reddit' && redditHistoricalBestEffort
+      ? { redditHistoricalBestEffort: true } : {}),
     targetPublishedWindow: targetPublishedWindowConfig,
   };
 }
@@ -864,6 +869,7 @@ function buildReport(params: {
       xCollectorConfigured: xCollectorConfigured(),
       targetPublishedWindow,
       ...(xLateWindow ? { coverage: "PARTIAL_PROVIDER_WINDOW" as const } : {}),
+      ...(redditHistoricalBestEffort ? { coverage: "BEST_EFFORT_PARTIAL" as const } : {}),
     },
     run: {
       startedAt: params.startedAt.toISOString(),
@@ -875,7 +881,7 @@ function buildReport(params: {
     freshWindow: params.freshWindow,
     targetWindow: params.targetWindow,
     qualityGates,
-    blockingPassed: !xLateWindow && allQualityGatesPassed(qualityGates),
+    blockingPassed: !xLateWindow && !redditHistoricalBestEffort && allQualityGatesPassed(qualityGates),
   };
 }
 

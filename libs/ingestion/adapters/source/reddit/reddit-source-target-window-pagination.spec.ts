@@ -11,9 +11,83 @@ import type {
   RedditListSubredditPostsRequest,
 } from "./reddit-client.port";
 import { RedditSourceProvider } from "./reddit-source.provider";
+import { buildSourceFetchTelemetry } from '../source-fetch-result-assembly';
+import { successfulScanCollectionExecutionMetadata } from '../../../features/execute-scan/scan-collection-execution-metadata';
 import type { RedditTokenProviderPort } from "./reddit-token-provider.port";
 
 describe("RedditSourceProvider target window pagination", () => {
+  it('collects bounded historical month/new pages, filtering UTC and deduplicating across lanes', async () => {
+    const target = redditPost({ id: 'target', createdUtc: Date.parse('2026-12-19T12:00:00Z') / 1000 });
+    const client = new CapturingRedditClient(new Map([
+      ['ClaudeAI:top:month|after:', { after: 'next', posts: [redditPost({ id: 'newer', createdUtc: Date.parse('2026-12-21T12:00:00Z') / 1000 })] }],
+      ['ClaudeAI:top:month|after:next', { posts: [target] }],
+      ['ClaudeAI:new:|after:', { posts: [target] }],
+    ]));
+    const comments = jest.spyOn(client, 'listPostComments');
+    const provider = new RedditSourceProvider(client, new StaticTokenProvider());
+    const context = scanContext({ maxItems: 4, redditHistoricalBestEffort: true, includeComments: true,
+      targetPublishedWindow: { startInclusive: '2026-12-19T00:00:00.000Z', endExclusive: '2026-12-20T00:00:00.000Z', observedAt: '2026-12-28T00:00:00.000Z' },
+      scanPasses: [{ mode: 'listing', subreddit: 'ClaudeAI', listing: 'top', topTime: 'day', maxItems: 2, includeComments: true }] });
+    const result = await provider.scan(provider.planScan({ mode: 'search', query: 'ClaudeAI top' }, context), context);
+    expect(client.listingRequests.map(request => [request.listing, request.topTime, request.after])).toEqual([
+      ['top', 'month', undefined], ['top', 'month', 'next'], ['new', undefined, undefined],
+    ]);
+    expect(result.items.map(item => item.externalId)).toEqual(['reddit:t3_target']);
+    expect(comments).not.toHaveBeenCalled();
+    expect(result.collection).toEqual({ complete: false, backfillPending: true });
+  });
+  it('continues past a duplicate-only historical page and finds later new items', async () => {
+    const stamp = Date.parse('2026-12-19T12:00:00Z') / 1000;
+    const client = new CapturingRedditClient(new Map([
+      ['ClaudeAI:top:month|after:', { posts: [redditPost({ id: 'first', createdUtc: stamp })] }],
+      ['ClaudeAI:new:|after:', { after: 'next', posts: [redditPost({ id: 'first', createdUtc: stamp })] }],
+      ['ClaudeAI:new:|after:next', { posts: [redditPost({ id: 'second', createdUtc: stamp })] }],
+    ]));
+    const provider = new RedditSourceProvider(client, new StaticTokenProvider());
+    const context = scanContext({ maxItems: 4, redditHistoricalBestEffort: true,
+      targetPublishedWindow: { startInclusive: '2026-12-19T00:00:00.000Z', endExclusive: '2026-12-20T00:00:00.000Z', observedAt: '2026-12-28T00:00:00.000Z' },
+      scanPasses: [{ mode: 'listing', subreddit: 'ClaudeAI', listing: 'top', topTime: 'day', maxItems: 2 }] });
+    const result = await provider.scan(provider.planScan({ mode: 'search', query: 'ClaudeAI top' }, context), context);
+    expect(client.listingRequests.map(request => [request.listing, request.after])).toEqual([['top', undefined], ['new', undefined], ['new', 'next']]);
+    expect(result.items.map(item => item.externalId).sort()).toEqual(['reddit:t3_first', 'reddit:t3_second']);
+    expect(result.collection).toEqual({ complete: false, backfillPending: true });
+    const telemetry = buildSourceFetchTelemetry({ scanned: { result, targetItemCount: 4, pageCount: 1,
+      paginationDuplicateItemCount: 0, paginationStopReason: 'single_page' }, filteredResult: result, context });
+    const persisted = successfulScanCollectionExecutionMetadata({ providerKey: 'reddit', sourceQuery: { mode: 'search', query: 'ClaudeAI top' },
+      telemetry, insertedItemCount: 2, storageDuplicateItemCount: 0 });
+    expect(persisted).toMatchObject({ collectionComplete: false, backfillPending: true });
+  });
+  it('bounds historical pagination and stops a repeating cursor', async () => {
+    const client = new CapturingRedditClient(new Map([
+      ['ClaudeAI:top:month|after:', { after: 'a', posts: [] }],
+      ['ClaudeAI:top:month|after:a', { after: 'b', posts: [] }],
+      ['ClaudeAI:top:month|after:b', { after: 'a', posts: [] }],
+      ['ClaudeAI:new:|after:', { after: '1', posts: [] }],
+      ['ClaudeAI:new:|after:1', { after: '2', posts: [] }],
+      ['ClaudeAI:new:|after:2', { after: '3', posts: [] }],
+      ['ClaudeAI:new:|after:3', { after: '4', posts: [] }],
+      ['ClaudeAI:new:|after:4', { after: '5', posts: [] }],
+      ['ClaudeAI:new:|after:5', { posts: [redditPost({ id: 'must_not_fetch' })] }],
+    ]));
+    const provider = new RedditSourceProvider(client, new StaticTokenProvider());
+    const context = scanContext({ maxItems: 4, redditHistoricalBestEffort: true,
+      targetPublishedWindow: { startInclusive: '2026-12-19T00:00:00.000Z', endExclusive: '2026-12-20T00:00:00.000Z', observedAt: '2026-12-28T00:00:00.000Z' },
+      scanPasses: [{ mode: 'listing', subreddit: 'ClaudeAI', listing: 'top', topTime: 'day', maxItems: 2 }] });
+    const result = await provider.scan(provider.planScan({ mode: 'search', query: 'ClaudeAI top' }, context), context);
+    expect(client.listingRequests.filter(request => request.listing === 'top')).toHaveLength(3);
+    expect(client.listingRequests.filter(request => request.listing === 'new')).toHaveLength(5);
+    expect(result.items).toEqual([]);
+    expect(result.collection).toEqual({ complete: false, backfillPending: true });
+  });
+  it('does not present a rate-limited historical scan as a successful partial', async () => {
+    const client = new CapturingRedditClient(new Map());
+    jest.spyOn(client, 'listSubredditPosts').mockRejectedValue(new Error('429 rate limited'));
+    const provider = new RedditSourceProvider(client, new StaticTokenProvider());
+    const context = scanContext({ maxItems: 4, redditHistoricalBestEffort: true,
+      targetPublishedWindow: { startInclusive: '2026-12-19T00:00:00.000Z', endExclusive: '2026-12-20T00:00:00.000Z', observedAt: '2026-12-28T00:00:00.000Z' },
+      scanPasses: [{ mode: 'listing', subreddit: 'ClaudeAI', listing: 'top', topTime: 'day', maxItems: 2 }] });
+    await expect(provider.scan(provider.planScan({ mode: 'search', query: 'ClaudeAI top' }, context), context)).rejects.toThrow('429 rate limited');
+  });
   it("keeps top/day for an open target day instead of widening to week", async () => {
     const client = new CapturingRedditClient(
       new Map<string, RedditListingPage>([

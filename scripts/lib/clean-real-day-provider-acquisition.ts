@@ -67,6 +67,7 @@ import {
   type GitHubTrendingDurableSnapshotReader,
 } from "./github-trending-durable-snapshot-reuse";
 import { readExistingXIdentities, XMissingOnlyFetcher, xInsertOnlyFeedTransaction } from "./x-historical-missing-only";
+import { readExistingRedditIdentities, RedditHistoricalMissingOnlyFetcher } from "./reddit-historical-missing-only";
 
 export type CleanRealDaySourceBindingTarget = {
   readonly tenantId: string;
@@ -183,6 +184,7 @@ export const executeCleanRealDayProviderAcquisition = async (params: {
   readonly scheduledXRetryDeadline?: number;
   readonly scanExecution?: CollectionScanExecution;
   readonly xMissingOnly?: boolean;
+  readonly redditHistoricalBestEffort?: boolean;
 }): Promise<CleanRealDayCollectionReport["scans"]> => {
   const closedRequestedUtcDay = requestedUtcDayIsClosed(
     params.runStartedAt,
@@ -192,6 +194,10 @@ export const executeCleanRealDayProviderAcquisition = async (params: {
       params.requestedUtcDay >= params.runStartedAt.toISOString().slice(0, 10) ||
       params.targets.some(target => target.providerKey !== "x-twitter"))) {
     throw new Error("Missing-only X collection requires closed X-only targets");
+  }
+  if (params.redditHistoricalBestEffort && (!closedRequestedUtcDay ||
+      params.targets.length === 0 || params.targets.some(target => target.providerKey !== 'reddit'))) {
+    throw new Error('Best-effort Reddit collection requires closed Reddit-only targets');
   }
   const freshnessReferenceAt = providerCollectionFreshnessReferenceAt({
     observedAt: params.runStartedAt,
@@ -209,6 +215,7 @@ export const executeCleanRealDayProviderAcquisition = async (params: {
           includeGitHub: !closedRequestedUtcDay,
           scanExecution: params.scanExecution,
           xMissingOnly: params.xMissingOnly,
+          redditHistoricalBestEffort: params.redditHistoricalBestEffort,
         });
 
   return runCleanRealDayProviderAcquisitionPlan({
@@ -216,7 +223,7 @@ export const executeCleanRealDayProviderAcquisition = async (params: {
     closedRequestedUtcDay,
     waitForXReadiness: params.waitForXReadiness,
     scheduledXRetryDeadline: params.scheduledXRetryDeadline,
-    singleAttempt: params.xMissingOnly,
+    singleAttempt: params.xMissingOnly || params.redditHistoricalBestEffort,
     collectLive: (target) => {
       if (liveRuntime === undefined) {
         throw new Error("Live provider acquisition runtime is unavailable");
@@ -312,17 +319,20 @@ export const buildLiveRuntime = (params: {
   readonly includeGitHub: boolean;
   readonly scanExecution?: CollectionScanExecution;
   readonly xMissingOnly?: boolean;
+  readonly redditHistoricalBestEffort?: boolean;
 }): {
   readonly executeScan: ExecuteScanUseCase;
   readonly scanExecution: CollectionScanExecution;
-  readonly missingOnlyFetcher?: XMissingOnlyFetcher;
+  readonly missingOnlyFetcher?: XMissingOnlyFetcher | RedditHistoricalMissingOnlyFetcher;
 } => {
+  if (params.xMissingOnly && params.redditHistoricalBestEffort) throw new Error('Conflicting historical collection modes');
+  const missingOnly = params.xMissingOnly || params.redditHistoricalBestEffort;
   const clock = new SystemClock();
   const ids = new CryptoIdGenerator();
   const baseScanExecution = composeCollectionScanExecution(
     params.connection, ids, clock, params.scanExecution,
   );
-  const scanExecution = params.xMissingOnly ? {
+  const scanExecution = missingOnly ? {
     ...baseScanExecution,
     scanCursors: { findBySourceBinding: async () => null, save: async () => {} },
   } : baseScanExecution;
@@ -340,9 +350,11 @@ export const buildLiveRuntime = (params: {
     );
   const missingOnlyFetcher = params.xMissingOnly ? new XMissingOnlyFetcher(
     fetcher, params.targets, (scope, candidates) => readExistingXIdentities(params.connection, scope, candidates),
+  ) : params.redditHistoricalBestEffort ? new RedditHistoricalMissingOnlyFetcher(
+    fetcher, params.targets, (scope, candidates) => readExistingRedditIdentities(params.connection, scope, candidates),
   ) : undefined;
   const feedClient = cleanRealDayFeedProjectionClient(params.connection);
-  const projectionClient = params.xMissingOnly ? {
+  const projectionClient = missingOnly ? {
     ...feedClient,
     $transaction: <T>(operation: (transaction: FeedProjectionClient) => Promise<T>, options: {
       readonly isolationLevel: "RepeatableRead" | "Serializable";
@@ -355,7 +367,7 @@ export const buildLiveRuntime = (params: {
   } : feedClient;
   const executeScan = new ExecuteScanUseCase(
     missingOnlyFetcher ?? fetcher,
-    new PrismaSourceItemRepository(params.connection, params.xMissingOnly ? "insert-missing" : "update-existing"),
+    new PrismaSourceItemRepository(params.connection, params.xMissingOnly ? "insert-missing" : params.redditHistoricalBestEffort ? "insert-missing-reddit" : "update-existing"),
     new PrismaFeedProjectionAdapter(
       projectionClient,
       ids,
@@ -372,12 +384,12 @@ export const buildLiveRuntime = (params: {
     ids,
     clock,
     undefined,
-    params.xMissingOnly ? noopSourceItemEnrichment : new ArticleContentSourceItemEnrichmentAdapter(new HttpReadabilityArticleContentExtractor()),
+    missingOnly ? noopSourceItemEnrichment : new ArticleContentSourceItemEnrichmentAdapter(new HttpReadabilityArticleContentExtractor()),
     new ConversationUnitProjectionAdapter(
       new PrismaConversationUnitRepository(params.connection, ids),
       ids,
     ),
-    params.xMissingOnly ? NOOP_SOURCE_CANDIDATE_MEMORY : new PrismaSourceCandidateMemoryRepository(params.connection, ids),
+    missingOnly ? NOOP_SOURCE_CANDIDATE_MEMORY : new PrismaSourceCandidateMemoryRepository(params.connection, ids),
     new PrismaSourceEngagementProjectionAdapter(params.connection, ids),
   );
   return { executeScan, scanExecution, ...(missingOnlyFetcher === undefined ? {} : { missingOnlyFetcher }) };
@@ -406,7 +418,7 @@ const executeLiveTargetScan = async (
   executeScan: ExecuteScanUseCase,
   targetWindowEndedAt: Date,
   scanExecution: CollectionScanExecution,
-  missingOnlyFetcher?: XMissingOnlyFetcher,
+  missingOnlyFetcher?: XMissingOnlyFetcher | RedditHistoricalMissingOnlyFetcher,
 ): Promise<ProviderScanResult> => {
   const bindingFingerprint = fingerprint(target.sourceBindingId);
   if (target.providerKey === "x-twitter" && !xCollectorConfigured()) {

@@ -245,6 +245,15 @@ describe("clean real-day provider acquisition", () => {
     await expect(executeCleanRealDayProviderAcquisition({ ...base, requestedUtcDay: "2026-11-28",
       targets: [target("x-twitter")] })).rejects.toThrow("closed X-only targets");
   });
+  it('refuses Reddit best effort for mixed or still-open targets', async () => {
+    const base = { connection: {} as never, durableSnapshotReader: {} as never,
+      requestedUtcDay: '2026-12-19', targetWindowEndedAt: new Date('2026-12-20T00:00:00Z'),
+      runStartedAt: new Date('2026-12-28T00:00:00Z'), waitForXReadiness: false, redditHistoricalBestEffort: true };
+    await expect(executeCleanRealDayProviderAcquisition({ ...base, targets: [target('reddit'), target('x-twitter')] }))
+      .rejects.toThrow('closed Reddit-only targets');
+    await expect(executeCleanRealDayProviderAcquisition({ ...base, runStartedAt: new Date('2026-12-19T12:00:00Z'), targets: [target('reddit')] }))
+      .rejects.toThrow('closed Reddit-only targets');
+  });
   it("switches GitHub to reuse exactly when the requested UTC day closes", () => {
     const endedAt = new Date("2026-07-24T00:00:00.000Z");
 
@@ -370,6 +379,17 @@ describe("clean real-day provider acquisition", () => {
 
     expect(collectLive).toHaveBeenCalledTimes(1);
     expect(scans[0]).toMatchObject({ status: "failed", attemptCount: 1 });
+  });
+  it('stops after the first rate-limited Reddit best-effort attempt', async () => {
+    const collectLive = jest.fn(async (item: Target): Promise<PlannedScan> => ({
+      ...liveScan(item, 0), status: 'failed', failureFingerprint: 'failure',
+      observability: unavailableProviderCollectionObservation({ targetItemCount: 10, status: 'failed',
+        rateLimited: true, failureKind: 'rate_limited', targetWindowEndedAt: new Date('2026-12-20T00:00:00Z') }),
+    }));
+    const scans = await runCleanRealDayProviderAcquisitionPlan({ targets: [target('reddit')], closedRequestedUtcDay: true,
+      collectLive, collectDurableSnapshot: jest.fn(async () => durableScan()), waitForXReadiness: false, singleAttempt: true });
+    expect(collectLive).toHaveBeenCalledTimes(1);
+    expect(scans[0]).toMatchObject({ providerKey: 'reddit', status: 'failed', attemptCount: 1 });
   });
 
   it("runs live acquisition inside its DB-derived tenant workspace access", async () => {

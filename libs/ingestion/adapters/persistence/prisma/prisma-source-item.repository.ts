@@ -23,7 +23,7 @@ export class PrismaSourceItemRepository implements SourceItemRepositoryPort {
   private readonly articleCaptures: PrismaArticleCaptureRepository;
   constructor(
     private readonly prisma: PrismaIngestionClient,
-    private readonly writeMode: "update-existing" | "insert-only" | "insert-missing" = "update-existing",
+    private readonly writeMode: "update-existing" | "insert-only" | "insert-missing" | "insert-missing-reddit" = "update-existing",
   ) {
     this.articleCaptures = new PrismaArticleCaptureRepository(prisma);
   }
@@ -57,6 +57,9 @@ export class PrismaSourceItemRepository implements SourceItemRepositoryPort {
     if (this.writeMode !== "update-existing") {
       if (this.writeMode === "insert-missing" && command.providerKey !== "x-twitter") {
         throw new Error("Missing-only source writes require X");
+      }
+      if (this.writeMode === "insert-missing-reddit" && command.providerKey !== "reddit") {
+        throw new Error("Reddit missing-only source writes require Reddit");
       }
       if (this.transaction() === undefined) {
         throw new Error("Non-update-existing source item writes require a Serializable transaction");
