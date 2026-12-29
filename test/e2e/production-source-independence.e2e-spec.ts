@@ -319,6 +319,62 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
       if (sharedRun) await sharedRun.catch(() => undefined);
       sharedFetch.mockRestore(); projectionSpy.mockRestore();
     }
+    // The newer binding may persist its source item before its feed write.
+    // The older binding must fail rather than advance its cursor in that gap.
+    let holdFirst!: () => void, holdSecond!: () => void, releaseFirst!: () => void, releaseSecond!: () => void;
+    let failedStale!: () => void;
+    const firstHeld = new Promise<void>((resolve) => { holdFirst = resolve; });
+    const secondHeld = new Promise<void>((resolve) => { holdSecond = resolve; });
+    const firstRelease = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const secondRelease = new Promise<void>((resolve) => { releaseSecond = resolve; });
+    const staleFailed = new Promise<void>((resolve) => { failedStale = resolve; });
+    const gapFetch = jest.spyOn(RegistrySourceFetcherAdapter.prototype, 'fetch').mockImplementation(async (command) => {
+      if (command.sourceBindingId === hn2.binding) await firstHeld;
+      return { items: [{ externalId: 'shared-hn-gap', canonicalUrl: 'https://example.test/shared-hn-gap',
+        title: 'Synthetic gap post', body: 'Synthetic', publishedAt: now }],
+      nextCursor: command.sourceBindingId === hn.binding ? 'gap-first' : 'gap-second', warnings: [],
+      telemetry: { targetItemCount: 1, collectedItemCount: 1, acceptedItemCount: 1, outsideWindowItemCount: 0, pageCount: 1,
+        paginationDuplicateItemCount: 0, paginationStopReason: 'target_items', rateLimitEventCount: 0, newestAcceptedPublishedAt: end } };
+    });
+    let firstCall = true, secondCall = true;
+    const gapProject = jest.spyOn(PrismaFeedProjectionAdapter.prototype, 'project').mockImplementation(async function (command) {
+      if (command.sourceBindingId === hn.binding && firstCall) {
+        firstCall = false; holdFirst(); await firstRelease;
+        try { return await originalProject.call(this, command); }
+        catch (error) { failedStale(); throw error; }
+      }
+      if (command.sourceBindingId === hn2.binding && secondCall) {
+        secondCall = false; holdSecond(); await secondRelease;
+      }
+      return originalProject.call(this, command);
+    });
+    let gapRun: ReturnType<typeof executeCleanRealDayProviderAcquisition> | undefined;
+    let gapTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      gapRun = executeCleanRealDayProviderAcquisition({ targets: [target(hn), { ...target(hn), sourceBindingId: hn2.binding,
+        scanPolicyId: hn2.policy }], connection, durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader,
+        requestedUtcDay: day, targetWindowEndedAt: end, runStartedAt: new Date(), waitForXReadiness: false });
+      await Promise.race([secondHeld, gapRun.then(() => { throw new Error('Newer projection was not held'); }),
+        new Promise<never>((_resolve, reject) => { gapTimer = setTimeout(() => reject(new Error('Gap fixture timed out')), 5000); })]);
+      releaseFirst();
+      await Promise.race([staleFailed, gapRun.then(() => { throw new Error('Stale projection did not fail'); }),
+        new Promise<never>((_resolve, reject) => { setTimeout(() => reject(new Error('Stale projection timed out')), 5000).unref(); })]);
+      const premature = await admin.query<{ count: number }>(
+        "SELECT count(*)::int AS count FROM cursor_checkpoints WHERE tenant_id=$1 AND cursor_payload->>'cursor'='gap-first'", [tenant]);
+      expect(premature.rows[0]?.count).toBe(0);
+      releaseSecond();
+      await gapRun;
+      const gapRows = await admin.query<{ consistent: boolean; feed_count: number }>(
+        "SELECT NOT EXISTS(SELECT 1 FROM feed_items f JOIN source_items s ON s.id=f.source_item_id WHERE f.tenant_id=$1 "
+        + "AND s.provider_item_id='shared-hn-gap' AND f.source_binding_id<>s.source_binding_id) AS consistent, "
+        + "(SELECT count(*)::int FROM feed_items WHERE tenant_id=$1 AND canonical_url='https://example.test/shared-hn-gap') AS feed_count", [tenant]);
+      expect(gapRows.rows[0]).toEqual({ consistent: true, feed_count: 1 });
+    } finally {
+      if (gapTimer !== undefined) clearTimeout(gapTimer);
+      releaseFirst(); releaseSecond();
+      if (gapRun) await gapRun.catch(() => undefined);
+      gapFetch.mockRestore(); gapProject.mockRestore();
+    }
   } finally {
     for (const client of clients) client.close();
     if (!shutdown) server.forceShutdown();
