@@ -10,7 +10,7 @@ import type { StagedProjectionProgress } from '../../../apps/ingestion-worker/sr
 
 type Source = { binding: string; policy: string; role: 'source_worker_fixture_a' | 'source_worker_fixture_b' };
 type Fixture = { tenant: string; workspace: string; interest: string; a: Source; b: Source };
-type Message = { kind: 'held' | 'cursor-held' | 'projection-held' | 'projected-and-held' | 'rejected' | 'succeeded' | 'staged' | 'empty-staged' | 'read-staged' | 'worker-staged' | 'projected-stage' | 'project-stage-failed' | 'projected-batch' | 'project-batch-failed' | 'progress' | 'progress-failed'; leaseHeld?: boolean; fetched?: number; projected?: number; mismatchRejected?: boolean; subsetRejected?: boolean; supersetRejected?: boolean; contextRejected?: boolean; evidenceRejected?: boolean; changedRejected?: boolean; verifiedCount?: number; feedItemId?: string; lockTimeout?: boolean; before?: StagedProjectionProgress; after?: StagedProjectionProgress; progress?: StagedProjectionProgress; cursorRecovered?: boolean; attempted?: number; failed?: number };
+type Message = { kind: 'held' | 'cursor-held' | 'projection-held' | 'projected-and-held' | 'rejected' | 'succeeded' | 'staged' | 'empty-staged' | 'read-staged' | 'worker-staged' | 'projected-stage' | 'project-stage-failed' | 'projected-batch' | 'project-batch-failed' | 'captured-only' | 'capture-released' | 'progress' | 'progress-failed'; leaseHeld?: boolean; fetched?: number; projected?: number; mismatchRejected?: boolean; subsetRejected?: boolean; supersetRejected?: boolean; contextRejected?: boolean; evidenceRejected?: boolean; changedRejected?: boolean; verifiedCount?: number; feedItemId?: string; lockTimeout?: boolean; before?: StagedProjectionProgress; after?: StagedProjectionProgress; progress?: StagedProjectionProgress; cursorRecovered?: boolean; attempted?: number; failed?: number; state?: string };
 
 /** Caller has already established that admin is connected to its private synthetic cluster. */
 export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: string, fixture: Fixture): Promise<void> => {
@@ -49,7 +49,7 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
   }
   const children: ChildProcess[] = [];
   let workerNumber = 0;
-  const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'hold-before-projection' | 'hold-before-cursor' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' | 'project-conflict' | 'project-progress' | 'project-batch', existingJob?: string) => {
+  const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'hold-before-projection' | 'hold-before-cursor' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' | 'project-conflict' | 'project-progress' | 'project-batch' | 'capture-only', existingJob?: string) => {
     const job = existingJob ?? randomUUID();
     const label = `${++workerNumber} ${source.role} ${mode}`;
     const startedAt = Date.now();
@@ -530,6 +530,33 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     stagedA.child.send('resume');
     expect(await stagedA.receive()).toMatchObject({ kind: 'succeeded', fetched: 2 });
     expect(await stagedA.exited).toBe(0);
+
+    // The dedicated capture-only path must stage both sources without
+    // writing source/feed rows, attempts or live cursors.
+    const cursorsBeforeCapture = await admin.query('SELECT source_binding_id,cursor_payload,updated_at FROM cursor_checkpoints '
+      + 'WHERE tenant_id=$1 AND source_binding_id IN ($2,$3) ORDER BY source_binding_id',
+    [fixture.tenant, fixture.a.binding, fixture.b.binding]);
+    const captureA = start(fixture.a, 'capture-only');
+    expect(await captureA.receive()).toEqual({ kind: 'captured-only', state: 'staged', fetched: 1 });
+    const captureB = start(fixture.b, 'capture-only');
+    expect(await captureB.receive()).toEqual({ kind: 'captured-only', state: 'staged', fetched: 1 });
+    const captureJobs = [captureA.job, captureB.job];
+    expect((await admin.query('SELECT count(*)::int AS count FROM source_observation_batches WHERE scan_job_id=ANY($1::uuid[]) AND sealed', [captureJobs])).rows)
+      .toEqual([{ count: 2 }]);
+    expect((await admin.query('SELECT count(*)::int AS count FROM scan_attempts WHERE scan_job_id=ANY($1::uuid[])', [captureJobs])).rows)
+      .toEqual([{ count: 0 }]);
+    expect((await admin.query('SELECT count(*)::int AS count FROM source_items WHERE tenant_id=$1 AND provider_item_id=ANY($2::text[])',
+      [fixture.tenant, captureJobs.map(job => `synthetic-${job}`)])).rows).toEqual([{ count: 0 }]);
+    expect((await admin.query('SELECT count(*)::int AS count FROM feed_items WHERE tenant_id=$1 AND canonical_url=ANY($2::text[])',
+      [fixture.tenant, captureJobs.map(job => `https://example.test/${job}`)])).rows).toEqual([{ count: 0 }]);
+    expect((await admin.query('SELECT source_binding_id,cursor_payload,updated_at FROM cursor_checkpoints '
+      + 'WHERE tenant_id=$1 AND source_binding_id IN ($2,$3) ORDER BY source_binding_id',
+    [fixture.tenant, fixture.a.binding, fixture.b.binding])).rows).toEqual(cursorsBeforeCapture.rows);
+    for (const capture of [captureA, captureB]) {
+      capture.child.send('resume');
+      expect(await capture.receive()).toEqual({ kind: 'capture-released' });
+      expect(await capture.exited).toBe(0);
+    }
 
     // Stop A after fetch but before native source persistence, then remove its
     // synthetic admission. Another source must still complete independently.
