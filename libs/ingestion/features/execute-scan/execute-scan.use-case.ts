@@ -30,6 +30,7 @@ import {
   type SourceItemEnrichmentPort,
   type SourceItemMetadataProjectionPort,
   type SourceItemRepositoryPort,
+  type SourceFeedTransactionPort,
   type SourceEngagementProjectionPort,
   type FailedScanCommand,
 } from "../../ports";
@@ -71,6 +72,7 @@ export class ExecuteScanUseCase {
     private readonly conversationProjection: ConversationProjectionPort = noopConversationProjection,
     private readonly candidateMemory: SourceCandidateMemoryPort = NOOP_SOURCE_CANDIDATE_MEMORY,
     private readonly sourceEngagementProjection: SourceEngagementProjectionPort = noopSourceEngagementProjection,
+    private readonly sourceFeedTransaction?: SourceFeedTransactionPort,
   ) {}
 
   async execute(
@@ -213,6 +215,7 @@ export class ExecuteScanUseCase {
         const collected = await collectAndProjectScan(command, sourceBinding, lease, {
           sourceFetcher: this.sourceFetcher,
           sourceItems: this.sourceItems,
+          sourceFeedTransaction: this.sourceFeedTransaction,
           feedProjection: this.feedProjection,
           scanCursors: this.scanCursors,
           sourceItemMetadataProjection: this.sourceItemMetadataProjection,

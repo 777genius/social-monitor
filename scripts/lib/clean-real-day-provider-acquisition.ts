@@ -69,6 +69,7 @@ import {
 } from "./github-trending-durable-snapshot-reuse";
 import { readExistingXIdentities, XMissingOnlyFetcher, xInsertOnlyFeedTransaction } from "./x-historical-missing-only";
 import { readExistingRedditIdentities, RedditHistoricalMissingOnlyFetcher } from "./reddit-historical-missing-only";
+import { redditHistoricalAtomicProjection } from "./reddit-historical-atomic-projection";
 
 export type CleanRealDaySourceBindingTarget = {
   readonly tenantId: string;
@@ -416,6 +417,7 @@ export const buildLiveRuntime = (params: {
     ),
     missingOnly ? NOOP_SOURCE_CANDIDATE_MEMORY : new PrismaSourceCandidateMemoryRepository(params.connection, ids),
     missingOnly ? noopSourceEngagementProjection : new PrismaSourceEngagementProjectionAdapter(params.connection, ids),
+    params.redditHistoricalBestEffort ? redditHistoricalAtomicProjection(params.connection, ids) : undefined,
   );
   return { executeScan, scanExecution, ...(missingOnlyFetcher === undefined ? {} : { missingOnlyFetcher }) };
 };
