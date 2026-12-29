@@ -13,6 +13,7 @@ WORKSPACE = '70000000-0000-4000-8000-000000000002'
 A = '70000000-0000-4000-8000-000000000003'
 B = '70000000-0000-4000-8000-000000000004'
 C = '70000000-0000-4000-8000-000000000013'
+D = '70000000-0000-4000-8000-000000000018'
 OLD_ID = '70000000-0000-4000-8000-000000000005'
 NEW_ID = '70000000-0000-4000-8000-000000000006'
 B_ID = '70000000-0000-4000-8000-000000000007'
@@ -22,7 +23,10 @@ BAD_JOB = '70000000-0000-4000-8000-000000000009'
 B_JOB = '70000000-0000-4000-8000-000000000010'
 PRISMA_ID = '70000000-0000-4000-8000-000000000014'
 PRISMA_JOB = '70000000-0000-4000-8000-000000000015'
-ROLES = ('attempt_bound_old', 'attempt_bound_new', 'attempt_bound_b', 'attempt_bound_prisma')
+ABA_JOB = '70000000-0000-4000-8000-000000000019'
+ABA_ID = '70000000-0000-4000-8000-000000000020'
+ROLES = ('attempt_bound_old', 'attempt_bound_new', 'attempt_bound_b', 'attempt_bound_prisma',
+         'attempt_bound_wrong_job', 'attempt_bound_aba')
 DATABASE = 'test_source_attempt_bound'
 
 
@@ -47,7 +51,7 @@ def _insert_admission(connection, binding, admission, job):
 
 def check(case):
     bootstrap = case.connect(case.user, 'postgres'); bootstrap.autocommit = True
-    admin = old = new = other = stale = revoker = None
+    admin = old = new = other = stale = revoker = aba = None
     worker = None
     done = threading.Event(); errors = []
     created_roles = []; created_db = False
@@ -71,10 +75,15 @@ def check(case):
               CREATE TABLE scan_leases(id uuid PRIMARY KEY,tenant_id uuid,workspace_id uuid,scan_job_id uuid,
                 worker_id text,fencing_token text,leased_at timestamptz,expires_at timestamptz,
                 UNIQUE(tenant_id,workspace_id,scan_job_id));
+              CREATE TABLE scan_jobs(id uuid PRIMARY KEY,tenant_id uuid,workspace_id uuid,source_binding_id uuid,scan_policy_id uuid);
               ALTER TABLE source_catalog_entries OWNER TO social_monitor_public_schema_owner;
               ALTER TABLE capability_profiles OWNER TO social_monitor_public_schema_owner;
               ALTER TABLE source_bindings OWNER TO social_monitor_public_schema_owner;
               ALTER TABLE scan_leases OWNER TO social_monitor_public_schema_owner;
+              ALTER TABLE scan_jobs OWNER TO social_monitor_public_schema_owner;
+              ALTER TABLE scan_jobs ENABLE ROW LEVEL SECURITY;
+              ALTER TABLE scan_jobs FORCE ROW LEVEL SECURITY;
+              CREATE POLICY fixture_owner ON scan_jobs TO social_monitor_public_schema_owner USING (true) WITH CHECK (true);
               CREATE FUNCTION public.social_monitor_rls_workspace_match(t uuid,w uuid) RETURNS boolean
                 LANGUAGE sql STABLE AS $$ SELECT current_setting('social_monitor.tenant_id',true)=t::text
                   AND current_setting('social_monitor.workspace_id',true)=w::text $$;
@@ -113,12 +122,20 @@ def check(case):
             """)
             cur.execute("INSERT INTO source_catalog_entries VALUES ('70000000-0000-4000-8000-000000000011','fake-source',gen_random_uuid())")
             cur.execute("INSERT INTO capability_profiles VALUES ('70000000-0000-4000-8000-000000000012','70000000-0000-4000-8000-000000000011',1,gen_random_uuid())")
-            for binding in (A, B, C):
+            for binding in (A, B, C, D):
                 cur.execute("INSERT INTO source_bindings VALUES (%s,%s,%s,'70000000-0000-4000-8000-000000000011',1,'ENABLED',NULL,gen_random_uuid())",
                             (binding, TENANT, WORKSPACE))
                 cur.execute("INSERT INTO attempt_candidate_cursor VALUES (%s,%s,%s,'fake-source','initial')", (TENANT, WORKSPACE, binding))
+            for job, binding in ((OLD_JOB, A), (B_JOB, B), (PRISMA_JOB, C), (ABA_JOB, D)):
+                cur.execute('INSERT INTO scan_jobs(id,tenant_id,workspace_id,source_binding_id,scan_policy_id) VALUES (%s,%s,%s,%s,%s)',
+                            (job, TENANT, WORKSPACE, binding, '70000000-0000-4000-8000-000000000017'))
+            with case.assertRaises(psycopg2.errors.CheckViolation):
+                _role_scope(cur, ROLES[4], B, '70000000-0000-4000-8000-000000000016', OLD_JOB)
+            with case.assertRaises(psycopg2.errors.CheckViolation):
+                cur.execute('UPDATE scan_jobs SET source_attempt_epoch=gen_random_uuid() WHERE id=%s', (OLD_JOB,))
             for role, binding, admission, job in ((ROLES[0], A, OLD_ID, OLD_JOB), (ROLES[1], A, NEW_ID, NEW_JOB),
-                                                  (ROLES[2], B, B_ID, B_JOB), (ROLES[3], C, PRISMA_ID, PRISMA_JOB)):
+                                                  (ROLES[2], B, B_ID, B_JOB), (ROLES[3], C, PRISMA_ID, PRISMA_JOB),
+                                                  (ROLES[5], D, ABA_ID, ABA_JOB)):
                 _role_scope(cur, role, binding, admission, job)
                 cur.execute(f'GRANT USAGE ON SCHEMA public TO {role}; GRANT SELECT,INSERT,DELETE ON source_scan_admissions TO {role}; '
                             f'GRANT UPDATE(id) ON source_scan_admissions TO {role}; '
@@ -129,14 +146,16 @@ def check(case):
                             f'public.source_expected_admission_id(uuid,uuid,uuid,text,uuid),'
                             f'public.source_scan_cursor_admission_matches(uuid,uuid,uuid,text),'
                             f'public.source_active_job_admission_matches(uuid,uuid,uuid) TO {role}')
-            cur.execute("UPDATE source_scan_role_scopes SET active=true WHERE role_name IN ('attempt_bound_old','attempt_bound_b','attempt_bound_prisma')")
+            cur.execute("UPDATE source_scan_role_scopes SET active=true WHERE role_name IN ('attempt_bound_old','attempt_bound_b','attempt_bound_prisma','attempt_bound_aba')")
             cur.execute("SELECT has_function_privilege('public','public.source_expected_admission_id(uuid,uuid,uuid,text,uuid)','EXECUTE')")
             case.assertEqual(cur.fetchone(), (False,))
             with case.assertRaises(psycopg2.errors.CheckViolation):
                 cur.execute("UPDATE source_scan_role_scopes SET attempt_scan_job_id=%s WHERE role_name='attempt_bound_old'", (BAD_JOB,))
-        old, new, other, stale, revoker = (case.connect(role, DATABASE) for role in
-                                           (ROLES[0], ROLES[1], ROLES[2], ROLES[0], case.user))
-        for connection in (old, new, other, stale): _set_scope(connection)
+            with case.assertRaises(psycopg2.errors.CheckViolation):
+                cur.execute("UPDATE source_scan_role_scopes SET attempt_job_epoch=gen_random_uuid() WHERE role_name='attempt_bound_old'")
+        old, new, other, stale, revoker, aba = (case.connect(role, DATABASE) for role in
+                                                (ROLES[0], ROLES[1], ROLES[2], ROLES[0], case.user, ROLES[5]))
+        for connection in (old, new, other, stale, aba): _set_scope(connection)
         if os.environ.get('SOURCE_FENCE_FULL_SCHEMA') == '1':
             from source_containment import run_contained
             node = os.environ['SOURCE_FENCE_PRISMA_NODE']
@@ -182,6 +201,7 @@ def check(case):
             case.assertEqual(cur.fetchone(), (0,))
         _insert_admission(old, A, OLD_ID, OLD_JOB); old.commit()
         _insert_admission(other, B, B_ID, B_JOB); other.commit()
+        _insert_admission(aba, D, ABA_ID, ABA_JOB); aba.commit()
         with old.cursor() as cur:
             cur.execute("SELECT source_expected_admission_id(%s,%s,%s,'fake-source',%s)", (TENANT, WORKSPACE, A, OLD_JOB))
             case.assertEqual(str(cur.fetchone()[0]), OLD_ID)
@@ -233,13 +253,46 @@ def check(case):
             cur.execute("UPDATE attempt_candidate_cursor SET payload='successor' WHERE source_binding_id=%s RETURNING payload", (A,))
             case.assertEqual(cur.fetchall(), [('successor',)])
         new.commit()
+        # Deletion and recreation of the same job identity also creates a new
+        # epoch; the previously active login must not regain access.
+        with admin.cursor() as cur:
+            cur.execute('SELECT source_attempt_epoch FROM scan_jobs WHERE id=%s', (ABA_JOB,)); old_epoch = cur.fetchone()[0]
+            cur.execute('DELETE FROM scan_jobs WHERE id=%s', (ABA_JOB,))
+            cur.execute('INSERT INTO scan_jobs(id,tenant_id,workspace_id,source_binding_id,scan_policy_id) VALUES (%s,%s,%s,%s,%s)',
+                        (ABA_JOB, TENANT, WORKSPACE, D, '70000000-0000-4000-8000-000000000017'))
+            cur.execute('SELECT source_attempt_epoch FROM scan_jobs WHERE id=%s', (ABA_JOB,))
+            case.assertNotEqual(cur.fetchone()[0], old_epoch)
+        with aba.cursor() as cur:
+            cur.execute("UPDATE attempt_candidate_cursor SET payload='recreated-job' WHERE source_binding_id=%s", (D,))
+            case.assertEqual(cur.rowcount, 0)
+        aba.rollback()
+        with other.cursor() as cur:
+            cur.execute("UPDATE attempt_candidate_cursor SET payload='still-independent' WHERE source_binding_id=%s", (B,))
+            case.assertEqual(cur.rowcount, 1)
+        other.commit()
+        # A changed job-to-binding relationship revokes future access without
+        # giving the worker a way to adopt the other binding's admission.
+        with admin.cursor() as cur: cur.execute('UPDATE scan_jobs SET source_binding_id=%s WHERE id=%s', (A, B_JOB))
+        with other.cursor() as cur:
+            cur.execute("UPDATE attempt_candidate_cursor SET payload='wrong-job' WHERE source_binding_id=%s", (B,))
+            case.assertEqual(cur.rowcount, 0)
+        other.rollback()
+        with admin.cursor() as cur: cur.execute('UPDATE scan_jobs SET source_binding_id=%s WHERE id=%s', (B, B_JOB))
+        with other.cursor() as cur:
+            cur.execute("UPDATE attempt_candidate_cursor SET payload='restored' WHERE source_binding_id=%s", (B,))
+            case.assertEqual(cur.rowcount, 0)
+        other.rollback()
+        with new.cursor() as cur:
+            cur.execute("UPDATE attempt_candidate_cursor SET payload='still-independent' WHERE source_binding_id=%s", (A,))
+            case.assertEqual(cur.rowcount, 1)
+        new.commit()
         with admin.cursor() as cur:
             cur.execute('DELETE FROM source_scan_admissions WHERE id=%s', (NEW_ID,))
         with case.assertRaises(psycopg2.errors.UniqueViolation): _insert_admission(new, A, NEW_ID, NEW_JOB)
         new.rollback()
     finally:
         failures = []
-        for connection in (old, other, stale):
+        for connection in (old, other, stale, aba):
             if connection is not None:
                 try: connection.rollback()
                 except BaseException as error: failures.append(error)
@@ -247,7 +300,7 @@ def check(case):
             try: revoker.cancel(); worker.join(timeout=5)
             except BaseException as error: failures.append(error)
             if worker.is_alive(): failures.append(RuntimeError('candidate revoker did not stop'))
-        for connection in (old, new, other, stale, revoker, admin):
+        for connection in (old, new, other, stale, revoker, aba, admin):
             if connection is not None and not (connection is revoker and worker is not None and worker.is_alive()):
                 try: connection.close()
                 except BaseException as error: failures.append(error)

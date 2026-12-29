@@ -133,7 +133,13 @@ attempt-specific admission/job mapping and one-use claim to the candidate
 admission policy. A disposable PostgreSQL 17 test applies the actual role,
 admission and cursor-policy fragments with a minimal synthetic schema. It
 checks a mismatched row, one-use admission, stale snapshot, revocation locking,
-a same-job retry with a new login and progress by another source. An opt-in Prisma lease resolver requests the
+a same-job retry with a new login and progress by another source. The newer
+uninstalled extension additionally checks the job's tenant, workspace and
+binding at registration and every admission access, using a database-generated
+job epoch to prevent a deleted/recreated or changed-and-restored job from
+reviving an old credential. Its PostgreSQL 17 and isolated PostgreSQL 18 Prisma
+fixtures pass; the full schema and lock-order audit remain outstanding.
+An opt-in Prisma lease resolver requests the
 identity within the admission transaction; it is not wired into production. A
 local isolated-container run invoked that resolver and the real Prisma lease
 adapter against PostgreSQL 18 with the relevant candidate SQL fragments and a
@@ -146,8 +152,8 @@ loopback port; its host driver remains an untracked temporary fixture. The
 separate Linux CI cgroup run remains pending. Neither run establishes the full
 ordered schema or production grants.
 This does not cover the full ordered schema, real grants, process closure,
-credential delivery, the other write surfaces or safe recovery/cutover.
-It also does not establish immutable job-to-binding ownership for provisioning.
+credential delivery, the other write surfaces or safe recovery/cutover. Job
+binding alone does not prove that the controller owns a live queue claim.
 Existing role registrations and the old adapter are incompatible with this
 extension. Do not install or enable it on a shared runtime.
 The experiment also does not implement the Prisma stage adapter's complete
