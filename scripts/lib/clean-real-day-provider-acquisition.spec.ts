@@ -23,6 +23,35 @@ import {
 } from "../run-reader-summary-clean-real-day-collection";
 
 describe("clean real-day provider acquisition", () => {
+  it("starts a healthy provider when four X bindings are stalled", async () => {
+    let release!: () => void, healthyCompleted!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const healthy = new Promise<void>((resolve) => { healthyCompleted = resolve; });
+    const xTargets = Array.from({ length: 4 }, (_, i) => ({ ...target("x-twitter"), sourceBindingId: `x-${i}` }));
+    const hn = target("hacker-news");
+    const started: string[] = [];
+    const pending = runCleanRealDayProviderAcquisitionPlan({ targets: [...xTargets, hn], closedRequestedUtcDay: false,
+      collectLive: async (item) => {
+        started.push(item.sourceBindingId);
+        if (item.providerKey === "x-twitter") await held;
+        else healthyCompleted();
+        return liveScan(item, 10);
+      }, collectDurableSnapshot: jest.fn(), waitForXReadiness: false });
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([healthy, new Promise<never>((_resolve, reject) => {
+        timeout = setTimeout(() => reject(new Error("Healthy provider starved")), 2000);
+      })]);
+      expect(started.filter((id) => id.startsWith("x-"))).toHaveLength(3);
+      expect(started).toContain(hn.sourceBindingId);
+    } finally {
+      if (timeout !== undefined) clearTimeout(timeout);
+      release();
+      await pending;
+    }
+    expect(started).toContain("x-3");
+  });
+
   it.each([false, true])("honors non-retryable unknown failures with readiness=%s", async (waitForXReadiness) => {
     jest.useFakeTimers();
     try {

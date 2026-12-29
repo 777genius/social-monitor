@@ -52,6 +52,14 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
     await admin.query('INSERT INTO scan_policies(id,tenant_id,workspace_id,source_binding_id,interval_seconds,freshness_seconds,retry_budget,next_run_at,updated_at) VALUES ($1,$2,$3,$4,3600,3600,0,now(),now())',
       [source.policy, tenant, workspace, source.binding]);
   }
+  const extraX = Array.from({ length: 3 }, () => ({ provider: 'x-twitter' as const, binding: randomUUID(), policy: randomUUID() }));
+  const xCatalog = await admin.query<{ id: string }>('SELECT source_catalog_entry_id AS id FROM source_bindings WHERE id=$1', [x.binding]);
+  for (const source of extraX) {
+    await admin.query('INSERT INTO source_bindings(id,tenant_id,workspace_id,interest_id,source_catalog_entry_id,capability_profile_version,status,config,updated_at) VALUES ($1,$2,$3,$4,$5,1,$6,$7,now())',
+      [source.binding, tenant, workspace, interest, xCatalog.rows[0]!.id, 'ENABLED', {}]);
+    await admin.query('INSERT INTO scan_policies(id,tenant_id,workspace_id,source_binding_id,interval_seconds,freshness_seconds,retry_budget,next_run_at,updated_at) VALUES ($1,$2,$3,$4,3600,3600,0,now(),now())',
+      [source.policy, tenant, workspace, source.binding]);
+  }
   const server = new Server();
   let requests = 0, cancelled = 0;
   server.addService(XCollectorServiceService, { collectDailySearch(call: ServerUnaryCall<CollectDailySearchRequest, CollectDailySearchResponse>) {
@@ -82,7 +90,7 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
   let pending: ReturnType<typeof executeCleanRealDayProviderAcquisition> | undefined;
   let shutdown = false;
   try {
-    pending = executeCleanRealDayProviderAcquisition({ targets: [target(x), target(hn)], connection,
+    pending = executeCleanRealDayProviderAcquisition({ targets: [target(x), ...extraX.map(target), target(hn)], connection,
       durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader, requestedUtcDay: day,
       targetWindowEndedAt: end, runStartedAt: now, waitForXReadiness: false, sourceFetchDeadlineMs: 2000 });
     void pending.catch(() => undefined);
@@ -107,7 +115,8 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
       'SELECT EXISTS(SELECT 1 FROM source_items WHERE source_binding_id=$1) AS source, '
       + 'EXISTS(SELECT 1 FROM feed_items WHERE source_binding_id=$1) AS feed, '
       + 'EXISTS(SELECT 1 FROM cursor_checkpoints WHERE source_binding_id=$1) AS cursor', [hn.binding]);
-    expect(scans.find((scan) => scan.providerKey === 'x-twitter')?.status).toBe('failed');
+    expect(scans.filter((scan) => scan.providerKey === 'x-twitter').map((scan) => scan.status))
+      .toEqual(['failed', 'failed', 'failed', 'failed']);
     expect(scans.find((scan) => scan.providerKey === 'hacker-news')?.status).toBe('succeeded');
     expect(after.rows[0]).toEqual({ source: true, feed: true, cursor: true });
     expect(requestsWhileHeld).toBeGreaterThan(0);

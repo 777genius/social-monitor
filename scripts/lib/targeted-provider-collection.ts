@@ -28,6 +28,8 @@ export const runTargetedProviderCollection = async <TTarget, TResult>(params: {
   ) => Promise<TResult>;
   readonly initialConcurrency?: number;
   readonly initialLaneKeys?: (target: TTarget) => readonly string[];
+  readonly initialGroupKey?: (target: TTarget) => string;
+  readonly initialGroupLimit?: number;
   readonly retryDisposition: (
     result: TResult,
   ) => ProviderCollectionRetryDisposition;
@@ -51,6 +53,7 @@ export const runTargetedProviderCollection = async <TTarget, TResult>(params: {
       async (target) => {
         const outcomes = await runTargetedProviderCollection({
           ...params, targets: [target], initialConcurrency: 1, initialLaneKeys: undefined,
+          initialGroupKey: undefined, initialGroupLimit: undefined,
         });
         const outcome = outcomes[0];
         if (outcome === undefined) throw new Error("Source outcome unavailable");
@@ -59,6 +62,8 @@ export const runTargetedProviderCollection = async <TTarget, TResult>(params: {
       undefined,
       params.initialConcurrency,
       params.initialLaneKeys,
+      params.initialGroupKey,
+      params.initialGroupLimit,
     );
     return lanes.map((lane) => lane.result);
   }
@@ -68,6 +73,8 @@ export const runTargetedProviderCollection = async <TTarget, TResult>(params: {
     params.retryPlanKey,
     params.initialConcurrency,
     params.initialLaneKeys,
+    params.initialGroupKey,
+    params.initialGroupLimit,
   );
 
   for (let retry = 0; retry < params.retryBudget; retry += 1) {
@@ -196,10 +203,16 @@ const initialRound = async <TTarget, TResult>(
     | undefined,
   concurrency = 1,
   laneKeys?: (target: TTarget) => readonly string[],
+  groupKey?: (target: TTarget) => string,
+  groupLimit?: number,
 ): Promise<MutableOutcome<TTarget, TResult>[]> => {
   if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 4 ||
       (concurrency > 1 && laneKeys === undefined)) {
     throw new Error('Invalid initial source concurrency or lane configuration');
+  }
+  if ((groupKey === undefined) !== (groupLimit === undefined) ||
+      (groupLimit !== undefined && (!Number.isSafeInteger(groupLimit) || groupLimit < 1 || groupLimit > concurrency))) {
+    throw new Error('Invalid initial source group limit');
   }
   const pending = targets.map((target, index) => {
     const keys = laneKeys?.(target) ?? ['sequential'];
@@ -207,17 +220,24 @@ const initialRound = async <TTarget, TResult>(
       typeof key !== 'string' || key.length === 0 || key.trim() !== key)) {
       throw new Error('Invalid initial source lane');
     }
-    return { target, index, keys: [...new Set(keys)] };
+    const group = groupKey?.(target);
+    if (group !== undefined && (typeof group !== 'string' || group.length === 0 || group.trim() !== group)) {
+      throw new Error('Invalid initial source group');
+    }
+    return { target, index, keys: [...new Set(keys)], group };
   });
   const outcomes: Array<MutableOutcome<TTarget, TResult> | undefined> = new Array(targets.length).fill(undefined);
   const active = new Set<Promise<void>>(), occupied = new Set<string>();
+  const groupCounts = new Map<string, number>();
   let failure: { error: unknown } | undefined;
   while (pending.length > 0 || active.size > 0) {
     while (active.size < concurrency) {
-      const index = pending.findIndex(({ keys }) => keys.every((key) => !occupied.has(key)));
+      const index = pending.findIndex(({ keys, group }) => keys.every((key) => !occupied.has(key)) &&
+        (group === undefined || (groupCounts.get(group) ?? 0) < groupLimit!));
       if (index < 0) break;
       const next = pending.splice(index, 1)[0]!;
       for (const key of next.keys) occupied.add(key);
+      if (next.group !== undefined) groupCounts.set(next.group, (groupCounts.get(next.group) ?? 0) + 1);
       const operation = Promise.resolve().then(async () => {
         const result = await collect(next.target, 1);
         const initialPlanKey = retryPlanKey?.({ target: next.target, attemptNumber: 1 });
@@ -226,6 +246,11 @@ const initialRound = async <TTarget, TResult>(
           result, latestAttempt: result };
       }).catch((error: unknown) => { failure ??= { error }; }).finally(() => {
         for (const key of next.keys) occupied.delete(key);
+        if (next.group !== undefined) {
+          const remaining = (groupCounts.get(next.group) ?? 1) - 1;
+          if (remaining === 0) groupCounts.delete(next.group);
+          else groupCounts.set(next.group, remaining);
+        }
         active.delete(operation);
       });
       active.add(operation);

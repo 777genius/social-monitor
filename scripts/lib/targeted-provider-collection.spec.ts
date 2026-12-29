@@ -38,6 +38,27 @@ describe("runTargetedProviderCollection", () => {
     await expect(runTargetedProviderCollection({ ...common, initialLaneKeys: () => [] })).rejects.toThrow('Invalid initial source lane');
     expect(collect).not.toHaveBeenCalled();
   });
+  it.each([0, 5, 1.5, Number.NaN])('rejects invalid provider group capacity %s', async (initialGroupLimit) => {
+    const collect = jest.fn(async (provider: string): Promise<Result> => ({ provider, disposition: 'none' }));
+    await expect(runTargetedProviderCollection({ targets: ['a'], retryBudget: 0, initialConcurrency: 4,
+      initialLaneKeys: (target) => [target], initialGroupKey: () => 'provider', initialGroupLimit,
+      collect, retryDisposition: (result) => result.disposition })).rejects.toThrow('Invalid initial source group limit');
+    expect(collect).not.toHaveBeenCalled();
+  });
+
+  it('releases a group slot after a source fails', async () => {
+    const calls: string[] = [];
+    const operation = runTargetedProviderCollection({ targets: ['a', 'b'], retryBudget: 0, initialConcurrency: 2,
+      initialLaneKeys: (target) => [target], initialGroupKey: () => 'provider', initialGroupLimit: 1,
+      collect: async (source): Promise<Result> => {
+        calls.push(source);
+        if (source === 'a') throw new Error('synthetic failure');
+        return { provider: source, disposition: 'none' };
+      }, retryDisposition: (result) => result.disposition });
+    await expect(operation).rejects.toThrow('synthetic failure');
+    expect(calls).toEqual(['a', 'b']);
+  });
+
   it("finishes an independent initial target while another remains suspended", async () => {
     const holdA = deferred<void>(), completedB = deferred<void>();
     let aFinished = false;

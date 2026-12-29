@@ -134,6 +134,9 @@ export const runCleanRealDayProviderAcquisitionPlan = async (
   const outcomes = await runTargetedProviderCollection({
     targets: params.targets,
     initialConcurrency: 4,
+    // Reserve a lane for other providers if a provider has many stalled bindings.
+    initialGroupKey: (target) => target.providerKey,
+    initialGroupLimit: 3,
     initialLaneKeys: (target) => [JSON.stringify([
       target.tenantId.toLowerCase(), target.workspaceId.toLowerCase(), target.sourceBindingId.toLowerCase(),
     ])],
