@@ -69,6 +69,9 @@ export async function collectRedditScanPasses(client: RedditClientPort, params: 
 
   for (const pass of passes) {
     const limit = pass.maxItems ?? perPassFallbackLimit;
+    // Historical windows can sit behind many newer posts. Keep the configured
+    // per-pass result cap, but use Reddit's bounded page size to reach them.
+    const pageLimit = bestEffort ? 100 : limit;
     const minScore = pass.minScore ?? params.fallbackMinScore;
     const commentExpansion = selectedCommentExpansionForPass({
       pass: bestEffort ? { ...pass, includeComments: false } : pass,
@@ -104,7 +107,7 @@ export async function collectRedditScanPasses(client: RedditClientPort, params: 
                       ),
                     }
                   : {}),
-                limit,
+                limit: pageLimit,
                 after: cursor,
               })
             : await client.searchPosts({
@@ -113,7 +116,7 @@ export async function collectRedditScanPasses(client: RedditClientPort, params: 
                 query: pass.query,
                 sort: pass.searchSort,
                 time: pass.searchTime,
-                limit,
+                limit: pageLimit,
                 after: cursor,
               });
       } catch (error) {
