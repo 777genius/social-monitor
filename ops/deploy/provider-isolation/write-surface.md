@@ -84,6 +84,11 @@ system runtime inherits that capability while the ordinary app and collection
 roles do not. The isolated PostgreSQL fixture checks an inheriting worker and
 system-context RLS. This inventory is not a complete transitive grant audit or
 proof that the deployed scheduler will use the expected connection.
+The queue fixture uses the real tenant context functions and executes the
+claim as a capability-bearing role, but does not apply the separate candidate
+source-admission restriction to that queue. That restriction still denies the
+existing system dispatcher; dedicated retry authority and acknowledgement
+after admission closure remain unresolved.
 Full schema, migration rollout and queue-grant validation remain required.
 
 The PostgreSQL 18 weekly-publication CI failure is one concrete example: its

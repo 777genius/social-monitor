@@ -32,10 +32,9 @@ def check(case):
         admin = case.connect(case.user, DATABASE); admin.autocommit = True
         with admin.cursor() as cur:
             cur.execute(f'GRANT CREATE ON SCHEMA public TO {OWNER}')
-            cur.execute("CREATE FUNCTION social_monitor_rls_system_access() RETURNS boolean LANGUAGE sql STABLE "
-                        "AS $$ SELECT coalesce(current_setting('fixture.system', true),'') = 'true' $$")
-            cur.execute('CREATE FUNCTION social_monitor_rls_workspace_match(uuid,uuid) RETURNS boolean '
-                        "LANGUAGE sql STABLE AS $$ SELECT $2::text = current_setting('fixture.workspace', true) $$")
+            rls = (REPO / 'prisma/migrations/20260723153000_tenant_row_level_security/migration.sql').read_text()
+            cur.execute(rls[rls.index('CREATE OR REPLACE FUNCTION public.social_monitor_rls_system_access()'):
+                            rls.index('DO $tenant_root_rls$')])
             cur.execute('CREATE TABLE scan_failure_queue_entries ('
                         'id uuid PRIMARY KEY, tenant_id uuid, workspace_id uuid, scan_job_id uuid, interest_id uuid, '
                         'source_binding_id uuid, scan_policy_id uuid, provider_key text, source_query jsonb, '
@@ -44,6 +43,12 @@ def check(case):
                         'claimed_until timestamptz, created_at timestamptz NOT NULL DEFAULT now(), '
                         'CHECK ((claim_token IS NULL) = (claimed_until IS NULL)))')
             cur.execute(f'ALTER TABLE scan_failure_queue_entries OWNER TO {OWNER}')
+            cur.execute('ALTER TABLE scan_failure_queue_entries ENABLE ROW LEVEL SECURITY')
+            cur.execute('ALTER TABLE scan_failure_queue_entries FORCE ROW LEVEL SECURITY')
+            cur.execute('CREATE POLICY tenant_isolation ON scan_failure_queue_entries '
+                        'USING (social_monitor_rls_workspace_match(tenant_id, workspace_id)) '
+                        'WITH CHECK (social_monitor_rls_workspace_match(tenant_id, workspace_id))')
+            cur.execute('GRANT SELECT, UPDATE ON scan_failure_queue_entries TO social_monitor_tenant_system_runtime')
             cur.execute((REPO / 'prisma/migrations/20261229120000_scan_retry_fair_claim_order/migration.sql').read_text())
             ids = [str(uuid4()) for _ in range(3)]
             tenant, workspace, binding_a, binding_b = (str(uuid4()) for _ in range(4))
@@ -103,16 +108,19 @@ def check(case):
                 held.close()
             cur.execute('SET ROLE test_lane_worker')
             try:
-                cur.execute("SELECT set_config('fixture.workspace',%s,false)", (workspace,))
+                cur.execute("SELECT set_config('social_monitor.tenant_id',%s,false)", (tenant,))
+                cur.execute("SELECT set_config('social_monitor.workspace_id',%s,false)", (workspace,))
                 cur.execute('SELECT count(*) FROM scan_retry_lane_service'); case.assertEqual(cur.fetchone(), (2,))
-                cur.execute("SELECT set_config('fixture.workspace',%s,false)", (str(uuid4()),))
+                cur.execute("SELECT set_config('social_monitor.workspace_id',%s,false)", (str(uuid4()),))
                 cur.execute('SELECT count(*) FROM scan_retry_lane_service'); case.assertEqual(cur.fetchone(), (0,))
-                cur.execute("SELECT set_config('fixture.workspace',%s,false)", (workspace,))
+                cur.execute("SELECT set_config('social_monitor.workspace_id',%s,false)", (workspace,))
                 cur.execute('SELECT source_binding_id FROM scan_retry_lane_service FOR UPDATE')
                 case.assertEqual(cur.fetchall(), [])
-                cur.execute("SELECT set_config('fixture.system','true',false)")
+                cur.execute("SELECT set_config('social_monitor.system_access','true',false)")
                 cur.execute('SELECT source_binding_id FROM scan_retry_lane_service FOR UPDATE')
                 case.assertEqual(len(cur.fetchall()), 2)
+                cur.execute(sql, (1, 1, 300))
+                case.assertEqual([str(row[0]) for row in cur.fetchall()], [ids[0]])
                 with case.assertRaises(psycopg2.errors.InsufficientPrivilege):
                     cur.execute('DELETE FROM scan_retry_lane_service')
             finally:
