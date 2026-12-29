@@ -1,6 +1,6 @@
 import type { PrismaIngestionClient } from './prisma-ingestion-client';
 
-export type SourceScanAdmissionTransaction = Pick<PrismaIngestionClient, 'scanLeaseEntry'> & {
+export type SourceScanAdmissionTransaction = Pick<PrismaIngestionClient, 'scanLeaseEntry' | '$queryRaw'> & {
   readonly sourceScanAdmission: {
     create(args: { readonly data: {
       readonly id: string; readonly tenantId: string; readonly workspaceId: string;

@@ -12,6 +12,7 @@ import { commandFor, containedExit } from './run-contained-test.mts';
 test('only known commands run and node paths are shell quoted', () => {
   assert.match(commandFor('prisma-generate', "/tmp/a'b"), /^'\/tmp\/a'\\''b' node_modules\/prisma/);
   assert.match(commandFor('lifecycle', 'node'), /^npm run check:collection-outage-lifecycle$/);
+  assert.match(commandFor('attempt-prisma', "/tmp/a'b"), /^'\/tmp\/a'\\''b' -r ts-node\/register\/transpile-only/);
   assert.throws(() => commandFor('__proto__', 'node'), /Unknown/);
 });
 

@@ -128,6 +128,21 @@ the successor is admitted. This is a cursor-only synthetic PostgreSQL test;
 it is not evidence that the candidate production policies fence stale sessions.
 The experiment uses a broad synthetic owner and does not implement
 production provisioning, credential delivery or fencing of other write paths.
+The separate uninstalled `attempt-bound-admission-candidate.sql` applies an
+attempt-specific admission/job mapping and one-use claim to the candidate
+admission policy. A disposable PostgreSQL 17 test applies the actual role,
+admission and cursor-policy fragments with a minimal synthetic schema. It
+checks a mismatched row, one-use admission, stale snapshot, revocation locking,
+a same-job retry with a new login and progress by another source. An opt-in Prisma lease resolver requests the
+identity within the admission transaction; it is not wired into production. A
+contained Linux-only fixture invokes that resolver and the real Prisma lease
+adapter against a separate minimal database; that integration has not yet run
+on this revision and is not a full-schema or production-grant qualification.
+This does not cover the full ordered schema, real grants, process closure,
+credential delivery, the other write surfaces or safe recovery/cutover.
+It also does not establish immutable job-to-binding ownership for provisioning.
+Existing role registrations and the old adapter are incompatible with this
+extension. Do not install or enable it on a shared runtime.
 The experiment also does not implement the Prisma stage adapter's complete
 replay contract: payload and digest comparisons, encrypted cursor envelope,
 fetch evidence and atomic batch construction remain to be preserved. Its

@@ -151,6 +151,7 @@ describe("quality gate lifecycle and Telegram native inventory", () => {
     { "check:collector-coordination-native": packageScripts["check:collector-coordination-native"].replace(" && python3 -B docs/operations/collection-20261218/test-install-cascade.py", "") },
     { "check:collection-outage-lifecycle": "true" },
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" scripts/lib/clean-real-day-source-isolation.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" libs/ingestion/adapters/persistence/prisma/prisma-attempt-admission-id.spec.ts", "") },
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" libs/ingestion/adapters/source/circuit-breaker-source-fetcher.adapter.spec.ts", "") },
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace("--max-old-space-size=1024 --experimental-vm-modules", "--max-old-space-size=1024") },
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].split(" && ")[0] },

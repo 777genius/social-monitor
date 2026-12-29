@@ -15,6 +15,8 @@ export function commandFor(kind: string, node: string): string {
       'libs/ingestion/adapters/persistence/prisma/prisma-google-article-capture.postgres.spec.ts ' +
       'scripts/lib/x-historical-missing-only.postgres.spec.ts',
     retry: 'npm run check:scan-retry-claims:postgres',
+    'attempt-prisma': `${exe} -r ts-node/register/transpile-only -r tsconfig-paths/register ` +
+      'ops/deploy/provider-isolation/attempt-bound-prisma-child.ts',
   };
   if (!Object.hasOwn(commands, kind)) throw new Error('Unknown contained test command');
   return commands[kind]!;

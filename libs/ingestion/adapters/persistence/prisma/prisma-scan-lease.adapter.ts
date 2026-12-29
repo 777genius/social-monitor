@@ -4,15 +4,22 @@ import type { IdGenerator } from '@social-monitor/shared-kernel';
 import type { AcquireScanLeaseCommand, ScanLease, ScanLeasePort } from '../../../ports';
 import type { PrismaIngestionClient } from './prisma-ingestion-client';
 import { scanLeaseFromPrisma } from './prisma-ingestion-records';
-import { withSourceAdmissionTransaction } from './prisma-source-scan-admission';
+import { withSourceAdmissionTransaction, type SourceScanAdmissionTransaction } from './prisma-source-scan-admission';
+
+export type SourceAdmissionIdResolver = (transaction: SourceScanAdmissionTransaction,
+  command: AcquireScanLeaseCommand) => Promise<string>;
 
 export class PrismaScanLeaseAdapter implements ScanLeasePort {
   constructor(
     private readonly prisma: PrismaIngestionClient,
     private readonly ids: IdGenerator,
+    private readonly resolveAdmissionId?: SourceAdmissionIdResolver,
   ) {}
 
   async acquire(command: AcquireScanLeaseCommand): Promise<ScanLease | null> {
+    if (this.resolveAdmissionId !== undefined && !command.sourceBindingId?.trim()) {
+      throw new Error('Attempt-bound lease requires a source binding');
+    }
     const expiresAt = new Date(command.leasedAt.getTime() + command.ttlSeconds * 1000);
     const leaseId = this.ids.generate();
     const admissionId = command.sourceBindingId === undefined ? undefined : this.ids.generate();
@@ -33,17 +40,19 @@ export class PrismaScanLeaseAdapter implements ScanLeasePort {
     };
 
     try {
-      const record = await withPrismaWriteRetry(() => admissionId === undefined
-        ? createLease(this.prisma)
+      const acquired = await withPrismaWriteRetry<{ record: Awaited<ReturnType<typeof createLease>>; admissionId: string | undefined }>(() => admissionId === undefined
+        ? createLease(this.prisma).then(record => ({ record, admissionId: undefined }))
         : withSourceAdmissionTransaction(this.prisma, async (transaction) => {
+          const effectiveAdmissionId = this.resolveAdmissionId === undefined ? admissionId
+            : await this.resolveAdmissionId(transaction, command);
           await transaction.sourceScanAdmission.create({ data: {
-            id: admissionId, tenantId: command.tenantId, workspaceId: command.workspaceId,
+            id: effectiveAdmissionId, tenantId: command.tenantId, workspaceId: command.workspaceId,
             sourceBindingId: command.sourceBindingId!, providerKey: command.providerKey!, scanJobId: command.scanJobId, acquiredAt: command.leasedAt,
           } });
-          return createLease(transaction);
+          return { record: await createLease(transaction), admissionId: effectiveAdmissionId };
         }));
-      return { ...scanLeaseFromPrisma(record), ...(admissionId === undefined ? {} : {
-        sourceBindingId: command.sourceBindingId!, sourceAdmissionId: admissionId, retainOnFailure: true as const,
+      return { ...scanLeaseFromPrisma(acquired.record), ...(acquired.admissionId === undefined ? {} : {
+        sourceBindingId: command.sourceBindingId!, sourceAdmissionId: acquired.admissionId, retainOnFailure: true as const,
       }) };
     } catch (error) {
       if (isUniqueLeaseConflict(error)) {

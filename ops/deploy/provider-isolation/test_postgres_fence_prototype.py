@@ -189,6 +189,10 @@ class PostgresFencePrototype(unittest.TestCase):
         from attempt_fence_experiment_checks import check_attempt_fence
         check_attempt_fence(self)
 
+    def test_attempt_bound_candidate_admission(self):
+        from attempt_bound_candidate_check import check
+        check(self)
+
     def test_scan_cursor_prototype_has_its_own_conflict_key(self):
         # The isolated CAS experiment must not depend on Prisma's distinct
         # generation-scoped cursor index.
