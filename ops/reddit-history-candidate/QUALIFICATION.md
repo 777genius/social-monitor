@@ -129,3 +129,14 @@ protected attempt registration, artifact binding, crash recovery and rollback.
 An empty receipt remains ambiguous and is not accepted. The native route still
 refuses historical Reddit. A PostgreSQL 18 container check is configured in the
 branch fixture workflow; it is not evidence until its exact-head job passes.
+
+The existing atomic projection test now installs the same synthetic receipt
+functions into its disposable Prisma PostgreSQL schema. The generated Prisma
+client connects as a distinct LOGIN/NOBYPASSRLS role; the receipt owner is also
+NOBYPASSRLS, and its verifier must have the matching workspace context. The
+fixture checks source and feed attribution after commit, rejects a different
+workspace and a same-scope unrelated writer, denies the writer access to events,
+and confirms a later failed projection rolls back its receipt event. This also
+passed locally using SCRAM authentication and a randomly generated fixture
+password. The implementation still has no production receipt installation,
+attempt binding, host verification or release qualification.
