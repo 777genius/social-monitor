@@ -23,24 +23,34 @@ sqlTest('preserves an existing source with missing feed and refuses mismatched s
   const f = await capturePostgresFixture(url!, randomUUID().replaceAll('-', ''));
   try {
     await f.pool.query('ALTER TABLE source_items ADD UNIQUE (tenant_id, workspace_id, provider_key, provider_item_id)');
-    await f.pool.query('CREATE TABLE feed_items (tenant_id uuid, workspace_id uuid, interest_id uuid, dedupe_key text, source_item_id uuid)');
+    await f.pool.query('CREATE TABLE feed_items (tenant_id uuid, workspace_id uuid, interest_id uuid, dedupe_key text, source_item_id uuid, source_binding_id uuid, provider_key text)');
     const existingSourceId = randomUUID();
     await f.pool.query(`INSERT INTO source_items VALUES ($1,$2,$3,$4,'reddit','reddit:existing','https://example.test/existing',
       'Original','Original body',NULL,$5,$5,$5,$5,$5,'hash','hash','{}')`,
       [existingSourceId, scope.tenantId, scope.workspaceId, scope.sourceBindingId, observed]);
-    await f.pool.query('INSERT INTO feed_items VALUES ($1,$2,$3,$4,NULL)', [scope.tenantId, scope.workspaceId, scope.interestId, 'https://example.test/feed']);
+    await f.pool.query("INSERT INTO feed_items VALUES ($1,$2,$3,$4,NULL,$5,'rss')", [scope.tenantId, scope.workspaceId, scope.interestId, 'https://example.test/feed', scope.sourceBindingId]);
     const candidates = ['existing', 'feed', 'new'].map(id => ({ externalId: `reddit:${id}`, feedKey: `https://example.test/${id}` }));
     const lookup = (candidate: typeof candidates) => readExistingRedditIdentities(f.client as never, scope, candidate);
-    expect([...(await lookup(candidates))].sort()).toEqual(['reddit:feed']);
-    await f.pool.query('INSERT INTO feed_items VALUES ($1,$2,$3,$4,$5)',
-      [scope.tenantId, scope.workspaceId, scope.interestId, 'https://example.test/different-key', existingSourceId]);
-    expect([...(await lookup(candidates))].sort()).toEqual(['reddit:existing', 'reddit:feed']);
+    await expect(lookup(candidates)).rejects.toThrow('feed identity conflicts');
+    await f.pool.query('DELETE FROM feed_items WHERE source_item_id IS NULL');
+    expect(await lookup(candidates)).toEqual([]);
+    await f.pool.query("INSERT INTO feed_items VALUES ($1,$2,$3,$4,NULL,$5,'rss')",
+      [scope.tenantId, randomUUID(), scope.interestId, 'https://example.test/feed', scope.sourceBindingId]);
+    await expect(lookup(candidates)).rejects.toThrow('feed identity conflicts');
+    await f.pool.query('DELETE FROM feed_items WHERE source_item_id IS NULL');
+    await f.pool.query("INSERT INTO feed_items VALUES ($1,$2,$3,$4,$5,$6,'rss')",
+      [scope.tenantId, scope.workspaceId, scope.interestId, 'https://example.test/existing', existingSourceId, scope.sourceBindingId]);
+    await expect(lookup(candidates)).rejects.toThrow('feed identity conflicts');
+    await f.pool.query('DELETE FROM feed_items WHERE source_item_id=$1', [existingSourceId]);
+    await f.pool.query("INSERT INTO feed_items VALUES ($1,$2,$3,$4,$5,$6,'reddit')",
+      [scope.tenantId, scope.workspaceId, scope.interestId, 'https://example.test/different-key', existingSourceId, scope.sourceBindingId]);
+    expect(await lookup(candidates)).toEqual(['reddit:existing']);
     await f.pool.query('DELETE FROM feed_items WHERE source_item_id=$1', [existingSourceId]);
     const fetcher = new RedditHistoricalMissingOnlyFetcher({ fetch: async () => ({ items: candidates.map(c => ({
       externalId: c.externalId, canonicalUrl: c.feedKey, title: 'incoming', body: 'incoming', publishedAt: observed })) }) },
       [scope], (_scope, values) => lookup([...values]));
     const result = await fetcher.fetch({ ...scope, scanJobId: 'scan', correlationId: 'fixture', sourceQuery: { mode: 'search', query: 'fixture' } });
-    expect(result.items.map(i => i.externalId)).toEqual(['reddit:existing', 'reddit:new']);
+    expect(result.items.map(i => i.externalId)).toEqual(['reddit:existing', 'reddit:feed', 'reddit:new']);
     const existing = SourceItem.ingest({ ...scope, id: randomUUID(), externalId: 'reddit:existing',
       canonicalUrl: 'https://example.test/existing', title: 'Changed', body: 'Changed', publishedAt: observed,
       ingestedAt: new Date('2026-12-29T00:00:00Z') });
