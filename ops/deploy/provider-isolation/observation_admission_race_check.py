@@ -41,6 +41,10 @@ def check_observation_admission_race(case):
                 _race(case, admin, a, b, revoker, kind)
                 with admin.cursor() as cur:
                     cur.execute("INSERT INTO source_scan_admissions(id,tenant_id,workspace_id,source_binding_id,provider_key,scan_job_id,acquired_at) VALUES (%s,%s,%s,%s,'fake-source',%s,now())", (fixture.ADMISSION_A, fixture.TENANT, fixture.WORKSPACE, fixture.A, fixture.JOB_A))
+            if isolation == 'READ COMMITTED':
+                _seal_race(case, admin, a, b, revoker)
+                with admin.cursor() as cur:
+                    cur.execute("INSERT INTO source_scan_admissions(id,tenant_id,workspace_id,source_binding_id,provider_key,scan_job_id,acquired_at) VALUES (%s,%s,%s,%s,'fake-source',%s,now())", (fixture.ADMISSION_A, fixture.TENANT, fixture.WORKSPACE, fixture.A, fixture.JOB_A))
             with admin.cursor() as cur:
                 cur.execute('TRUNCATE source_observation_inbox,source_observation_batches')
     finally:
@@ -88,6 +92,53 @@ def _insert_batch(cur, binding, job):
 def _insert_inbox(cur, binding, job):
     cur.execute("INSERT INTO source_observation_inbox(id,tenant_id,workspace_id,source_binding_id,scan_job_id,provider_key,external_id,observed_at,payload) VALUES (%s,%s,%s,%s,%s,'fake-source','synthetic','2026-01-01T00:00:00Z','{}')",
                 (str(uuid.uuid4()), fixture.TENANT, fixture.WORKSPACE, binding, job))
+
+
+def _seal_race(case, admin, a, b, revoker):
+    def seal(cur, job):
+        cur.execute('UPDATE source_observation_batches SET sealed=true WHERE scan_job_id=%s', (job,))
+        return cur.rowcount
+
+    try:
+        # An already-started revocation must prevent a new seal.
+        with revoker.cursor() as cur:
+            cur.execute('DELETE FROM source_scan_admissions WHERE id=%s', (fixture.ADMISSION_A,))
+            case.assertEqual(cur.rowcount, 1)
+        fixture._scope(a)
+        with a.cursor() as cur:
+            cur.execute("SET LOCAL lock_timeout='250ms'")
+            with case.assertRaises(psycopg2.errors.LockNotAvailable):
+                seal(cur, fixture.JOB_A)
+        a.rollback()
+        revoker.commit()
+        fixture._scope(a)
+        with a.cursor() as cur:
+            case.assertEqual(seal(cur, fixture.JOB_A), 0)
+        a.rollback()
+        with admin.cursor() as cur:
+            cur.execute("INSERT INTO source_scan_admissions(id,tenant_id,workspace_id,source_binding_id,provider_key,scan_job_id,acquired_at) VALUES (%s,%s,%s,%s,'fake-source',%s,now())", (fixture.ADMISSION_A, fixture.TENANT, fixture.WORKSPACE, fixture.A, fixture.JOB_A))
+
+        # A started seal must finish before its revocation, without blocking B.
+        fixture._scope(a)
+        with a.cursor() as cur:
+            case.assertEqual(seal(cur, fixture.JOB_A), 1)
+        with revoker.cursor() as cur:
+            cur.execute("SET LOCAL lock_timeout='250ms'")
+            with case.assertRaises(psycopg2.errors.LockNotAvailable):
+                cur.execute('DELETE FROM source_scan_admissions WHERE id=%s', (fixture.ADMISSION_A,))
+        revoker.rollback()
+        fixture._scope(b)
+        with b.cursor() as cur:
+            cur.execute("SET LOCAL statement_timeout='3s'")
+            case.assertEqual(seal(cur, fixture.JOB_B), 1)
+        b.commit()
+        a.commit()
+        with revoker.cursor() as cur:
+            cur.execute('DELETE FROM source_scan_admissions WHERE id=%s', (fixture.ADMISSION_A,))
+            case.assertEqual(cur.rowcount, 1)
+        revoker.commit()
+    finally:
+        for connection in (a, b, revoker): connection.rollback()
 
 
 def _revocation_first(case, a, revoker, kind):

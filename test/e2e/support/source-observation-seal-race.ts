@@ -70,6 +70,15 @@ export const checkObservationSealRace = async (admin: Client, databaseUrl: strin
     await admin.query('DELETE FROM source_observation_inbox WHERE scan_job_id=$1', [scope.job]);
     await sealer.query('BEGIN');
     await sealer.query('UPDATE source_observation_batches SET sealed=true WHERE scan_job_id=$1', [scope.job]);
+    const revoker = new Client({ connectionString: databaseUrl });
+    await revoker.connect();
+    try {
+      await revoker.query('BEGIN');
+      await revoker.query("SET LOCAL lock_timeout='250ms'");
+      await expect(revoker.query('DELETE FROM source_scan_admissions WHERE scan_job_id=$1', [scope.job]))
+        .rejects.toMatchObject({ code: '55P03' });
+      await revoker.query('ROLLBACK');
+    } finally { await revoker.end(); }
     await writer.query('BEGIN');
     await writer.query("SET LOCAL statement_timeout='5s'");
     const writerPid = (await writer.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;

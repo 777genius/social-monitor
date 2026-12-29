@@ -566,11 +566,13 @@ CREATE POLICY "source_update_scope" ON "source_observation_batches" AS RESTRICTI
     WHERE a."tenant_id"="source_observation_batches"."tenant_id"
       AND a."workspace_id"="source_observation_batches"."workspace_id"
       AND a."source_binding_id"="source_observation_batches"."source_binding_id"
-      AND a."scan_job_id"="source_observation_batches"."scan_job_id" AND a."provider_key"="source_observation_batches"."provider_key")) WITH CHECK (EXISTS (SELECT 1 FROM "source_scan_admissions" a
+      AND a."scan_job_id"="source_observation_batches"."scan_job_id" AND a."provider_key"="source_observation_batches"."provider_key")
+    AND public.source_active_admission_matches("tenant_id","workspace_id","source_binding_id","scan_job_id")) WITH CHECK (EXISTS (SELECT 1 FROM "source_scan_admissions" a
     WHERE a."tenant_id"="source_observation_batches"."tenant_id"
       AND a."workspace_id"="source_observation_batches"."workspace_id"
       AND a."source_binding_id"="source_observation_batches"."source_binding_id"
-      AND a."scan_job_id"="source_observation_batches"."scan_job_id" AND a."provider_key"="source_observation_batches"."provider_key"));
+      AND a."scan_job_id"="source_observation_batches"."scan_job_id" AND a."provider_key"="source_observation_batches"."provider_key")
+    AND public.source_active_admission_matches("tenant_id","workspace_id","source_binding_id","scan_job_id"));
 CREATE POLICY "seal_only" ON "source_observation_batches" AS RESTRICTIVE FOR UPDATE USING (NOT "sealed") WITH CHECK ("sealed");
 CREATE POLICY "no_delete" ON "source_observation_batches" AS RESTRICTIVE FOR DELETE USING (false);
 -- Epochs are database controlled; caller-supplied values are overwritten.

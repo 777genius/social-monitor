@@ -106,16 +106,17 @@ admission-plus-lease create/release sequence. The full Prisma-schema race and
 ordered migration chain remain unverified. The candidate-memory policy now
 also locks the source admission while preserving the dedicated owner maintenance
 branch; its PostgreSQL tests and production grants remain separate gates.
-Staged-observation inserts now retain the source admission until transaction
+Staged-observation inserts and batch seals now retain the source admission until transaction
 end. The inbox BEFORE trigger locks the admission before locking its batch,
 matching the insert policy's lock order. A private minimal PostgreSQL 17 test
 checks raw batch and inbox inserts against revocation in both orders in READ
 COMMITTED and REPEATABLE READ while another source progresses. The full-schema
 E2E now also checks that an in-flight staged insert blocks revocation before a
-second source stages; it has not yet run on this revision. Broader
-lock-order review remain necessary. Batch updates still use a non-locking
-admission check; sealing and revocation races are not yet fenced. Reusing a
-source login across attempts also remains unsafe. A separate disposable SQL API experiment takes the admission
+second source stages; it has not yet run on this revision. A minimal PostgreSQL
+17 test checks seal and revocation in both orders while another source seals;
+the batch trigger allows sealing only in READ COMMITTED. Full-schema CI and
+broader lock-order review remain necessary. Reusing a source login across
+attempts also remains unsafe. A separate disposable SQL API experiment takes the admission
 lock before batch operations and denies direct source DML; its tests cover
 revocation and seal races. The experiment also binds each synthetic LOGIN to
 one immutable admission and job; an old live session cannot borrow its
