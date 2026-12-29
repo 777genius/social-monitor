@@ -802,8 +802,12 @@ BEGIN
     JOIN pg_catalog.pg_roles r ON r.oid::bigint=s.role_oid AND r.rolname=s.role_name
     WHERE r.rolname=session_user;
   IF NOT FOUND THEN
+    -- A retired name remains reserved even if its original OID was dropped.
+    -- A changed name or recreated OID must not create an unrestricted legacy role.
+    IF EXISTS (SELECT 1 FROM public.source_scan_role_scopes s WHERE s.role_name=session_user OR
+        s.role_oid=(SELECT oid::bigint FROM pg_catalog.pg_roles WHERE rolname=session_user)) THEN RETURN false; END IF;
     RETURN NOT EXISTS (SELECT 1 FROM public.source_scan_role_scopes s
-      JOIN pg_catalog.pg_roles r ON r.oid::bigint=s.role_oid AND r.rolname=s.role_name
+      JOIN pg_catalog.pg_roles r ON r.oid::bigint=s.role_oid OR r.rolname=s.role_name
       WHERE pg_catalog.pg_has_role(session_user,r.oid,'MEMBER'));
   END IF;
   IF mapped_purpose='scan' THEN

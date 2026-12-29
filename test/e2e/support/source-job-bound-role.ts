@@ -25,6 +25,9 @@ export async function checkJobBoundSourceRole(admin: Client, databaseUrl: string
   const stale = new Client({ connectionString: url.toString() });
   const closer = new Client({ connectionString: databaseUrl });
   await stale.connect(); await closer.connect();
+  let staleClosed = false;
+  const member = 'source_test_recreated_member';
+  let memberCreated = false;
   const begin = async () => {
     await stale.query('BEGIN');
     await stale.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)", [scope.tenant, scope.workspace]);
@@ -64,8 +67,47 @@ export async function checkJobBoundSourceRole(admin: Client, databaseUrl: string
     expect((await admin.query('SELECT title FROM source_items WHERE id=$1', [source])).rows).toEqual([{ title: 'During admitted scan' }]);
     await expect(admin.query('UPDATE source_scan_role_scopes SET active=true WHERE role_name=$1', [role]))
       .rejects.toMatchObject({ code: '23514' });
+    const oldOid = (await admin.query<{ oid: string }>('SELECT oid::text FROM pg_roles WHERE rolname=$1', [role])).rows[0]!.oid;
+    await stale.end(); staleClosed = true;
+    const renamed = 'source_worker_job_bound_renamed';
+    await admin.query(`ALTER ROLE ${role} RENAME TO ${renamed}`);
+    const renamedUrl = new URL(databaseUrl); renamedUrl.username = renamed;
+    const renamedPeer = new Client({ connectionString: renamedUrl.toString() });
+    await renamedPeer.connect();
+    try {
+      await renamedPeer.query('BEGIN');
+      await renamedPeer.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)", [scope.tenant, scope.workspace]);
+      expect((await renamedPeer.query('SELECT id FROM source_items WHERE id=$1', [source])).rowCount).toBe(0);
+      await renamedPeer.query('ROLLBACK');
+    } finally { await renamedPeer.end(); await admin.query(`ALTER ROLE ${renamed} RENAME TO ${role}`); }
+    await admin.query(`DROP OWNED BY ${role}; DROP ROLE ${role}`);
+    await admin.query(`CREATE ROLE ${role} LOGIN NOINHERIT NOBYPASSRLS`);
+    await admin.query(`GRANT USAGE ON SCHEMA public TO ${role}; GRANT SELECT ON source_items TO ${role}`);
+    const newOid = (await admin.query<{ oid: string }>('SELECT oid::text FROM pg_roles WHERE rolname=$1', [role])).rows[0]!.oid;
+    expect(newOid).not.toBe(oldOid);
+    const replacementRole = new Client({ connectionString: url.toString() });
+    await replacementRole.connect();
+    try {
+      await replacementRole.query('BEGIN');
+      await replacementRole.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)", [scope.tenant, scope.workspace]);
+      expect((await replacementRole.query('SELECT id FROM source_items WHERE id=$1', [source])).rowCount).toBe(0);
+      await replacementRole.query('ROLLBACK');
+    } finally { await replacementRole.end(); }
+    await admin.query(`CREATE ROLE ${member} LOGIN INHERIT NOBYPASSRLS`); memberCreated = true;
+    await admin.query(`GRANT USAGE ON SCHEMA public TO ${member}; GRANT SELECT ON source_items TO ${member}; GRANT ${role} TO ${member}`);
+    const memberUrl = new URL(databaseUrl); memberUrl.username = member;
+    const memberPeer = new Client({ connectionString: memberUrl.toString() });
+    await memberPeer.connect();
+    try {
+      await memberPeer.query('BEGIN');
+      await memberPeer.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)", [scope.tenant, scope.workspace]);
+      expect((await memberPeer.query('SELECT id FROM source_items WHERE id=$1', [source])).rowCount).toBe(0);
+      await memberPeer.query('ROLLBACK');
+    } finally { await memberPeer.end(); }
   } finally {
-    await stale.end(); await closer.end();
+    if (memberCreated) await admin.query(`DROP OWNED BY ${member}; DROP ROLE ${member}`);
+    if (!staleClosed) await stale.end();
+    await closer.end();
     await admin.query('DELETE FROM source_items WHERE id=$1', [source]);
     await admin.query(`DROP OWNED BY ${role}; DROP ROLE ${role}`);
   }
