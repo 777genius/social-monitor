@@ -1,0 +1,57 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+test('full sandbox preclaim refuses an inconsistent Reddit terminal before the next run', () => {
+  const root = mkdtempSync(join(tmpdir(), 'TEST-reddit-preclaim-full-'));
+  const id = '20261228T120000Z-00000000-0000-4000-8000-000000000001';
+  const artifactName = 'collection-reddit-20261219-00000000-0000-4000-8000-000000000001';
+  const record = join(root, 'posts-once', id), artifactDir = join(root, artifactName);
+  mkdirSync(record, { recursive: true }); mkdirSync(artifactDir);
+  const artifact = join(artifactDir, 'reader-summary-clean-real-day-collection.2026-12-19.v1.json');
+  const bytes = readFileSync('ops/reddit-history-candidate/fixture-report.json');
+  const hash = input => createHash('sha256').update(input).digest('hex');
+  writeFileSync(artifact, bytes);
+  const writeState = after => {
+    const text = `COMPLETED_PARTIAL mode=historical-reddit date=2026-12-19 artifact=${artifactName} collector_exit=1 exit=0 before=1,1 after=${after}\n`;
+    writeFileSync(join(record, 'state'), text);
+    writeFileSync(join(record, 'completion-proof'), `sha256=${hash(text)} artifact_sha256=${hash(bytes)}\n`);
+  };
+  const python = `import importlib.util, pathlib, sys
+p=pathlib.Path('ops/reddit-history-candidate/render-preclaim-candidate.py')
+s=importlib.util.spec_from_file_location('candidate',p); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+m.OUTPUT=pathlib.Path(sys.argv[1])/'rendered'; m.main()`;
+  const created = spawnSync('python3', ['-B', '-c', python, root], { encoding: 'utf8' });
+  assert.equal(created.status, 0, created.stderr);
+  const candidate = join(root, 'rendered'), preclaimPath = join(candidate, 'social-monitor-posts-history-preclaim.sh');
+  const preclaim = readFileSync(preclaimPath, 'utf8');
+  const router = readFileSync(join(candidate, 'social-monitor-posts-once'), 'utf8');
+  const start = router.indexOf('slot_allows() {'), end = router.indexOf('prewrite_receipt_valid() {', start);
+  assert.ok(start >= 0 && end > start);
+  const harness = `source "$1"; source "$2"; source "$3"; source "$4"; ${router.slice(start, end)}\n` +
+    'artifact_path() { printf "%s\\n" "$FIXTURE_ARTIFACT"; }; posts_preclaim_refuse() { exit 75; }; ' +
+    'history_role_closed() { [[ "$ROLE_OK" == yes ]]; }; remove_container() { :; }; stop_watchdog() { :; }; sync() { :; }; ' +
+    'state="$FIXTURE_ROOT"; mode=historical-reddit; day="$TARGET_DAY"; source "$5"';
+  const check = (day = '2026-12-20', role = 'yes') => spawnSync('bash', ['-c', harness, '_',
+    'ops/reddit-history-candidate/partial-artifact.sh', 'ops/reddit-history-candidate/terminal-proof.sh',
+    join(candidate, 'social-monitor-posts-provider-policy.sh'), join(candidate, 'social-monitor-posts-historical-scope.sh'), preclaimPath],
+  { env: { ...process.env, FIXTURE_ROOT: root, FIXTURE_ARTIFACT: artifact, TARGET_DAY: day, ROLE_OK: role } }).status;
+  try {
+    writeState('2,2'); assert.equal(check(), 0);
+    assert.equal(check('2026-12-19'), 75);
+    assert.equal(check('2026-12-20', 'no'), 75);
+    writeState('1,1'); assert.equal(check(), 75);
+    const guard = `  if [[ $previous_mode == historical-reddit ]]; then
+    declare -F reddit_best_effort_terminal_proof >/dev/null &&
+      reddit_best_effort_terminal_proof "$previous/state" "$previous/completion-proof" "$previous_path" "$previous_day" || posts_preclaim_refuse "$LINENO" PRIOR_HISTORY
+  fi
+`;
+    assert.equal(preclaim.split(guard).length, 2);
+    writeFileSync(preclaimPath, preclaim.replace(guard, ''));
+    assert.equal(check(), 0, 'the regression must detect the omitted terminal proof');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

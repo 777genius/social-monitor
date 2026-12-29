@@ -45,6 +45,19 @@ def protect_unknown_current_execution(policy):
     return policy
 
 
+def protect_reddit_terminal(preclaim):
+    old = '( $previous_mode == historical-hn-rss || $previous_mode == historical-reddit-x || $previous_mode == historical-x-late )'
+    new = '( $previous_mode == historical-hn-rss || $previous_mode == historical-reddit-x || $previous_mode == historical-x-late || $previous_mode == historical-reddit )'
+    preclaim = replace_exact(preclaim, old, new, 3)
+    anchor = '  if [[ ${previous_fields[0]} == COMPLETED_PARTIAL && ${previous_fields[4]} == collector_exit=0 ]]; then\n'
+    guard = '''  if [[ $previous_mode == historical-reddit ]]; then
+    declare -F reddit_best_effort_terminal_proof >/dev/null &&
+      reddit_best_effort_terminal_proof "$previous/state" "$previous/completion-proof" "$previous_path" "$previous_day" || posts_preclaim_refuse "$LINENO" PRIOR_HISTORY
+  fi
+'''
+    return replace_exact(preclaim, anchor, guard + anchor)
+
+
 def main():
     original = {}
     for name, pin in PINS.items():
@@ -65,10 +78,7 @@ def main():
         '    artifact_path=$(artifact_path "$artifact_name" "$artifact_day") || return 1\n'
         '    reddit_best_effort_artifact "$artifact_path" "$artifact_day"; return $?\n'
         '  fi\n  if [[ $artifact_mode == historical-x-late ]]; then\n')
-    preclaim = original['social-monitor-posts-history-preclaim.sh']
-    old = '( $previous_mode == historical-hn-rss || $previous_mode == historical-reddit-x || $previous_mode == historical-x-late )'
-    new = '( $previous_mode == historical-hn-rss || $previous_mode == historical-reddit-x || $previous_mode == historical-x-late || $previous_mode == historical-reddit )'
-    preclaim = replace_exact(preclaim, old, new, 3)
+    preclaim = protect_reddit_terminal(original['social-monitor-posts-history-preclaim.sh'])
     scope = replace_exact(original['social-monitor-posts-historical-scope.sh'],
         '    historical-reddit-x) want=\'["reddit","x-twitter"]\' ;;\n',
         '    historical-reddit-x) want=\'["reddit","x-twitter"]\' ;;\n'
