@@ -3,11 +3,22 @@ import { recordedScanFailure } from "@social-monitor/ingestion/features/execute-
 import { SourceFetchError } from "@social-monitor/ingestion/ports";
 import { DomainError } from "@social-monitor/shared-kernel";
 
-import { collectionProviderFailureKind, collectionProviderFailureRetryAt } from "./provider-collection-failure";
+import { collectionProviderFailureKind, collectionProviderFailureRetryAt, collectionProviderFailureRetryable } from "./provider-collection-failure";
 import { unavailableProviderCollectionObservation } from "./provider-collection-observability";
 import { runTargetedProviderCollection } from "./targeted-provider-collection";
 
 describe("recorded provider failures in collection", () => {
+  it("exposes retryability only from trusted matching provider metadata", () => {
+    const nonRetryable = new SourceFetchError({ providerKey: "reddit", kind: "unknown", retryable: false, message: "synthetic" });
+    const recorded = recordedScanFailure("scan", "synthetic", "dead_lettered", buildScanFailureMetadata(nonRetryable));
+    expect(collectionProviderFailureRetryable(nonRetryable, "reddit")).toBe(false);
+    expect(collectionProviderFailureRetryable(recorded, "reddit")).toBe(false);
+    expect(collectionProviderFailureRetryable(recorded, "x-twitter")).toBeUndefined();
+    expect(collectionProviderFailureRetryable(new Error("synthetic"), "reddit")).toBeUndefined();
+    expect(collectionProviderFailureRetryable(recordedScanFailure("scan", "synthetic", "dead_lettered", {
+      providerKey: "reddit", kind: "unknown", retryable: "false",
+    }), "reddit")).toBeUndefined();
+  });
   it("defers a recorded rate limit instead of immediately exhausting the retry budget", async () => {
     const sourceError = new SourceFetchError({ providerKey: "x-twitter", kind: "rate_limited",
       retryable: true, message: "limited", retryAfterMs: 900_000 });

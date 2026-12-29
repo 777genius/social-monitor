@@ -85,6 +85,12 @@ export const collectionProviderFailureKind = (
 ): ProviderFailureKind =>
   readRecordedProviderFailure(error, providerKey)?.kind ?? "unknown";
 
+/** Only trusted, provider-matched metadata may prohibit another attempt. */
+export const collectionProviderFailureRetryable = (
+  error: unknown,
+  providerKey: string,
+): boolean | undefined => readRecordedProviderFailure(error, providerKey)?.retryable;
+
 /** Return a safe absolute retry time only for a matching, explicitly retryable rate limit. */
 export const collectionProviderFailureRetryAt = (
   error: unknown,
