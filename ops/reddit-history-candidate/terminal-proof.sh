@@ -1,18 +1,13 @@
 #!/usr/bin/env bash
 # Supplemental evidence validation only. The existing fence must separately prove
 # role closure, container absence, locking and watchdog shutdown.
-reddit_best_effort_terminal_proof() {
+reddit_best_effort_counts_proof() {
   [[ $# == 4 ]] || return 1
-  local state=$1 proof=$2 artifact_path=$3 day=$4 line state_hash artifact_hash artifact_name before_source before_feed after_source after_feed claimed inserted projected
-  [[ $day =~ ^2026-12-(19|2[0-6])$ ]] || return 1
-  [[ -f $state && ! -L $state && -f $proof && ! -L $proof ]] || return 1
-  (( $(wc -l < "$state") == 1 && $(wc -l < "$proof") == 1 )) || return 1
-  artifact_name=${artifact_path%/*}; artifact_name=${artifact_name##*/}
-  [[ $artifact_name =~ ^collection-reddit-${day//-/}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || return 1
-  line=$(cat "$state") || return 1
-  [[ $line =~ ^COMPLETED_PARTIAL\ mode=historical-reddit\ date=$day\ artifact=$artifact_name\ collector_exit=1\ exit=0\ before=([0-9]{1,12}),([0-9]{1,12})\ after=([0-9]{1,12}),([0-9]{1,12})$ ]] || return 1
+  local artifact_path=$1 day=$2 before=$3 after=$4 before_source before_feed after_source after_feed claimed inserted projected
+  [[ $before =~ ^([0-9]{1,12}),([0-9]{1,12})$ ]] || return 1
   before_source=${BASH_REMATCH[1]}; before_feed=${BASH_REMATCH[2]}
-  after_source=${BASH_REMATCH[3]}; after_feed=${BASH_REMATCH[4]}
+  [[ $after =~ ^([0-9]{1,12}),([0-9]{1,12})$ ]] || return 1
+  after_source=${BASH_REMATCH[1]}; after_feed=${BASH_REMATCH[2]}
   (( 10#$after_source >= 10#$before_source && 10#$after_feed >= 10#$before_feed &&
      (10#$after_source > 10#$before_source || 10#$after_feed > 10#$before_feed) )) || return 1
   reddit_best_effort_artifact "$artifact_path" "$day" || return 1
@@ -20,7 +15,21 @@ reddit_best_effort_terminal_proof() {
   [[ $claimed =~ ^([0-9]{1,12}),([0-9]{1,12})$ ]] || return 1
   inserted=${BASH_REMATCH[1]}; projected=${BASH_REMATCH[2]}
   (( 10#$after_source - 10#$before_source >= 10#$inserted &&
-     10#$after_feed - 10#$before_feed >= 10#$projected )) || return 1
+     10#$after_feed - 10#$before_feed >= 10#$projected ))
+}
+
+reddit_best_effort_terminal_proof() {
+  [[ $# == 4 ]] || return 1
+  local state=$1 proof=$2 artifact_path=$3 day=$4 line state_hash artifact_hash artifact_name before after
+  [[ $day =~ ^2026-12-(19|2[0-6])$ ]] || return 1
+  [[ -f $state && ! -L $state && -f $proof && ! -L $proof ]] || return 1
+  (( $(wc -l < "$state") == 1 && $(wc -l < "$proof") == 1 )) || return 1
+  artifact_name=${artifact_path%/*}; artifact_name=${artifact_name##*/}
+  [[ $artifact_name =~ ^collection-reddit-${day//-/}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || return 1
+  line=$(cat "$state") || return 1
+  [[ $line =~ ^COMPLETED_PARTIAL\ mode=historical-reddit\ date=$day\ artifact=$artifact_name\ collector_exit=1\ exit=0\ before=([0-9]{1,12}),([0-9]{1,12})\ after=([0-9]{1,12}),([0-9]{1,12})$ ]] || return 1
+  before="${BASH_REMATCH[1]},${BASH_REMATCH[2]}"; after="${BASH_REMATCH[3]},${BASH_REMATCH[4]}"
+  reddit_best_effort_counts_proof "$artifact_path" "$day" "$before" "$after" || return 1
   state_hash=$(sha256sum "$state" | cut -d' ' -f1) || return 1
   artifact_hash=$(sha256sum "$artifact_path" | cut -d' ' -f1) || return 1
   [[ $(cat "$proof") == "sha256=$state_hash artifact_sha256=$artifact_hash" ]]
