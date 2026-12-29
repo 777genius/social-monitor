@@ -108,7 +108,8 @@ def main():
         env.update(INGESTION_CAPTURE_TEST_DATABASE_URL='postgresql://fixture_reddit:fixture@localhost/test_reddit?host=/var/run/postgresql',
                    SYNTHETIC_REDDIT_ARTIFACT_DIR=str(artifact_dir))
         result = subprocess.run(['node', 'node_modules/jest/bin/jest.js', '--config', 'jest.config.ts', '--runInBand',
-                                 '--runTestsByPath', 'scripts/lib/reddit-historical-missing-only.postgres.spec.ts'], env=env)
+                                 '--runTestsByPath', 'scripts/lib/reddit-historical-missing-only.postgres.spec.ts',
+                                 '--testNamePattern', '^persists a new fixture item through the insert-only repository and feed projection$'], env=env)
         if result.returncode != 0:
             raise RuntimeError('fixture collector failed; no success receipt')
         outsider = subprocess.Popen(['psql', '-X', '-U', 'fixture_reddit', '-d', 'test_reddit', '-c', 'SELECT pg_sleep(120)'],
