@@ -29,7 +29,8 @@ sqlTest('preserves an existing source with missing feed and refuses mismatched s
       'Original','Original body',NULL,$5,$5,$5,$5,$5,'hash','hash','{}')`,
       [existingSourceId, scope.tenantId, scope.workspaceId, scope.sourceBindingId, observed]);
     await f.pool.query("INSERT INTO feed_items VALUES ($1,$2,$3,$4,NULL,$5,'rss')", [scope.tenantId, scope.workspaceId, scope.interestId, 'https://example.test/feed', scope.sourceBindingId]);
-    const candidates = ['existing', 'feed', 'new'].map(id => ({ externalId: `reddit:${id}`, feedKey: `https://example.test/${id}` }));
+    const candidates = ['existing', 'feed', 'new'].map(id => ({ externalId: `reddit:${id}`, feedKey: `https://example.test/${id}`,
+      canonicalUrl: `https://example.test/${id}`, publishedAt: observed.toISOString() }));
     const lookup = (candidate: typeof candidates) => readExistingRedditIdentities(f.client as never, scope, candidate);
     await expect(lookup(candidates)).rejects.toThrow('feed identity conflicts');
     await f.pool.query('DELETE FROM feed_items WHERE source_item_id IS NULL');
@@ -45,6 +46,8 @@ sqlTest('preserves an existing source with missing feed and refuses mismatched s
     await f.pool.query("INSERT INTO feed_items VALUES ($1,$2,$3,$4,$5,$6,'reddit')",
       [scope.tenantId, scope.workspaceId, scope.interestId, 'https://example.test/different-key', existingSourceId, scope.sourceBindingId]);
     expect(await lookup(candidates)).toEqual(['reddit:existing']);
+    await expect(lookup([{ ...candidates[0]!, canonicalUrl: 'https://example.test/wrong' }])).rejects.toThrow('feed identity conflicts');
+    await expect(lookup([{ ...candidates[0]!, publishedAt: '2026-12-20T12:00:00.000Z' }])).rejects.toThrow('feed identity conflicts');
     await f.pool.query('DELETE FROM feed_items WHERE source_item_id=$1', [existingSourceId]);
     const fetcher = new RedditHistoricalMissingOnlyFetcher({ fetch: async () => ({ items: candidates.map(c => ({
       externalId: c.externalId, canonicalUrl: c.feedKey, title: 'incoming', body: 'incoming', publishedAt: observed })) }) },

@@ -13,7 +13,8 @@ the data; scoped write evidence and a separate safe terminal for empty results
 remain required before use on production.
 
 The scoped lookup now skips a Reddit item only when the existing feed links to
-the same Reddit identity and binding. A feed dedupe key already used by a
+the same Reddit identity, binding, canonical URL and publication timestamp.
+A feed dedupe key already used by a
 different source or provider aborts the recovery before this fetcher writes;
 it is no longer silently counted as an existing Reddit item. Such a conflict
 still requires an explicit shared-feed resolution before the affected batch

@@ -32,18 +32,19 @@ it('fails closed on scope, identity, lookup and conversation violations', async 
 });
 
 it('uses bound parameters for feed identity and linked source checks', async () => {
-  const query = jest.fn(async () => [{ external_id: 'reddit:1', exact_present: true, conflicting_feed: false }]);
-  await expect(readExistingRedditIdentities({ $queryRaw: query } as never, scope, [{ externalId: 'reddit:1', feedKey: 'key' }])).resolves.toEqual(['reddit:1']);
+  const candidate = { externalId: 'reddit:1', feedKey: 'key', canonicalUrl: 'https://reddit.com/r/example/1', publishedAt: '2026-12-19T12:00:00.000Z' };
+  const query = jest.fn(async () => [{ external_id: 'reddit:1', exact_present: true, conflicting_feed: false, mismatched_existing: false }]);
+  await expect(readExistingRedditIdentities({ $queryRaw: query } as never, scope, [candidate])).resolves.toEqual(['reddit:1']);
   const [sql, ...values] = query.mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]];
   expect(sql.join('?')).toContain('source_items');
   expect(sql.join('?')).toContain('feed_items');
-  expect(JSON.parse(values.at(-1) as string)).toEqual([{ externalId: 'reddit:1', feedKey: 'key' }]);
+  expect(JSON.parse(values.at(-1) as string)).toEqual([candidate]);
   await expect(readExistingRedditIdentities({ $queryRaw: query } as never, { ...scope, providerKey: 'x-twitter' }, []))
     .rejects.toThrow('Reddit scope');
 });
 
 it('refuses a feed dedupe collision with a different source instead of hiding the Reddit item', async () => {
-  const query = jest.fn(async () => [{ external_id: 'reddit:1', exact_present: false, conflicting_feed: true }]);
-  await expect(readExistingRedditIdentities({ $queryRaw: query } as never, scope, [{ externalId: 'reddit:1', feedKey: 'key' }]))
+  const query = jest.fn(async () => [{ external_id: 'reddit:1', exact_present: false, conflicting_feed: true, mismatched_existing: false }]);
+  await expect(readExistingRedditIdentities({ $queryRaw: query } as never, scope, [{ externalId: 'reddit:1', feedKey: 'key', canonicalUrl: 'https://reddit.com/r/example/1', publishedAt: '2026-12-19T12:00:00.000Z' }]))
     .rejects.toThrow('feed identity conflicts');
 });
