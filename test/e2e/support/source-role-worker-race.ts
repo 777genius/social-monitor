@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { checkScanJobAdmissionIsolation } from './scan-job-admission-isolation';
 import { Client } from 'pg';
 import { checkCandidateRetentionIsolation } from './source-candidate-retention-check';
+import { prepareCaptureRole } from '../../../ops/deploy/provider-isolation/source-capture-role-provisioner';
 import { checkJobBoundSourceRole } from './source-job-bound-role';
 import { checkSharedRowIsolation } from './source-shared-row-isolation';
 import { checkObservationSealRace } from './source-observation-seal-race';
@@ -10,8 +11,7 @@ import { checkProjectionReceiptScope, checkProjectorCannotAdmitScan } from './so
 import { seedAndCheckProjectionContext } from './source-projection-context-recovery';
 import type { StagedProjectionProgress } from '../../../apps/ingestion-worker/src/adapters/feed/experimental-staged-projection-progress';
 
-type Source = { binding: string; policy: string; role: 'source_worker_fixture_a' | 'source_worker_fixture_b' |
-  'source_worker_bound_fixture_a' | 'source_worker_bound_fixture_b' };
+type Source = { binding: string; policy: string; role: string };
 type Fixture = { tenant: string; workspace: string; interest: string; a: Source; b: Source };
 type Message = { kind: 'held' | 'cursor-held' | 'projection-held' | 'projected-and-held' | 'rejected' | 'succeeded' | 'staged' | 'empty-staged' | 'read-staged' | 'worker-staged' | 'projected-stage' | 'project-stage-failed' | 'projected-batch' | 'project-batch-failed' | 'captured-only' | 'capture-released' | 'progress' | 'progress-failed'; leaseHeld?: boolean; fetched?: number; projected?: number; mismatchRejected?: boolean; subsetRejected?: boolean; supersetRejected?: boolean; contextRejected?: boolean; evidenceRejected?: boolean; changedRejected?: boolean; verifiedCount?: number; feedItemId?: string; lockTimeout?: boolean; before?: StagedProjectionProgress; after?: StagedProjectionProgress; progress?: StagedProjectionProgress; cursorRecovered?: boolean; attempted?: number; failed?: number; state?: string };
 
@@ -549,8 +549,8 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     // Bind each capture process to its own job-specific login. The fixture
     // grants staging privileges only; it cannot read or mutate the feed.
     const captureSources: Source[] = [
-      { binding: randomUUID(), policy: randomUUID(), role: 'source_worker_bound_fixture_a' },
-      { binding: randomUUID(), policy: randomUUID(), role: 'source_worker_bound_fixture_b' },
+      { binding: randomUUID(), policy: randomUUID(), role: `sm_capture_${randomUUID().replaceAll('-', '')}` },
+      { binding: randomUUID(), policy: randomUUID(), role: `sm_capture_${randomUUID().replaceAll('-', '')}` },
     ];
     const captureJobs = [randomUUID(), randomUUID()];
     for (const [index, source] of captureSources.entries()) {
@@ -559,16 +559,46 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
       [source.binding, fixture.a.binding]);
       await admin.query('INSERT INTO scan_policies(id,tenant_id,workspace_id,source_binding_id,interval_seconds,freshness_seconds,retry_budget,next_run_at,updated_at) '
         + 'VALUES($1,$2,$3,$4,3600,3600,0,now(),now())', [source.policy, fixture.tenant, fixture.workspace, source.binding]);
+      await admin.query('INSERT INTO scan_jobs(id,tenant_id,workspace_id,source_binding_id,scan_policy_id,status,idempotency_key,requested_at,updated_at) '
+        + "VALUES($1,$2,$3,$4,$5,'ENQUEUED',$6,now(),now())",
+      [captureJobs[index], fixture.tenant, fixture.workspace, source.binding, source.policy, `capture-${captureJobs[index]}`]);
+      const payload = { tenantId: fixture.tenant, workspaceId: fixture.workspace, scanJobId: captureJobs[index],
+        interestId: fixture.interest, sourceBindingId: source.binding, scanPolicyId: source.policy,
+        providerKey: 'fake-source', sourceQuery: { mode: 'search', query: 'synthetic query' } };
+      await admin.query('INSERT INTO outbox_events(id,tenant_id,workspace_id,message_kind,event_type,schema_version,payload,status,correlation_id,created_at,published_at) '
+        + "VALUES($1,$2,$3,'COMMAND','ingestion.scan.execute',1,$4,'PUBLISHED','fixture',now(),now())",
+      [captureJobs[index], fixture.tenant, fixture.workspace, payload]);
       await admin.query(`CREATE ROLE ${source.role} LOGIN NOINHERIT NOBYPASSRLS`); boundRoles.push(source.role);
-      await admin.query(`GRANT USAGE ON SCHEMA public TO ${source.role}`);
-      await admin.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON source_scan_admissions,scan_leases TO ${source.role}`);
-      await admin.query(`GRANT SELECT ON cursor_checkpoints TO ${source.role}`);
-      await admin.query(`GRANT SELECT,INSERT,UPDATE ON source_observation_batches TO ${source.role}`);
-      await admin.query(`GRANT SELECT,INSERT ON source_observation_inbox TO ${source.role}`);
-      await admin.query(`GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid,text),public.source_active_admission_matches(uuid,uuid,uuid,uuid),public.source_scan_cursor_generation(uuid,uuid,uuid,text,uuid,uuid),public.source_scan_cursor_generation_matches(uuid,uuid,uuid,text,uuid,uuid,uuid),public.source_scan_cursor_admission_matches(uuid,uuid,uuid,text),public.source_active_job_admission_matches(uuid,uuid,uuid),public.source_projection_scope_matches(uuid,uuid,uuid,text),public.source_observation_generation_matches(uuid,uuid,uuid,text,uuid,uuid,uuid) TO ${source.role}`);
-      await admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key,bound_scan_job_id) '
-        + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source',$4 FROM pg_roles WHERE rolname=$5",
-      [fixture.tenant, fixture.workspace, source.binding, captureJobs[index], source.role]);
+      const request = { roleName: source.role, tenantId: fixture.tenant, workspaceId: fixture.workspace,
+        sourceBindingId: source.binding, providerKey: 'fake-source', scanJobId: captureJobs[index]! };
+      if (index === 0) {
+        await admin.query(`GRANT SELECT ON source_items TO ${source.role}`);
+        await expect(prepareCaptureRole(admin, request)).rejects.toThrow('not pristine');
+        expect((await admin.query('SELECT count(*)::int AS n FROM source_scan_role_scopes WHERE role_name=$1', [source.role])).rows)
+          .toEqual([{ n: 0 }]);
+        await admin.query(`REVOKE SELECT ON source_items FROM ${source.role}`);
+        await admin.query(`GRANT SELECT(title) ON source_items TO ${source.role}`);
+        try { await expect(prepareCaptureRole(admin, request)).rejects.toThrow('not pristine'); }
+        finally { await admin.query(`REVOKE SELECT(title) ON source_items FROM ${source.role}`); }
+        await admin.query('CREATE SEQUENCE public.source_test_unexpected_sequence');
+        try {
+          await admin.query(`GRANT USAGE ON SEQUENCE public.source_test_unexpected_sequence TO ${source.role}`);
+          await expect(prepareCaptureRole(admin, request)).rejects.toThrow('not pristine');
+        } finally { await admin.query('DROP SEQUENCE public.source_test_unexpected_sequence'); }
+        await expect(prepareCaptureRole(admin, { ...request, scanJobId: randomUUID() })).rejects.toThrow('command unavailable');
+        await admin.query(`ALTER ROLE ${source.role} SET application_name='synthetic-fixture'`);
+        try { await expect(prepareCaptureRole(admin, request)).rejects.toThrow('not pristine'); }
+        finally { await admin.query(`ALTER ROLE ${source.role} RESET ALL`); }
+        await admin.query('CREATE FUNCTION public.source_test_unsafe_function() RETURNS integer LANGUAGE sql SECURITY DEFINER AS $$ SELECT 1 $$');
+        try { await expect(prepareCaptureRole(admin, request)).rejects.toThrow('not pristine'); }
+        finally { await admin.query('DROP FUNCTION public.source_test_unsafe_function()'); }
+        const liveUrl = new URL(databaseUrl); liveUrl.username = source.role;
+        const live = new Client({ connectionString: liveUrl.toString() });
+        await live.connect();
+        try { await expect(prepareCaptureRole(admin, request)).rejects.toThrow('not pristine'); }
+        finally { await live.end(); }
+      }
+      await prepareCaptureRole(admin, request);
       await admin.query('UPDATE source_scan_role_scopes SET active=true WHERE role_name=$1', [source.role]);
       expect((await admin.query('SELECT has_table_privilege($1,$2,$3) AS allowed',
         [source.role, 'public.feed_items', 'SELECT,INSERT,UPDATE,DELETE'])).rows).toEqual([{ allowed: false }]);
