@@ -1,10 +1,11 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
 import { defaultPostgresRuntimePoolConfig, PostgresRuntimePoolRegistry, runWithTenantDatabaseAccess } from '@social-monitor/platform-persistence';
 import { guardPostgresPoolCommitAcknowledgements } from '../../libs/platform/persistence/src/postgres-runtime-pool-commit-ack';
 import { loadPrismaRuntimeClient } from '@social-monitor/platform-persistence/prisma-runtime-client';
 import { redditHistoricalAtomicProjection } from './reddit-historical-atomic-projection';
+import { installSyntheticRedditReceipt } from './reddit-historical-receipt-prisma.spec-support';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FixedClock, tenantId, workspaceId } from '@social-monitor/shared-kernel';
@@ -184,6 +185,9 @@ sqlTest('runs atomic Reddit projection through the guarded Prisma runtime', asyn
   const schema = (await f.pool.query('SELECT current_schema() AS name')).rows[0].name as string;
   const Client = loadPrismaRuntimeClient<new (options: { adapter: PrismaPg }) => { $disconnect(): Promise<void> }>();
   const role = `test_reddit_runtime_${randomUUID().replaceAll('-', '')}`;
+  const receiptOwner = `test_reddit_receipt_${randomUUID().replaceAll('-', '')}`;
+  const receiptAttempt = randomUUID();
+  const writerPassword = randomBytes(24).toString('hex');
   let roleCreated = false;
   let lease: Awaited<ReturnType<PostgresRuntimePoolRegistry['acquire']>> | undefined;
   try {
@@ -207,7 +211,7 @@ sqlTest('runs atomic Reddit projection through the guarded Prisma runtime', asyn
         feed_item_id uuid,provider_key text,source_key text,content_type text,strength double precision,
         published_at timestamptz,observed_at timestamptz,created_at timestamptz DEFAULT now(),updated_at timestamptz,
         UNIQUE (tenant_id,workspace_id,feed_item_id));`);
-    await f.pool.query(`CREATE ROLE "${role}" NOLOGIN NOBYPASSRLS`);
+    await f.pool.query(`CREATE ROLE "${role}" LOGIN NOBYPASSRLS PASSWORD '${writerPassword}'`);
     roleCreated = true;
     await f.pool.query(`GRANT USAGE ON SCHEMA "${schema}" TO "${role}"`);
     await f.pool.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON source_items, feed_items,
@@ -218,12 +222,16 @@ sqlTest('runs atomic Reddit projection through the guarded Prisma runtime', asyn
           AND workspace_id::text=current_setting('social_monitor.workspace_id',true)) WITH CHECK
           (tenant_id::text=current_setting('social_monitor.tenant_id',true) AND workspace_id::text=current_setting('social_monitor.workspace_id',true))`);
     }
+    const prove = await installSyntheticRedditReceipt(f.pool, schema, role, receiptOwner, scope, receiptAttempt);
+    const writerUrl = new URL(url!);
+    writerUrl.username = role;
+    writerUrl.password = writerPassword;
     const registry = new PostgresRuntimePoolRegistry({
       createPool: config => guardPostgresPoolCommitAcknowledgements(new Pool({ ...config, min: 0, max: 1,
-        options: `-c search_path=${schema} -c role=${role}` })),
+        options: `-c search_path=${schema}` })),
       createAdapter: pool => new PrismaPg(pool, { schema, disposeExternalPool: false }),
     });
-    lease = await registry.acquire(defaultPostgresRuntimePoolConfig(url!, 'ingestion-worker'), Client);
+    lease = await registry.acquire(defaultPostgresRuntimePoolConfig(writerUrl.toString(), 'ingestion-worker'), Client);
     const atomic = redditHistoricalAtomicProjection(lease.client as never, { generate: randomUUID });
     const binding = createSourceBinding(scope);
     let externalId = 'reddit:prisma';
@@ -242,20 +250,43 @@ sqlTest('runs atomic Reddit projection through the guarded Prisma runtime', asyn
       clock: new FixedClock(new Date('2026-12-29T00:00:00Z')),
     }));
     await expect(collect()).resolves.toMatchObject({ projectionResult: { projected: 1 } });
+    expect(await prove(1, 1)).toBe(true);
+    expect(await prove(2, 1)).toBe(false);
+    expect(await prove(1, 1, randomUUID())).toBe(false);
     const guarded = lease.client as unknown as { $transaction<T>(op: (tx: {
       $queryRawUnsafe<T>(sql: string): Promise<T> }) => Promise<T>): Promise<T> };
     const visibility = () => guarded.$transaction(tx => tx.$queryRawUnsafe<{ role: string; visible: bigint }[]>(
       'SELECT current_user AS role, (SELECT count(*) FROM source_items) AS visible'));
+    const session = () => guarded.$transaction(tx => tx.$queryRawUnsafe<{ role: string }[]>('SELECT session_user AS role'));
+    await expect(session()).resolves.toEqual([{ role }]);
+    await expect(runWithTenantDatabaseAccess(scope, () => guarded.$transaction(
+      tx => tx.$queryRawUnsafe('SELECT * FROM events')))).rejects.toThrow();
     await expect(visibility()).resolves.toEqual([{ role, visible: 0n }]);
     await expect(runWithTenantDatabaseAccess(scope, visibility)).resolves.toEqual([{ role, visible: 1n }]);
     await expect(runWithTenantDatabaseAccess({ ...scope, workspaceId: randomUUID() }, visibility))
       .resolves.toEqual([{ role, visible: 0n }]);
+    const unrelatedId = randomUUID();
+    await f.pool.query(`INSERT INTO source_items (id,tenant_id,workspace_id,source_binding_id,provider_key,provider_item_id,
+      canonical_url,title,body,author_handle,published_at,observed_at,last_observed_at,content_updated_at,content_hash,
+      provider_content_hash,metadata) SELECT $1,tenant_id,workspace_id,source_binding_id,provider_key,'reddit:other-writer',
+      canonical_url,title,body,author_handle,published_at,observed_at,last_observed_at,content_updated_at,content_hash,
+      provider_content_hash,metadata FROM source_items WHERE provider_item_id='reddit:prisma'`, [unrelatedId]);
+    expect(await prove(1, 1)).toBe(true);
+    expect(await prove(2, 1)).toBe(false);
+    await f.pool.query('DELETE FROM source_items WHERE id=$1', [unrelatedId]);
     externalId = 'reddit:conflict';
     await expect(collect()).rejects.toMatchObject({ code: 'P2002' });
+    expect(await prove(1, 1)).toBe(true); // The failed transaction left no receipt event.
     expect((await f.pool.query('SELECT provider_item_id FROM source_items')).rows).toEqual([{ provider_item_id: 'reddit:prisma' }]);
     expect((await f.pool.query('SELECT count(*)::int AS n FROM feed_items')).rows[0].n).toBe(1);
   } finally {
-    try { await lease?.close(); if (roleCreated) await f.pool.query(`DROP OWNED BY "${role}"; DROP ROLE "${role}"`); }
+    try {
+      await lease?.close();
+      if (roleCreated) await f.pool.query(`DROP OWNED BY "${role}"; DROP ROLE "${role}"`);
+      if ((await f.pool.query('SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname=$1) AS present', [receiptOwner])).rows[0].present) {
+        await f.pool.query(`DROP OWNED BY "${receiptOwner}" CASCADE; DROP ROLE "${receiptOwner}"`);
+      }
+    }
     finally { await f.close(); }
   }
 }, 20_000);
