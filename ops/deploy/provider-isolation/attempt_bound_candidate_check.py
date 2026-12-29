@@ -270,9 +270,38 @@ def check(case):
             cur.execute("UPDATE attempt_candidate_cursor SET payload='still-independent' WHERE source_binding_id=%s", (B,))
             case.assertEqual(cur.rowcount, 1)
         other.commit()
-        # A changed job-to-binding relationship revokes future access without
-        # giving the worker a way to adopt the other binding's admission.
-        with admin.cursor() as cur: cur.execute('UPDATE scan_jobs SET source_binding_id=%s WHERE id=%s', (A, B_JOB))
+        # A job identity change must wait for an already-authorized cursor
+        # transaction; it must not stall a different source in the meantime.
+        # This fixture uses the schema owner for the job mutation and does
+        # not establish the lock order of the production scheduler.
+        done.clear(); errors.clear()
+        with other.cursor() as cur:
+            cur.execute("UPDATE attempt_candidate_cursor SET payload='job-change-held' WHERE source_binding_id=%s", (B,))
+            case.assertEqual(cur.rowcount, 1)
+        def rebind_job():
+            try:
+                with revoker.cursor() as cur:
+                    cur.execute('UPDATE scan_jobs SET source_binding_id=%s WHERE id=%s', (A, B_JOB))
+                revoker.commit()
+            except BaseException as error:
+                errors.append(error); revoker.rollback()
+            finally: done.set()
+        worker = threading.Thread(target=rebind_job, daemon=True); worker.start()
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            with admin.cursor() as cur:
+                cur.execute("SELECT wait_event_type='Lock' FROM pg_stat_activity WHERE pid=%s", (revoker.get_backend_pid(),))
+                row = cur.fetchone()
+            if row and row[0]: break
+            if done.is_set(): raise AssertionError('job change did not wait')
+            time.sleep(.02)
+        else: raise AssertionError('job change did not reach lock')
+        with new.cursor() as cur:
+            cur.execute("UPDATE attempt_candidate_cursor SET payload='independent-job-change' WHERE source_binding_id=%s", (A,))
+            case.assertEqual(cur.rowcount, 1)
+        new.commit(); case.assertFalse(done.is_set()); other.rollback()
+        case.assertTrue(done.wait(5)); case.assertEqual(errors, [])
+        # The committed change revokes future access even if later restored.
         with other.cursor() as cur:
             cur.execute("UPDATE attempt_candidate_cursor SET payload='wrong-job' WHERE source_binding_id=%s", (B,))
             case.assertEqual(cur.rowcount, 0)

@@ -139,6 +139,11 @@ binding at registration and every admission access, using a database-generated
 job epoch to prevent a deleted/recreated or changed-and-restored job from
 reviving an old credential. Its PostgreSQL 17 and isolated PostgreSQL 18 Prisma
 fixtures pass; the full schema and lock-order audit remain outstanding.
+The minimal PostgreSQL 17 fixture also holds an authorized cursor transaction
+while a separate owner connection changes that job's binding. The job change
+waits, a different source continues, and the original credential remains
+invalid after the binding is restored. This does not exercise the actual
+scheduler role, its row policies, or the full production lock order.
 An opt-in Prisma lease resolver requests the
 identity within the admission transaction; it is not wired into production. A
 local isolated-container run invoked that resolver and the real Prisma lease
