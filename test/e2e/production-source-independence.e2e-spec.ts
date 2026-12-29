@@ -102,6 +102,7 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
       'SELECT EXISTS(SELECT 1 FROM source_items WHERE source_binding_id=$1) AS source, '
       + 'EXISTS(SELECT 1 FROM feed_items WHERE source_binding_id=$1) AS feed, '
       + 'EXISTS(SELECT 1 FROM cursor_checkpoints WHERE source_binding_id=$1) AS cursor', [hn.binding]);
+    expect(scans.find((scan) => scan.providerKey === 'x-twitter')?.status).toBe('failed');
     expect(scans.find((scan) => scan.providerKey === 'hacker-news')?.status).toBe('succeeded');
     expect(after.rows[0]).toEqual({ source: true, feed: true, cursor: true });
     expect(requestsWhileHeld).toBeGreaterThan(0);
