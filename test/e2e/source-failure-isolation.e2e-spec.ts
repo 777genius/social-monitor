@@ -35,6 +35,7 @@ import type { PrismaIngestionWorkerConnection } from '../../apps/ingestion-worke
 import { checkSourceAdmissionArticle } from './support/source-admission-article-isolation';
 import { checkFeedAdmissionIsolation } from './support/feed-admission-isolation';
 import { checkEngagementAdmissionIsolation } from './support/engagement-admission-isolation';
+import { checkTrendHistoryAdmissionIsolation } from './support/trend-history-admission-isolation';
 import { checkConversationAdmissionIsolation } from './support/conversation-admission-isolation';
 import type { ConversationProjectionPort, ScanCursorRepositoryPort, ScanFailureQueuePort, ScanRetryQueuePort, SourceEngagementProjectionPort } from '../../libs/ingestion/ports';
 import { checkScopedWorkerProcesses } from './support/source-role-worker-race';
@@ -450,6 +451,8 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
         moduleRef.get<SourceEngagementProjectionPort>(INGESTION_SOURCE_ENGAGEMENT_PROJECTION),
         { tenant, workspace, interest, a: healthyBinding, b: cursorBinding });
       console.info('Synthetic PostgreSQL isolation: conversation');
+      await checkTrendHistoryAdmissionIsolation(client, moduleRef.get<PrismaIngestionClient>(INGESTION_WORKER_PRISMA_CLIENT),
+        { tenant, workspace, interest, a: healthyBinding, b: cursorBinding });
       await checkConversationAdmissionIsolation(client, moduleRef.get<PrismaIngestionClient>(INGESTION_WORKER_PRISMA_CLIENT),
         moduleRef.get<ScanLeasePort>(INGESTION_SCAN_LEASE), moduleRef.get<FeedProjectionPort>(INGESTION_FEED_PROJECTION),
         moduleRef.get<ConversationProjectionPort>(INGESTION_CONVERSATION_PROJECTION),

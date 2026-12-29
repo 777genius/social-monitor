@@ -542,6 +542,11 @@ maintenance authority before production enablement.
 The admitted engagement path also checks the source binding before changing an
 item and restricts feed refresh to that binding. The PostgreSQL fixture rejects
 a foreign-source sample and verifies a shared item's other feed stays unchanged.
+GitHub repository history now locks the same admission and source item in its
+transaction. A shared snapshot is immutable to admitted scans: an exact match
+may be reused, while conflicting observations roll back. The disposable test
+checks both cases, revocation and independent progress; it does not qualify
+the production permissions, process lifecycle, or migration/cutover.
 
 Bound roles also capture a database-controlled job generation. Changing the
 job status or authority, or recreating its identifier, invalidates that role;

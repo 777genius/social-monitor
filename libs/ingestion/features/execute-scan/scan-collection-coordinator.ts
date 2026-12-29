@@ -200,6 +200,7 @@ export async function collectAndProjectScan(
       sourceBindingId: sourceBinding.sourceBindingId,
       scanJobId: command.scanJobId,
       providerKey: sourceBinding.providerKey,
+      ...(lease.sourceAdmissionId === undefined ? {} : { scan: { scanJobId: lease.scanJobId, admissionId: lease.sourceAdmissionId } }),
       sourceItems: sourceItemsForFullProjection,
     });
   }

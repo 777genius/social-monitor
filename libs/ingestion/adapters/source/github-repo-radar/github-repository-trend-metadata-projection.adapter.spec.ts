@@ -8,6 +8,7 @@ import { githubRepositoryTrendMetadata } from '../../../domain';
 describe('GitHubRepositoryTrendMetadataProjectionAdapter', () => {
   it('projects repository trend metadata into history records and ignores generic source items', async () => {
     const repository = new InMemoryGitHubRepositoryTrendHistoryRepository();
+    const save = jest.spyOn(repository, 'saveBatch');
     const projection = new GitHubRepositoryTrendMetadataProjectionAdapter(repository);
     const result = await projection.project({
       tenantId: tenantId('tenant-trend-history'),
@@ -16,6 +17,7 @@ describe('GitHubRepositoryTrendMetadataProjectionAdapter', () => {
       sourceBindingId: '00000000-0000-7000-8000-000000000002',
       scanJobId: '00000000-0000-7000-8000-000000000003',
       providerKey: 'github-repo-radar',
+      scan: { scanJobId: '00000000-0000-7000-8000-000000000003', admissionId: 'synthetic-admission' },
       sourceItems: [
         SourceItem.ingest({
           id: '00000000-0000-7000-8000-000000000004',
@@ -72,6 +74,10 @@ describe('GitHubRepositoryTrendMetadataProjectionAdapter', () => {
     });
 
     expect(result).toEqual({ projected: 1 });
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ scan: expect.objectContaining({
+      sourceBindingId: '00000000-0000-7000-8000-000000000002', providerKey: 'github-repo-radar',
+      admissionId: 'synthetic-admission',
+    }) }));
     expect(repository.all()).toEqual([
       expect.objectContaining({
         repositoryFullName: 'openai/codex',

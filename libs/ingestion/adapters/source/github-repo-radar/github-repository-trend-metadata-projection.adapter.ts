@@ -53,7 +53,10 @@ export class GitHubRepositoryTrendMetadataProjectionAdapter implements SourceIte
       return { projected: 0 };
     }
 
-    const result = await this.repository.saveBatch({ records });
+    const result = await this.repository.saveBatch({ records, ...(command.scan === undefined ? {} : { scan: {
+      ...command.scan, tenantId: command.tenantId, workspaceId: command.workspaceId,
+      sourceBindingId: command.sourceBindingId, providerKey: command.providerKey,
+    } }) });
 
     return { projected: result.saved };
   }

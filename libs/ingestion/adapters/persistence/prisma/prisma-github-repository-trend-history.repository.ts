@@ -1,4 +1,5 @@
 import { withPrismaWriteRetry } from '@social-monitor/platform-persistence';
+import { isDeepStrictEqual } from 'node:util';
 import type { IdGenerator } from '@social-monitor/shared-kernel';
 
 import type {
@@ -7,6 +8,12 @@ import type {
   SaveGitHubRepositoryTrendHistoryResult,
 } from '../../../ports';
 import type { PrismaIngestionClient } from './prisma-ingestion-client';
+import { lockSourceAdmission } from './prisma-source-admission-fence';
+
+type TransactionalClient = PrismaIngestionClient & { readonly $transaction?: <T>(
+  operation: (transaction: PrismaIngestionClient) => Promise<T>,
+  options: { readonly isolationLevel: 'Serializable' },
+) => Promise<T> };
 
 export class PrismaGitHubRepositoryTrendHistoryRepository implements GitHubRepositoryTrendHistoryRepositoryPort {
   constructor(
@@ -18,54 +25,84 @@ export class PrismaGitHubRepositoryTrendHistoryRepository implements GitHubRepos
     command: SaveGitHubRepositoryTrendHistoryCommand,
   ): Promise<SaveGitHubRepositoryTrendHistoryResult> {
     for (const record of command.records) {
+      if (command.scan !== undefined && (record.tenantId !== command.scan.tenantId ||
+        record.workspaceId !== command.scan.workspaceId || record.sourceBindingId !== command.scan.sourceBindingId ||
+        record.scanJobId !== command.scan.scanJobId || command.scan.providerKey !== 'github-repo-radar')) {
+        throw new Error('Trend history source admission mismatch');
+      }
       await withPrismaWriteRetry(async () => {
-        await this.prisma.gitHubRepositoryTrendCandidate.upsert({
-          where: {
-            tenantId_workspaceId_scanJobId_repositoryFullName_primaryWindow: {
-              tenantId: record.tenantId,
-              workspaceId: record.workspaceId,
-              scanJobId: record.scanJobId,
-              repositoryFullName: record.repositoryFullName,
-              primaryWindow: record.primaryWindow,
+        const write = async (prisma: PrismaIngestionClient): Promise<void> => {
+          if (command.scan !== undefined) {
+            await prisma.$queryRaw`SELECT set_config('lock_timeout','1000ms',true)`;
+          }
+          if (command.scan !== undefined && !await lockSourceAdmission(prisma, command.scan, command.scan)) {
+            throw new Error('Trend history source admission unavailable');
+          }
+          if (command.scan !== undefined) {
+            const sources = await prisma.$queryRaw<readonly { id: string }[]>`
+              SELECT id FROM public.source_items WHERE id=${record.sourceItemId}::uuid
+                AND tenant_id=${record.tenantId}::uuid AND workspace_id=${record.workspaceId}::uuid
+                AND source_binding_id=${record.sourceBindingId}::uuid AND provider_key=${command.scan.providerKey}
+              FOR SHARE`;
+            if (sources.length !== 1) throw new Error('Trend history source item unavailable');
+          }
+          await prisma.gitHubRepositoryTrendCandidate.upsert({
+            where: {
+              tenantId_workspaceId_scanJobId_repositoryFullName_primaryWindow: {
+                tenantId: record.tenantId,
+                workspaceId: record.workspaceId,
+                scanJobId: record.scanJobId,
+                repositoryFullName: record.repositoryFullName,
+                primaryWindow: record.primaryWindow,
+              },
             },
-          },
-          update: candidateData(record),
-          create: {
-            id: this.ids.generate(),
-            ...candidateData(record),
-          },
-        });
-        await this.prisma.gitHubRepositoryTrendSnapshot.upsert({
-          where: {
-            tenantId_workspaceId_repositoryFullName_checkedAt: {
-              tenantId: record.tenantId,
-              workspaceId: record.workspaceId,
-              repositoryFullName: record.repositoryFullName,
-              checkedAt: record.checkedAt,
+            update: candidateData(record),
+            create: {
+              id: this.ids.generate(),
+              ...candidateData(record),
             },
-          },
-          update: snapshotData(record),
-          create: {
-            id: this.ids.generate(),
-            ...snapshotData(record),
-          },
-        });
-        await this.prisma.gitHubRepositoryTrendResult.upsert({
-          where: {
-            tenantId_workspaceId_scanJobId_repositoryFullName_primaryWindow: {
-              tenantId: record.tenantId,
-              workspaceId: record.workspaceId,
-              scanJobId: record.scanJobId,
-              repositoryFullName: record.repositoryFullName,
-              primaryWindow: record.primaryWindow,
+          });
+          const snapshot = await prisma.gitHubRepositoryTrendSnapshot.upsert({
+            where: {
+              tenantId_workspaceId_repositoryFullName_checkedAt: {
+                tenantId: record.tenantId,
+                workspaceId: record.workspaceId,
+                repositoryFullName: record.repositoryFullName,
+                checkedAt: record.checkedAt,
+              },
             },
-          },
-          update: resultData(record),
-          create: {
-            id: this.ids.generate(),
-            ...resultData(record),
-          },
-        });
+            // This snapshot key is shared by bindings; an admitted scan may
+            // reuse an existing snapshot but must not overwrite another source.
+            update: command.scan === undefined ? snapshotData(record) : {},
+            create: {
+              id: this.ids.generate(),
+              ...snapshotData(record),
+            },
+          });
+          if (command.scan !== undefined && !sameSnapshot(snapshot, snapshotData(record))) {
+            throw new Error('Shared trend snapshot conflicts with source observation');
+          }
+          await prisma.gitHubRepositoryTrendResult.upsert({
+            where: {
+              tenantId_workspaceId_scanJobId_repositoryFullName_primaryWindow: {
+                tenantId: record.tenantId,
+                workspaceId: record.workspaceId,
+                scanJobId: record.scanJobId,
+                repositoryFullName: record.repositoryFullName,
+                primaryWindow: record.primaryWindow,
+              },
+            },
+            update: resultData(record),
+            create: {
+              id: this.ids.generate(),
+              ...resultData(record),
+            },
+          });
+        };
+        if (command.scan === undefined) return write(this.prisma);
+        const transaction = (this.prisma as TransactionalClient).$transaction;
+        if (transaction === undefined) throw new Error('Trend history source admission requires a transaction');
+        await transaction.call(this.prisma, write, { isolationLevel: 'Serializable' });
       });
     }
 
@@ -74,6 +111,10 @@ export class PrismaGitHubRepositoryTrendHistoryRepository implements GitHubRepos
 }
 
 type TrendRecord = SaveGitHubRepositoryTrendHistoryCommand['records'][number];
+
+const sameSnapshot = (actual: unknown, expected: ReturnType<typeof snapshotData>): boolean =>
+  typeof actual === 'object' && actual !== null && Object.entries(expected).every(([key, value]) =>
+    isDeepStrictEqual((actual as Record<string, unknown>)[key], value));
 
 const candidateData = (record: TrendRecord) => ({
   tenantId: record.tenantId,

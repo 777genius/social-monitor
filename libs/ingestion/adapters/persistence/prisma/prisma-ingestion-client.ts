@@ -359,7 +359,7 @@ export type PrismaIngestionClient = {
       readonly where: {
         readonly tenantId_workspaceId_repositoryFullName_checkedAt: GitHubRepositoryTrendSnapshotKey;
       };
-      readonly update: GitHubRepositoryTrendData;
+      readonly update: Partial<GitHubRepositoryTrendData>;
       readonly create: GitHubRepositoryTrendData & { readonly id: string };
     }): Promise<unknown>;
   };

@@ -29,6 +29,8 @@ export type GitHubRepositoryTrendHistoryRecord = {
 
 export type SaveGitHubRepositoryTrendHistoryCommand = {
   readonly records: readonly GitHubRepositoryTrendHistoryRecord[];
+  readonly scan?: { readonly tenantId: TenantId; readonly workspaceId: WorkspaceId; readonly sourceBindingId: string;
+    readonly providerKey: string; readonly scanJobId: string; readonly admissionId: string };
 };
 
 export type SaveGitHubRepositoryTrendHistoryResult = {

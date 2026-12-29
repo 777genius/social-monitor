@@ -9,6 +9,7 @@ export type ProjectSourceItemMetadataCommand = {
   readonly sourceBindingId: string;
   readonly scanJobId: string;
   readonly providerKey: string;
+  readonly scan?: { readonly scanJobId: string; readonly admissionId: string };
   readonly sourceItems: readonly SourceItem[];
 };
 
