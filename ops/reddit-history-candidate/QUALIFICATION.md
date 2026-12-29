@@ -2,6 +2,14 @@
 
 This is a sandbox candidate, not authorization to install or execute it on the production writer. The production router rejects `historical-reddit`. The checked host snapshot is pinned by `render-preclaim-candidate.py`; the sandbox entrypoint and Dockerfile explicitly prohibit production use.
 
+The sandbox overlay previously omitted the atomic projection and other changed
+runtime modules. It now includes all 23 changed ingestion/collection runtime
+files relative to commit `697b86f55a2763362ec7de9653d8e65f960461f6`; a local
+contract test checks those paths. This does not establish the base image's
+source identity or prove the resulting image's behavior. Older image evidence
+is invalid for this overlay; a clean rebuild and source-to-image proof remain
+required before any production qualification.
+
 For Reddit, the candidate limits target dates to closed UTC days 2026-12-19 through 2026-12-26 and reports `BEST_EFFORT_PARTIAL`. Search/listing API bounds do not establish complete historical coverage. It suppresses identities already present in the scoped feed and may reuse an unchanged source to restore a missing feed projection. Reuse requires the same binding, canonical URL and publication timestamp; any mismatch fails closed. New source and feed writes are insert-only. It disables the live cursor, enrichment and comment fetch, and fails on ambiguous scope, duplicate identities, unexpected conversation units or a conflicting feed insert. These are local implementation changes, not an installed release.
 
 Historical missing-only modes now use no-op engagement and conversation
