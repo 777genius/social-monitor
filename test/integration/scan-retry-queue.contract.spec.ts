@@ -52,7 +52,9 @@ describe.each(Object.entries(factories))('%s acknowledged scan retry contract', 
     const queue = create();
     const healthy = { ...command, scanJobId: '00000000-0000-7000-8000-000000000104',
       sourceBindingId: 'binding-independent' };
+    const olderSibling = { ...command, scanJobId: '00000000-0000-7000-8000-000000000105' };
     await queue.enqueueRetry(command);
+    await queue.enqueueRetry(olderSibling);
     const blocked = (await claim(queue, 0, 1))[0]!;
     await blocked.nack({ requeue: true });
     await queue.enqueueRetry(healthy);
@@ -60,10 +62,26 @@ describe.each(Object.entries(factories))('%s acknowledged scan retry contract', 
     expect(next.command).toEqual(healthy);
     await blocked.ack(); // The returned stale claim cannot acknowledge its successor.
     await next.ack();
-    const remaining = (await claim(queue, 2000, 1))[0]!;
-    expect(remaining.command).toEqual(command);
-    await remaining.ack();
+    const remaining = await claim(queue, 2000, 2);
+    expect(remaining.map((entry) => entry.command.scanJobId).sort())
+      .toEqual([command.scanJobId, olderSibling.scanJobId].sort());
+    await Promise.all(remaining.map((entry) => entry.ack()));
     expect(await claim(queue, 3000, 1)).toEqual([]);
+  });
+
+  it('shares one claimed batch across sources even when one has an older backlog', async () => {
+    const queue = create();
+    const second = { ...command, scanJobId: '00000000-0000-7000-8000-000000000105' };
+    const healthy = { ...command, scanJobId: '00000000-0000-7000-8000-000000000106',
+      sourceBindingId: 'binding-independent' };
+    await queue.enqueueRetry(command); await queue.enqueueRetry(second); await queue.enqueueRetry(healthy);
+    const selected = await claim(queue, 0, 2);
+    expect(selected.map((entry) => entry.command.sourceBindingId).sort())
+      .toEqual(['binding-independent', 'binding-sandbox']);
+    await Promise.all(selected.map((entry) => entry.ack()));
+    const rest = await claim(queue, 1000, 2);
+    expect(rest).toHaveLength(1);
+    await rest[0]!.ack();
   });
 
   it('releases work on shutdown and preserves explicit dead letters', async () => {

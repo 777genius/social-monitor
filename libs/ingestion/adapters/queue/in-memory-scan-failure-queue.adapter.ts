@@ -73,9 +73,23 @@ export class InMemoryScanFailureQueueAdapter
     params: Parameters<ScanRetryQueuePort['claimRetries']>[0],
   ): Promise<readonly ScanRetryDelivery[]> {
     assertValidScanRetryClaim(params);
-    const eligible = this.retryCommands.filter((entry) =>
+    const laneLastClaim = new Map<string, number>();
+    for (const entry of this.retryCommands) {
+      const key = sourceLane(entry.command);
+      laneLastClaim.set(key, Math.max(laneLastClaim.get(key) ?? 0, entry.lastClaimVersion ?? 0));
+    }
+    const pending = this.retryCommands.filter((entry) =>
       entry.claimedUntil === undefined || entry.claimedUntil <= params.now.getTime(),
-    ).sort((left, right) => (left.lastClaimVersion ?? 0) - (right.lastClaimVersion ?? 0))
+    ).sort((left, right) => (left.lastClaimVersion ?? 0) - (right.lastClaimVersion ?? 0));
+    const positions = new Map<RetryEntry, number>(), laneCounts = new Map<string, number>();
+    for (const entry of pending) {
+      const key = sourceLane(entry.command), position = (laneCounts.get(key) ?? 0) + 1;
+      laneCounts.set(key, position); positions.set(entry, position);
+    }
+    const eligible = pending.sort((left, right) => positions.get(left)! - positions.get(right)! ||
+      (laneLastClaim.get(sourceLane(left.command)) ?? 0) -
+      (laneLastClaim.get(sourceLane(right.command)) ?? 0) ||
+      (left.lastClaimVersion ?? 0) - (right.lastClaimVersion ?? 0))
       .slice(0, params.limit);
     return eligible.map((entry) => {
       const version = ++this.nextClaimVersion;
@@ -130,6 +144,9 @@ export class InMemoryScanFailureQueueAdapter
       .slice(0, params.limit);
   }
 }
+
+const sourceLane = (command: RetryScanCommand): string =>
+  JSON.stringify([command.tenantId.toLowerCase(), command.workspaceId.toLowerCase(), command.sourceBindingId.toLowerCase()]);
 
 const sameFailure = (left: FailedScanCommand, right: FailedScanCommand): boolean =>
   left.tenantId === right.tenantId && left.workspaceId === right.workspaceId &&

@@ -57,13 +57,32 @@ PrismaIngestionClient['scanFailureQueueEntry'] => ({
 export function createScanRetryClaimFixture(records: PrismaScanFailureQueueEntryRecord[], time: { now: Date }): PrismaIngestionClient['$queryRaw'] {
   return async <T>(query: TemplateStringsArray, ...values: unknown[]): Promise<T> => {
     const sql = query.join('?');
-    if (sql.includes('WITH eligible AS')) {
+    if (sql.includes('WITH lane_service AS')) {
       const [limit, ttl] = values as [number, number];
-      const eligible = records.filter((record) => record.status === 'RETRY_ENQUEUED' &&
+      const lanes = new Map<string, number>();
+      const laneKey = (record: PrismaScanFailureQueueEntryRecord) =>
+        JSON.stringify([record.tenantId.toLowerCase(), record.workspaceId.toLowerCase(), record.sourceBindingId.toLowerCase()]);
+      for (const record of records.filter((entry) => entry.status === 'RETRY_ENQUEUED')) {
+        const key = laneKey(record);
+        lanes.set(key, Math.max(lanes.get(key) ?? Number.NEGATIVE_INFINITY,
+          record.lastClaimedAt?.getTime() ?? Number.NEGATIVE_INFINITY));
+      }
+      const pending = records.filter((record) => record.status === 'RETRY_ENQUEUED' &&
         (record.claimedUntil == null || record.claimedUntil <= time.now))
         .sort((a, b) => (a.lastClaimedAt?.getTime() ?? Number.NEGATIVE_INFINITY) -
           (b.lastClaimedAt?.getTime() ?? Number.NEGATIVE_INFINITY) ||
-          a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id)).slice(0, limit);
+          a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
+      const positions = new Map<PrismaScanFailureQueueEntryRecord, number>(), counts = new Map<string, number>();
+      for (const record of pending) {
+        const key = laneKey(record), position = (counts.get(key) ?? 0) + 1;
+        counts.set(key, position); positions.set(record, position);
+      }
+      const eligible = pending.sort((a, b) => positions.get(a)! - positions.get(b)! ||
+        (lanes.get(laneKey(a)) ?? Number.NEGATIVE_INFINITY) -
+        (lanes.get(laneKey(b)) ?? Number.NEGATIVE_INFINITY) ||
+        (a.lastClaimedAt?.getTime() ?? Number.NEGATIVE_INFINITY) -
+        (b.lastClaimedAt?.getTime() ?? Number.NEGATIVE_INFINITY) ||
+        a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id)).slice(0, limit);
       const claimed = eligible.map((record) => {
         const next = { ...record, claimToken: randomUUID(), lastClaimedAt: new Date(time.now),
           claimedUntil: new Date(time.now.getTime() + ttl * 1000) };

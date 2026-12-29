@@ -10,7 +10,7 @@ type Fixture = { readonly tenant: string; readonly workspace: string; readonly i
 /** Only called after the enclosing E2E verifies its private disposable database. */
 export async function checkRetryFairnessIsolation(client: Client, queue: ScanFailureQueuePort & ScanRetryQueuePort,
   fixture: Fixture): Promise<void> {
-  const aJob = randomUUID(), bJob = randomUUID();
+  const aJob = randomUUID(), aSiblingJob = randomUUID(), bJob = randomUUID();
   const enqueue = (source: Source, scanJobId: string) => queue.enqueueRetry({
     tenantId: tenantId(fixture.tenant), workspaceId: workspaceId(fixture.workspace), scanJobId,
     interestId: fixture.interest, sourceBindingId: source.binding, scanPolicyId: source.policy,
@@ -21,19 +21,22 @@ export async function checkRetryFairnessIsolation(client: Client, queue: ScanFai
   const claim = () => queue.claimRetries({ limit: 1, now: new Date(), visibilityTimeoutSeconds: 300 });
   try {
     await enqueue(fixture.a, aJob);
+    await enqueue(fixture.a, aSiblingJob);
     await client.query("UPDATE scan_failure_queue_entries SET created_at='1900-01-01' WHERE scan_job_id=$1", [aJob]);
+    await client.query("UPDATE scan_failure_queue_entries SET created_at='1900-01-02' WHERE scan_job_id=$1", [aSiblingJob]);
     const first = await claim();
     expect(first.map((entry) => entry.command.scanJobId)).toEqual([aJob]);
     await first[0]!.nack({ requeue: true });
     await enqueue(fixture.b, bJob);
-    await client.query("UPDATE scan_failure_queue_entries SET created_at='1900-01-02' WHERE scan_job_id=$1", [bJob]);
+    await client.query("UPDATE scan_failure_queue_entries SET created_at='1900-01-03' WHERE scan_job_id=$1", [bJob]);
     const second = await claim();
     expect(second.map((entry) => entry.command.scanJobId)).toEqual([bJob]);
     await first[0]!.ack();
     await second[0]!.ack();
-    const rows = await client.query('SELECT scan_job_id FROM scan_failure_queue_entries WHERE scan_job_id IN ($1,$2)', [aJob, bJob]);
-    expect(rows.rows).toEqual([{ scan_job_id: aJob }]);
+    const rows = await client.query('SELECT scan_job_id FROM scan_failure_queue_entries WHERE scan_job_id IN ($1,$2,$3)',
+      [aJob, aSiblingJob, bJob]);
+    expect(rows.rows.map((row: { scan_job_id: string }) => row.scan_job_id).sort()).toEqual([aJob, aSiblingJob].sort());
   } finally {
-    await client.query('DELETE FROM scan_failure_queue_entries WHERE scan_job_id IN ($1,$2)', [aJob, bJob]);
+    await client.query('DELETE FROM scan_failure_queue_entries WHERE scan_job_id IN ($1,$2,$3)', [aJob, aSiblingJob, bJob]);
   }
 }

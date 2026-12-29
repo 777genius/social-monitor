@@ -30,8 +30,12 @@ def check(case):
                         'CHECK ((claim_token IS NULL) = (claimed_until IS NULL)))')
             cur.execute(f'ALTER TABLE scan_failure_queue_entries OWNER TO {OWNER}')
             cur.execute((REPO / 'prisma/migrations/20261229120000_scan_retry_fair_claim_order/migration.sql').read_text())
-            ids = [str(uuid4()) for _ in range(2)]
-            cur.execute("INSERT INTO scan_failure_queue_entries(id,status,created_at) VALUES (%s,'RETRY_ENQUEUED','2001-01-01')", (ids[0],))
+            ids = [str(uuid4()) for _ in range(3)]
+            tenant, workspace, binding_a, binding_b = (str(uuid4()) for _ in range(4))
+            cur.execute("INSERT INTO scan_failure_queue_entries(id,tenant_id,workspace_id,source_binding_id,status,created_at) "
+                        "VALUES (%s,%s,%s,%s,'RETRY_ENQUEUED','2001-01-01'),"
+                        "(%s,%s,%s,%s,'RETRY_ENQUEUED','2001-01-02')",
+                        (ids[0],tenant,workspace,binding_a,ids[2],tenant,workspace,binding_a))
             source = (REPO / 'libs/ingestion/adapters/persistence/prisma/prisma-scan-failure-queue.adapter.ts').read_text()
             match = re.search(r'this\.prisma\.\$queryRaw<readonly Claimed\[\]>`(.*?)`', source, re.S)
             if match is None: raise AssertionError('actual retry claim query not found')
@@ -39,11 +43,16 @@ def check(case):
             if '${' in sql: raise AssertionError('unexpected retry claim interpolation')
             cur.execute(sql, (1, 300)); case.assertEqual(str(cur.fetchone()[0]), ids[0])
             cur.execute('UPDATE scan_failure_queue_entries SET claim_token=NULL, claimed_until=NULL WHERE id=%s', (ids[0],))
-            cur.execute("INSERT INTO scan_failure_queue_entries(id,status,created_at) VALUES (%s,'RETRY_ENQUEUED','2001-01-02')", (ids[1],))
-            cur.execute(sql, (1, 300)); case.assertEqual(str(cur.fetchone()[0]), ids[1])
+            cur.execute("INSERT INTO scan_failure_queue_entries(id,tenant_id,workspace_id,source_binding_id,status,created_at) "
+                        "VALUES (%s,%s,%s,%s,'RETRY_ENQUEUED','2001-01-03')", (ids[1],tenant,workspace,binding_b))
+            cur.execute(sql, (2, 300))
+            case.assertEqual({str(row[0]) for row in cur.fetchall()}, {ids[1], ids[2]})
             cur.execute('SELECT claim_token IS NULL AND claimed_until IS NULL, last_claimed_at IS NOT NULL '
                         'FROM scan_failure_queue_entries WHERE id=%s', (ids[0],))
             case.assertEqual(cur.fetchone(), (True, True))
+            cur.execute('UPDATE scan_failure_queue_entries SET claim_token=NULL,claimed_until=NULL,last_claimed_at=NULL')
+            cur.execute(sql, (2, 300))
+            case.assertEqual({str(row[0]) for row in cur.fetchall()}, {ids[0], ids[1]})
     finally:
         if admin is not None: admin.close()
         with bootstrap.cursor() as cur:

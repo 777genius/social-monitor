@@ -60,15 +60,28 @@ export class PrismaScanFailureQueueAdapter implements ScanFailureQueuePort, Scan
       async () => {
         type Claimed = PrismaScanFailureQueueEntryRecord & { readonly claimToken: string };
         const records = await withPrismaWriteRetry(() => this.prisma.$queryRaw<readonly Claimed[]>`
-          WITH eligible AS (
-            SELECT "id" FROM public."scan_failure_queue_entries"
-            WHERE "status" = 'RETRY_ENQUEUED'
+          WITH lane_service AS MATERIALIZED (
+            SELECT "tenant_id", "workspace_id", "source_binding_id", MAX("last_claimed_at") AS "last_served"
+            FROM public."scan_failure_queue_entries" WHERE "status" = 'RETRY_ENQUEUED'
+            GROUP BY "tenant_id", "workspace_id", "source_binding_id"
+          ), lane_pending AS MATERIALIZED (
+            SELECT "id", ROW_NUMBER() OVER (PARTITION BY "tenant_id", "workspace_id", "source_binding_id"
+              ORDER BY "last_claimed_at" ASC NULLS FIRST, "created_at", "id") AS "lane_position"
+            FROM public."scan_failure_queue_entries" WHERE "status" = 'RETRY_ENQUEUED'
               AND ("claimed_until" IS NULL OR "claimed_until" <= clock_timestamp())
-            -- Never-claimed work and the least recently claimed retries get
-            -- their turn before a source that keeps returning a claim.
-            ORDER BY "last_claimed_at" ASC NULLS FIRST, "created_at", "id"
+          ), eligible AS (
+            SELECT entry."id" FROM public."scan_failure_queue_entries" AS entry
+            JOIN lane_service AS lane ON lane."tenant_id" = entry."tenant_id"
+              AND lane."workspace_id" = entry."workspace_id" AND lane."source_binding_id" = entry."source_binding_id"
+            JOIN lane_pending AS pending ON pending."id" = entry."id"
+            WHERE entry."status" = 'RETRY_ENQUEUED'
+              AND (entry."claimed_until" IS NULL OR entry."claimed_until" <= clock_timestamp())
+            -- A source with many old retries must not take every claim ahead
+            -- of another binding that has not yet had its turn.
+            ORDER BY pending."lane_position", lane."last_served" ASC NULLS FIRST, entry."last_claimed_at" ASC NULLS FIRST,
+              entry."created_at", entry."id"
             LIMIT ${params.limit}
-            FOR UPDATE SKIP LOCKED
+            FOR UPDATE OF entry SKIP LOCKED
           )
           UPDATE public."scan_failure_queue_entries" AS entry
           SET "claim_token" = gen_random_uuid(),
