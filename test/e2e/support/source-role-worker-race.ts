@@ -10,7 +10,8 @@ import { checkProjectionReceiptScope, checkProjectorCannotAdmitScan } from './so
 import { seedAndCheckProjectionContext } from './source-projection-context-recovery';
 import type { StagedProjectionProgress } from '../../../apps/ingestion-worker/src/adapters/feed/experimental-staged-projection-progress';
 
-type Source = { binding: string; policy: string; role: 'source_worker_fixture_a' | 'source_worker_fixture_b' };
+type Source = { binding: string; policy: string; role: 'source_worker_fixture_a' | 'source_worker_fixture_b' |
+  'source_worker_bound_fixture_a' | 'source_worker_bound_fixture_b' };
 type Fixture = { tenant: string; workspace: string; interest: string; a: Source; b: Source };
 type Message = { kind: 'held' | 'cursor-held' | 'projection-held' | 'projected-and-held' | 'rejected' | 'succeeded' | 'staged' | 'empty-staged' | 'read-staged' | 'worker-staged' | 'projected-stage' | 'project-stage-failed' | 'projected-batch' | 'project-batch-failed' | 'captured-only' | 'capture-released' | 'progress' | 'progress-failed'; leaseHeld?: boolean; fetched?: number; projected?: number; mismatchRejected?: boolean; subsetRejected?: boolean; supersetRejected?: boolean; contextRejected?: boolean; evidenceRejected?: boolean; changedRejected?: boolean; verifiedCount?: number; feedItemId?: string; lockTimeout?: boolean; before?: StagedProjectionProgress; after?: StagedProjectionProgress; progress?: StagedProjectionProgress; cursorRecovered?: boolean; attempted?: number; failed?: number; state?: string };
 
@@ -54,6 +55,7 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
   await checkJobBoundSourceRole(admin, databaseUrl, { tenant: fixture.tenant, workspace: fixture.workspace,
     interest: fixture.interest, templateBinding: fixture.a.binding });
   const children: ChildProcess[] = [];
+  const boundRoles: string[] = [];
   let workerNumber = 0;
   const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'hold-before-projection' | 'hold-before-cursor' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' | 'project-conflict' | 'project-progress' | 'project-batch' | 'capture-only', existingJob?: string) => {
     const job = existingJob ?? randomUUID();
@@ -544,16 +546,42 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     await admin.query('DELETE FROM scan_leases WHERE scan_job_id=$1', [stagedA.job]);
     await admin.query('DELETE FROM source_scan_admissions WHERE scan_job_id=$1', [stagedA.job]);
 
-    // The dedicated capture-only path must stage both sources without
-    // writing source/feed rows, attempts or live cursors.
+    // Bind each capture process to its own job-specific login. The fixture
+    // grants staging privileges only; it cannot read or mutate the feed.
+    const captureSources: Source[] = [
+      { binding: randomUUID(), policy: randomUUID(), role: 'source_worker_bound_fixture_a' },
+      { binding: randomUUID(), policy: randomUUID(), role: 'source_worker_bound_fixture_b' },
+    ];
+    const captureJobs = [randomUUID(), randomUUID()];
+    for (const [index, source] of captureSources.entries()) {
+      await admin.query('INSERT INTO source_bindings(id,tenant_id,workspace_id,interest_id,source_catalog_entry_id,capability_profile_version,status,config,updated_at) '
+        + "SELECT $1,tenant_id,workspace_id,interest_id,source_catalog_entry_id,capability_profile_version,'ENABLED','{}',now() FROM source_bindings WHERE id=$2",
+      [source.binding, fixture.a.binding]);
+      await admin.query('INSERT INTO scan_policies(id,tenant_id,workspace_id,source_binding_id,interval_seconds,freshness_seconds,retry_budget,next_run_at,updated_at) '
+        + 'VALUES($1,$2,$3,$4,3600,3600,0,now(),now())', [source.policy, fixture.tenant, fixture.workspace, source.binding]);
+      await admin.query(`CREATE ROLE ${source.role} LOGIN NOINHERIT NOBYPASSRLS`); boundRoles.push(source.role);
+      await admin.query(`GRANT USAGE ON SCHEMA public TO ${source.role}`);
+      await admin.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON source_scan_admissions,scan_leases TO ${source.role}`);
+      await admin.query(`GRANT SELECT ON cursor_checkpoints TO ${source.role}`);
+      await admin.query(`GRANT SELECT,INSERT,UPDATE ON source_observation_batches TO ${source.role}`);
+      await admin.query(`GRANT SELECT,INSERT ON source_observation_inbox TO ${source.role}`);
+      await admin.query(`GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid,text),public.source_active_admission_matches(uuid,uuid,uuid,uuid),public.source_scan_cursor_generation(uuid,uuid,uuid,text,uuid,uuid),public.source_scan_cursor_generation_matches(uuid,uuid,uuid,text,uuid,uuid,uuid),public.source_scan_cursor_admission_matches(uuid,uuid,uuid,text),public.source_active_job_admission_matches(uuid,uuid,uuid),public.source_projection_scope_matches(uuid,uuid,uuid,text),public.source_observation_generation_matches(uuid,uuid,uuid,text,uuid,uuid,uuid) TO ${source.role}`);
+      await admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key,bound_scan_job_id) '
+        + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source',$4 FROM pg_roles WHERE rolname=$5",
+      [fixture.tenant, fixture.workspace, source.binding, captureJobs[index], source.role]);
+      await admin.query('UPDATE source_scan_role_scopes SET active=true WHERE role_name=$1', [source.role]);
+      expect((await admin.query('SELECT has_table_privilege($1,$2,$3) AS allowed',
+        [source.role, 'public.feed_items', 'SELECT,INSERT,UPDATE,DELETE'])).rows).toEqual([{ allowed: false }]);
+      expect((await admin.query('SELECT has_table_privilege($1,$2,$3) AS allowed',
+        [source.role, 'public.source_items', 'SELECT,INSERT,UPDATE,DELETE'])).rows).toEqual([{ allowed: false }]);
+    }
     const cursorsBeforeCapture = await admin.query('SELECT source_binding_id,cursor_payload,updated_at FROM cursor_checkpoints '
-      + 'WHERE tenant_id=$1 AND source_binding_id IN ($2,$3) ORDER BY source_binding_id',
-    [fixture.tenant, fixture.a.binding, fixture.b.binding]);
-    const captureA = start(fixture.a, 'capture-only');
+      + 'WHERE tenant_id=$1 AND source_binding_id=ANY($2::uuid[]) ORDER BY source_binding_id',
+    [fixture.tenant, captureSources.map(source => source.binding)]);
+    const captureA = start(captureSources[0]!, 'capture-only', captureJobs[0]);
     expect(await captureA.receive()).toEqual({ kind: 'captured-only', state: 'staged', fetched: 1 });
-    const captureB = start(fixture.b, 'capture-only');
+    const captureB = start(captureSources[1]!, 'capture-only', captureJobs[1]);
     expect(await captureB.receive()).toEqual({ kind: 'captured-only', state: 'staged', fetched: 1 });
-    const captureJobs = [captureA.job, captureB.job];
     expect((await admin.query('SELECT count(*)::int AS count FROM source_observation_batches WHERE scan_job_id=ANY($1::uuid[]) AND sealed', [captureJobs])).rows)
       .toEqual([{ count: 2 }]);
     expect((await admin.query('SELECT count(*)::int AS count FROM scan_attempts WHERE scan_job_id=ANY($1::uuid[])', [captureJobs])).rows)
@@ -563,13 +591,15 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     expect((await admin.query('SELECT count(*)::int AS count FROM feed_items WHERE tenant_id=$1 AND canonical_url=ANY($2::text[])',
       [fixture.tenant, captureJobs.map(job => `https://example.test/${job}`)])).rows).toEqual([{ count: 0 }]);
     expect((await admin.query('SELECT source_binding_id,cursor_payload,updated_at FROM cursor_checkpoints '
-      + 'WHERE tenant_id=$1 AND source_binding_id IN ($2,$3) ORDER BY source_binding_id',
-    [fixture.tenant, fixture.a.binding, fixture.b.binding])).rows).toEqual(cursorsBeforeCapture.rows);
+      + 'WHERE tenant_id=$1 AND source_binding_id=ANY($2::uuid[]) ORDER BY source_binding_id',
+    [fixture.tenant, captureSources.map(source => source.binding)])).rows).toEqual(cursorsBeforeCapture.rows);
     for (const capture of [captureA, captureB]) {
       capture.child.send('resume');
       expect(await capture.receive()).toEqual({ kind: 'capture-released' });
       expect(await capture.exited).toBe(0);
     }
+    expect((await admin.query('SELECT active,retired_at IS NOT NULL AS retired FROM source_scan_role_scopes WHERE role_name=ANY($1::text[])',
+      [boundRoles])).rows).toEqual([{ active: false, retired: true }, { active: false, retired: true }]);
 
     // Stop A after fetch but before native source persistence, then remove its
     // synthetic admission. Another source must still complete independently.
@@ -878,5 +908,6 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
         child.kill('SIGKILL');
       });
     }));
+    for (const role of boundRoles) await admin.query(`DROP OWNED BY ${role}; DROP ROLE ${role}`);
   }
 };

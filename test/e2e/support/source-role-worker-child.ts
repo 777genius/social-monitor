@@ -22,7 +22,7 @@ import { ExecuteScanCommandHandler } from '../../../libs/ingestion/interfaces/qu
 import { SourceFetchError, noopSourceItemEnrichment, type FeedProjectionPort, type ScanLeasePort, type ScanCursorRepositoryPort, type SourceFetcherPort, type SourceObservationInboxPort } from '../../../libs/ingestion/ports';
 
 type Fixture = { tenant: string; workspace: string; interest: string; binding: string; policy: string; job: string;
-  role: 'source_worker_fixture_a' | 'source_worker_fixture_b' | 'source_projector_fixture_a' | 'source_projector_fixture_b'; mode: 'hold' | 'hold-after-projection' | 'hold-before-projection' | 'hold-before-cursor' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' | 'project-conflict' | 'project-progress' | 'project-batch' | 'capture-only' };
+  role: 'source_worker_fixture_a' | 'source_worker_fixture_b' | 'source_projector_fixture_a' | 'source_projector_fixture_b' | 'source_worker_bound_fixture_a' | 'source_worker_bound_fixture_b'; mode: 'hold' | 'hold-after-projection' | 'hold-before-projection' | 'hold-before-cursor' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' | 'project-conflict' | 'project-progress' | 'project-batch' | 'capture-only' };
 const run = async (): Promise<void> => {
   const input = process.env.SOURCE_ISOLATION_TEST_DATABASE_URL;
   const root = process.env.SOURCE_ISOLATION_TEST_PG_ROOT;
@@ -32,9 +32,10 @@ const run = async (): Promise<void> => {
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
   if (Object.keys(fixture).sort().join(',') !== 'binding,interest,job,mode,policy,role,tenant,workspace' ||
       ![fixture.tenant, fixture.workspace, fixture.interest, fixture.binding, fixture.policy, fixture.job].every((v) => uuid.test(v)) ||
-      !['source_worker_fixture_a', 'source_worker_fixture_b', 'source_projector_fixture_a', 'source_projector_fixture_b'].includes(fixture.role) ||
+      !['source_worker_fixture_a', 'source_worker_fixture_b', 'source_projector_fixture_a', 'source_projector_fixture_b', 'source_worker_bound_fixture_a', 'source_worker_bound_fixture_b'].includes(fixture.role) ||
       !['hold', 'hold-after-projection', 'hold-before-projection', 'hold-before-cursor', 'run', 'fail', 'stage', 'stage-empty', 'read-staged', 'stage-run', 'project-shared', 'project-independent', 'project-conflict', 'project-progress', 'project-batch', 'capture-only'].includes(fixture.mode)) throw new Error('Invalid synthetic worker scope');
-  if (fixture.mode.startsWith('project-') !== fixture.role.startsWith('source_projector_')) {
+  if ((fixture.role.startsWith('source_worker_bound_') && fixture.mode !== 'capture-only') ||
+      fixture.mode.startsWith('project-') !== fixture.role.startsWith('source_projector_')) {
     throw new Error('Invalid synthetic worker purpose');
   }
   const url = new URL(input);
