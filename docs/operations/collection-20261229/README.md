@@ -16,6 +16,9 @@ The synthetic transition regression also extracts the captured new-attempt
 admission function: it accepts only the old image before the pin change and
 only the candidate image after it, while preserving the tested historical-mode
 image rules. This does not validate retained historical receipts or a live host.
+An additional offline graph model checks all 64 old/new combinations and
+single-file tampering against the candidate's pinned dependency edges. It does
+not execute the native guards or establish an atomic host update protocol.
 At 2026-12-29 11:56 UTC, a read-only production inventory found 301
 completed or reconciled current-slot artifacts with no `executionState` field;
 the inventory found no missing, malformed or unsafe artifact in that scope.

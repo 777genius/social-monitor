@@ -68,6 +68,8 @@ def main():
             raise AssertionError('symlink preimage accepted')
         subprocess.run([sys.executable, '-B', str(BUILDER.with_name('test-attempt-image-transition.py')),
                         str(captured)], check=True)
+        subprocess.run([sys.executable, '-B', str(BUILDER.with_name('test-interrupted-pin-graph.py')),
+                        str(captured)], check=True)
         print('PIN_CASCADE_REGRESSION_PASSED')
 
 
