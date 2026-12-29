@@ -122,7 +122,11 @@ attempts also remains unsafe. A separate disposable SQL API experiment takes the
 lock before batch operations and denies direct source DML; its tests cover
 revocation and seal races. The experiment also binds each synthetic LOGIN to
 one immutable admission and job; an old live session cannot borrow its
-successor's known ID. It uses a broad synthetic owner and does not implement
+successor's known ID. A transaction whose REPEATABLE READ snapshot predates
+retirement receives a serialization failure when it attempts to write after
+the successor is admitted. This is a cursor-only synthetic PostgreSQL test;
+it is not evidence that the candidate production policies fence stale sessions.
+The experiment uses a broad synthetic owner and does not implement
 production provisioning, credential delivery or fencing of other write paths.
 The experiment also does not implement the Prisma stage adapter's complete
 replay contract: payload and digest comparisons, encrypted cursor envelope,

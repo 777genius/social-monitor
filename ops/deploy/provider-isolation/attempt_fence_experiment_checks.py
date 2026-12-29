@@ -20,7 +20,7 @@ JOB_B = '40000000-0000-4000-8000-000000000010'
 def check_attempt_fence(case):
     admin = case.connect(case.user)
     admin.autocommit = True
-    old = new = other = revoker = None
+    old = new = other = revoker = stale = None
     worker = None
     done = threading.Event()
     errors = []
@@ -35,6 +35,13 @@ def check_attempt_fence(case):
             case.assertEqual(cur.fetchone(), (False,))
         old, new, other, revoker = (case.connect(role) for role in
                                     ('attempt_fence_old', 'attempt_fence_new', 'attempt_fence_b', case.user))
+        # Establish a repeatable-read snapshot before retirement, without
+        # touching and therefore locking the admission itself.
+        stale = case.connect('attempt_fence_old')
+        stale.set_session(isolation_level='REPEATABLE READ')
+        with stale.cursor() as cur:
+            cur.execute('SELECT txid_current_snapshot()')
+            case.assertIsNotNone(cur.fetchone())
         with old.cursor() as cur:
             cur.execute("SELECT set_config('social_monitor.tenant_id',%s,true),set_config('social_monitor.workspace_id',%s,true),set_config('social_monitor.source_admission',%s,true)", (TENANT, WORKSPACE, ADMISSION_B))
             cur.execute('SELECT payload FROM attempt_fence_test.cursors WHERE binding=%s', (B,))
@@ -97,6 +104,13 @@ def check_attempt_fence(case):
         old.commit()
         case.assertTrue(done.wait(5), 'rotation did not finish')
         case.assertEqual(errors, [])
+        # A stale MVCC snapshot must not turn the retired login into a writer,
+        # even if the successor's admission and job are known to that login.
+        with stale.cursor() as cur:
+            cur.execute("SELECT set_config('social_monitor.source_admission',%s,true)", (ADMISSION_NEW,))
+            with case.assertRaises(psycopg2.errors.SerializationFailure):
+                cur.execute("UPDATE attempt_fence_test.cursors SET payload='stale-snapshot' WHERE binding=%s", (A,))
+        stale.rollback()
         # Same still-connected old session cannot borrow its successor's admission.
         with old.cursor() as cur:
             cur.execute("SELECT set_config('social_monitor.source_admission',%s,true)", (ADMISSION_NEW,))
@@ -122,7 +136,7 @@ def check_attempt_fence(case):
                 cur.execute('UPDATE attempt_fence_test.admissions SET active=true WHERE id=%s', (ADMISSION_OLD,))
     finally:
         failures = []
-        for connection in (old, other):
+        for connection in (old, other, stale):
             if connection is not None:
                 try: connection.rollback()
                 except BaseException as error: failures.append(error)
@@ -131,7 +145,7 @@ def check_attempt_fence(case):
             except BaseException as error: failures.append(error)
             worker.join(timeout=5)
             if worker.is_alive(): failures.append(RuntimeError('attempt revoker did not close'))
-        for connection in (old, new, other, revoker, admin):
+        for connection in (old, new, other, revoker, stale, admin):
             if connection is not None and not (connection is revoker and worker is not None and worker.is_alive()):
                 try: connection.close()
                 except BaseException as error: failures.append(error)
