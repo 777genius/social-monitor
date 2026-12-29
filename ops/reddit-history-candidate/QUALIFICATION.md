@@ -9,7 +9,13 @@ projections. Previously an empty engagement projection could run the ordinary
 workspace-wide retention purge, affecting other sources. A disposable
 PostgreSQL test verifies that old Reddit and RSS engagement rows survive the
 historical path and that its live-mode control actually invokes retention.
-This does not make source and feed insertion atomic or qualify production use.
+The Reddit candidate now commits source items, feed items and baseline changes
+in one serializable transaction with a one-second lock timeout. A disposable
+PostgreSQL fixture verifies rollback on hidden cross-workspace conflicts, lock
+timeouts and later projection failure, as well as successful insertion and
+repair while an unrelated RSS write proceeds. It uses fixture persistence
+adapters, not the complete generated Prisma runtime or production operator;
+this evidence does not qualify production use.
 
 The candidate terminal validator now refuses a report with no inserted or
 projected rows, an unknown execution state, or a receipt whose aggregate counts
