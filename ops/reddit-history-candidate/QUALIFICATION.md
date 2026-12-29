@@ -14,8 +14,10 @@ in one serializable transaction with a one-second lock timeout. A disposable
 PostgreSQL fixture verifies rollback on hidden cross-workspace conflicts, lock
 timeouts and later projection failure, as well as successful insertion and
 repair while an unrelated RSS write proceeds. It uses fixture persistence
-adapters, not the complete generated Prisma runtime or production operator;
-this evidence does not qualify production use.
+adapters. A separate disposable PostgreSQL test exercises the generated Prisma
+client and adapter, confirming successful projection and rollback on its P2002
+feed collision. Neither fixture exercises the complete guarded runtime or
+production operator; this evidence does not qualify production use.
 
 The candidate terminal validator now refuses a report with no inserted or
 projected rows, an unknown execution state, or a receipt whose aggregate counts
