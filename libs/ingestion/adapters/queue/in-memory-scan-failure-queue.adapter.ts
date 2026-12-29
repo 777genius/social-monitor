@@ -14,6 +14,7 @@ type RetryEntry = {
   readonly command: RetryScanCommand;
   claimVersion?: number;
   claimedUntil?: number;
+  lastClaimVersion?: number;
 };
 
 export class InMemoryScanFailureQueueAdapter
@@ -72,11 +73,14 @@ export class InMemoryScanFailureQueueAdapter
     params: Parameters<ScanRetryQueuePort['claimRetries']>[0],
   ): Promise<readonly ScanRetryDelivery[]> {
     assertValidScanRetryClaim(params);
-    return this.retryCommands.filter((entry) =>
+    const eligible = this.retryCommands.filter((entry) =>
       entry.claimedUntil === undefined || entry.claimedUntil <= params.now.getTime(),
-    ).slice(0, params.limit).map((entry) => {
+    ).sort((left, right) => (left.lastClaimVersion ?? 0) - (right.lastClaimVersion ?? 0))
+      .slice(0, params.limit);
+    return eligible.map((entry) => {
       const version = ++this.nextClaimVersion;
       entry.claimVersion = version;
+      entry.lastClaimVersion = version;
       entry.claimedUntil = params.now.getTime() + params.visibilityTimeoutSeconds * 1000;
       const owns = () => this.retryCommands.includes(entry) && entry.claimVersion === version;
       const settle = async (requeue: boolean, deadLetter: boolean) => {

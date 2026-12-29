@@ -61,9 +61,12 @@ export function createScanRetryClaimFixture(records: PrismaScanFailureQueueEntry
       const [limit, ttl] = values as [number, number];
       const eligible = records.filter((record) => record.status === 'RETRY_ENQUEUED' &&
         (record.claimedUntil == null || record.claimedUntil <= time.now))
-        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id)).slice(0, limit);
+        .sort((a, b) => (a.lastClaimedAt?.getTime() ?? Number.NEGATIVE_INFINITY) -
+          (b.lastClaimedAt?.getTime() ?? Number.NEGATIVE_INFINITY) ||
+          a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id)).slice(0, limit);
       const claimed = eligible.map((record) => {
-        const next = { ...record, claimToken: randomUUID(), claimedUntil: new Date(time.now.getTime() + ttl * 1000) };
+        const next = { ...record, claimToken: randomUUID(), lastClaimedAt: new Date(time.now),
+          claimedUntil: new Date(time.now.getTime() + ttl * 1000) };
         records[records.indexOf(record)] = next;
         return next;
       });

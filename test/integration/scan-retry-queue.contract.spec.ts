@@ -31,10 +31,10 @@ const factories: Record<string, () => Queue> = {
     return queue;
   },
 };
-const claim = (queue: Queue, milliseconds = 0) => {
+const claim = (queue: Queue, milliseconds = 0, limit = 5) => {
   const time = fixtureTimes.get(queue);
   if (time !== undefined) time.now = new Date(milliseconds);
-  return queue.claimRetries({ now: new Date(milliseconds), limit: 5, visibilityTimeoutSeconds: 300 });
+  return queue.claimRetries({ now: new Date(milliseconds), limit, visibilityTimeoutSeconds: 300 });
 };
 
 describe.each(Object.entries(factories))('%s acknowledged scan retry contract', (_, create) => {
@@ -46,6 +46,24 @@ describe.each(Object.entries(factories))('%s acknowledged scan retry contract', 
     expect(await claim(queue, 1000)).toHaveLength(0);
     await deliveries[0]!.ack();
     expect(await claim(queue, 300_001)).toHaveLength(0);
+  });
+
+  it('lets another source run after an older retry is repeatedly returned', async () => {
+    const queue = create();
+    const healthy = { ...command, scanJobId: '00000000-0000-7000-8000-000000000104',
+      sourceBindingId: 'binding-independent' };
+    await queue.enqueueRetry(command);
+    const blocked = (await claim(queue, 0, 1))[0]!;
+    await blocked.nack({ requeue: true });
+    await queue.enqueueRetry(healthy);
+    const next = (await claim(queue, 1000, 1))[0]!;
+    expect(next.command).toEqual(healthy);
+    await blocked.ack(); // The returned stale claim cannot acknowledge its successor.
+    await next.ack();
+    const remaining = (await claim(queue, 2000, 1))[0]!;
+    expect(remaining.command).toEqual(command);
+    await remaining.ack();
+    expect(await claim(queue, 3000, 1)).toEqual([]);
   });
 
   it('releases work on shutdown and preserves explicit dead letters', async () => {

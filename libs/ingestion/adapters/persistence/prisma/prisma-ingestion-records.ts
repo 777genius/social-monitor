@@ -95,6 +95,7 @@ export type PrismaScanFailureQueueEntryRecord = {
   readonly status: PrismaScanFailureQueueStatus;
   readonly claimToken?: string | null;
   readonly claimedUntil?: Date | null;
+  readonly lastClaimedAt?: Date | null;
   readonly createdAt: Date;
 };
 

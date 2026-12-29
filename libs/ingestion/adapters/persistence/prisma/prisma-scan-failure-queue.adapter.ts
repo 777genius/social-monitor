@@ -64,13 +64,16 @@ export class PrismaScanFailureQueueAdapter implements ScanFailureQueuePort, Scan
             SELECT "id" FROM public."scan_failure_queue_entries"
             WHERE "status" = 'RETRY_ENQUEUED'
               AND ("claimed_until" IS NULL OR "claimed_until" <= clock_timestamp())
-            ORDER BY "created_at", "id"
+            -- Never-claimed work and the least recently claimed retries get
+            -- their turn before a source that keeps returning a claim.
+            ORDER BY "last_claimed_at" ASC NULLS FIRST, "created_at", "id"
             LIMIT ${params.limit}
             FOR UPDATE SKIP LOCKED
           )
           UPDATE public."scan_failure_queue_entries" AS entry
           SET "claim_token" = gen_random_uuid(),
-              "claimed_until" = clock_timestamp() + ${params.visibilityTimeoutSeconds} * INTERVAL '1 second'
+              "claimed_until" = clock_timestamp() + ${params.visibilityTimeoutSeconds} * INTERVAL '1 second',
+              "last_claimed_at" = clock_timestamp()
           FROM eligible WHERE entry."id" = eligible."id"
           RETURNING entry."id", entry."tenant_id" AS "tenantId", entry."workspace_id" AS "workspaceId",
             entry."scan_job_id" AS "scanJobId", entry."interest_id" AS "interestId",

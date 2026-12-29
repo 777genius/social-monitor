@@ -51,6 +51,16 @@ several distinct authorities:
 | Event relay | Mark an enqueued job failed if publication exhausts retries, tied to the current outbox claim. This happens before a worker admission. |
 | Source worker | Write its own attempt and terminal outcome under its active source admission; it must not acquire any control-plane authority. |
 
+The candidate retry claimant orders unclaimed work first and then by the time
+each retry was last claimed. This keeps an older, repeatedly returned retry
+from always taking the first available slot ahead of a newly queued source.
+A new nullable column records that order; its migration must precede the new
+consumer, and mixed old/new consumers do not provide this ordering. A disposable
+PostgreSQL test runs the actual claim SQL and checks its existing claim-pair
+constraint. This does not isolate a hung handler or connection pool, and a
+steady stream of new work can still delay previously claimed retries. Full
+schema, migration rollout and queue-grant validation remain required.
+
 The PostgreSQL 18 weekly-publication CI failure is one concrete example: its
 fixture used to insert a completed scan through the tenant runtime without an
 admission or matching policy. The candidate denies that write. The fixture now

@@ -1,0 +1,52 @@
+"""Run the actual retry-claim SQL on a private PostgreSQL fixture."""
+from pathlib import Path
+import re
+from uuid import uuid4
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+DATABASE = 'test_retry_fairness_sql'
+OWNER = 'social_monitor_public_schema_owner'
+
+
+def check(case):
+    bootstrap = case.connect(case.user, 'postgres'); bootstrap.autocommit = True
+    admin = None
+    created_role = created_db = False
+    try:
+        with bootstrap.cursor() as cur:
+            cur.execute('SELECT 1 FROM pg_roles WHERE rolname=%s', (OWNER,))
+            if cur.fetchone() is None:
+                cur.execute(f'CREATE ROLE {OWNER} NOLOGIN'); created_role = True
+            cur.execute(f'CREATE DATABASE {DATABASE}'); created_db = True
+        admin = case.connect(case.user, DATABASE); admin.autocommit = True
+        with admin.cursor() as cur:
+            cur.execute('CREATE TABLE scan_failure_queue_entries ('
+                        'id uuid PRIMARY KEY, tenant_id uuid, workspace_id uuid, scan_job_id uuid, interest_id uuid, '
+                        'source_binding_id uuid, scan_policy_id uuid, provider_key text, source_query jsonb, '
+                        'correlation_id text, causation_id text, attempt_number int, retry_budget int, '
+                        'next_attempt_number int, failure_reason text, status text, claim_token uuid, '
+                        'claimed_until timestamptz, created_at timestamptz NOT NULL DEFAULT now(), '
+                        'CHECK ((claim_token IS NULL) = (claimed_until IS NULL)))')
+            cur.execute(f'ALTER TABLE scan_failure_queue_entries OWNER TO {OWNER}')
+            cur.execute((REPO / 'prisma/migrations/20261229120000_scan_retry_fair_claim_order/migration.sql').read_text())
+            ids = [str(uuid4()) for _ in range(2)]
+            cur.execute("INSERT INTO scan_failure_queue_entries(id,status,created_at) VALUES (%s,'RETRY_ENQUEUED','2001-01-01')", (ids[0],))
+            source = (REPO / 'libs/ingestion/adapters/persistence/prisma/prisma-scan-failure-queue.adapter.ts').read_text()
+            match = re.search(r'this\.prisma\.\$queryRaw<readonly Claimed\[\]>`(.*?)`', source, re.S)
+            if match is None: raise AssertionError('actual retry claim query not found')
+            sql = match.group(1).replace('${params.limit}', '%s').replace('${params.visibilityTimeoutSeconds}', '%s')
+            if '${' in sql: raise AssertionError('unexpected retry claim interpolation')
+            cur.execute(sql, (1, 300)); case.assertEqual(str(cur.fetchone()[0]), ids[0])
+            cur.execute('UPDATE scan_failure_queue_entries SET claim_token=NULL, claimed_until=NULL WHERE id=%s', (ids[0],))
+            cur.execute("INSERT INTO scan_failure_queue_entries(id,status,created_at) VALUES (%s,'RETRY_ENQUEUED','2001-01-02')", (ids[1],))
+            cur.execute(sql, (1, 300)); case.assertEqual(str(cur.fetchone()[0]), ids[1])
+            cur.execute('SELECT claim_token IS NULL AND claimed_until IS NULL, last_claimed_at IS NOT NULL '
+                        'FROM scan_failure_queue_entries WHERE id=%s', (ids[0],))
+            case.assertEqual(cur.fetchone(), (True, True))
+    finally:
+        if admin is not None: admin.close()
+        with bootstrap.cursor() as cur:
+            if created_db: cur.execute(f'DROP DATABASE {DATABASE}')
+            if created_role: cur.execute(f'DROP ROLE {OWNER}')
+        bootstrap.close()

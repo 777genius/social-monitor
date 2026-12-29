@@ -655,6 +655,7 @@ model ScanFailureQueueEntry {
   status            ScanFailureQueueStatus @default(RETRY_ENQUEUED)
   claimToken        String?                @map("claim_token") @db.Uuid
   claimedUntil      DateTime?              @map("claimed_until") @db.Timestamptz(6)
+  lastClaimedAt     DateTime?              @map("last_claimed_at") @db.Timestamptz(6)
   createdAt         DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@index([tenantId, workspaceId, status, createdAt])

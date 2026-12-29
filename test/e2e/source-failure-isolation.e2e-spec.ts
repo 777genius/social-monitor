@@ -22,6 +22,7 @@ import { checkSourceAdmissionTenantRls } from './support/source-admission-rls-ch
 import { checkCandidateMemoryRefreshRace } from './support/candidate-memory-refresh-race';
 import { checkRetryRenewalIsolation } from './support/retry-renewal-isolation';
 import { checkRetryClaimIsolation } from './support/retry-claim-isolation';
+import { checkRetryFairnessIsolation } from './support/retry-fairness-isolation';
 import { checkExpiredRetryLock } from './support/retry-expired-lock-isolation';
 import { checkRetryPreflightIsolation } from './support/retry-preflight-isolation';
 import { checkCursorAdmissionIsolation } from './support/cursor-admission-isolation';
@@ -473,6 +474,10 @@ describe('source failure isolation with disposable PostgreSQL (e2e)', () => {
           healthy: { binding: cursorBinding, policy: cursorPolicy } });
       console.info('Synthetic PostgreSQL isolation: retry claim');
       await checkRetryClaimIsolation(client, moduleRef.get<ScanFailureQueuePort & ScanRetryQueuePort>(INGESTION_SCAN_FAILURE_QUEUE),
+        { tenant, workspace, interest, a: { binding: failedBinding, policy: failedPolicy },
+          b: { binding: healthyBinding, policy: healthyPolicy } });
+      console.info('Synthetic PostgreSQL isolation: retry fairness');
+      await checkRetryFairnessIsolation(client, moduleRef.get<ScanFailureQueuePort & ScanRetryQueuePort>(INGESTION_SCAN_FAILURE_QUEUE),
         { tenant, workspace, interest, a: { binding: failedBinding, policy: failedPolicy },
           b: { binding: healthyBinding, policy: healthyPolicy } });
       console.info('Synthetic PostgreSQL isolation: expired retry');
