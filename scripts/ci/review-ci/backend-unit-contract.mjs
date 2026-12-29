@@ -112,6 +112,9 @@ const nativePg18 = [
   "  [[ \"$pg18_version\" =~ ^$pg18_tool\\ \\(PostgreSQL\\)\\ 18\\. ]]",
   "  printf '%s\\n' \"$pg18_version\"",
   "done",
+  'if [ "${{ matrix.shard }}" = 2 ]; then',
+  '  SOURCE_INDEPENDENCE_PG_BIN=/usr/lib/postgresql/18/bin python3 scripts/run-source-independence-postgres.py',
+  'fi',
 ].join('\n');
 const coverageMetadataProof = [
   "set -euo pipefail",

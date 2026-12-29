@@ -1,0 +1,107 @@
+import { randomUUID } from 'node:crypto';
+import { lstatSync, realpathSync } from 'node:fs';
+import { Client } from 'pg';
+import { credentials, Server, ServerCredentials, status, type sendUnaryData, type ServerUnaryCall } from '@grpc/grpc-js';
+import { XCollectorServiceClient, XCollectorServiceService, type CollectDailySearchRequest,
+  type CollectDailySearchResponse } from '@social-monitor/contracts/generated/grpc/x_collector/v1/x_collector';
+import { GrpcXDailyCollectorClient } from '@social-monitor/ingestion/adapters/source/x-twitter-experimental-daily/grpc-x-daily-collector-client';
+import { HackerNewsSourceProvider } from '@social-monitor/ingestion/adapters/source/hacker-news/hacker-news-source.provider';
+import { HttpReadabilityArticleContentExtractor } from '@social-monitor/ingestion/adapters/enrichment/http-readability-article-content-extractor';
+import { PrismaIngestionWorkerConnection } from '../../apps/ingestion-worker/src/adapters/persistence/prisma-ingestion-worker-connection';
+import { executeCleanRealDayProviderAcquisition, type CleanRealDaySourceBindingTarget } from '../../scripts/lib/clean-real-day-provider-acquisition';
+import type { GitHubTrendingDurableSnapshotReader } from '../../scripts/lib/github-trending-durable-snapshot-reuse';
+
+const url = process.env.SOURCE_INDEPENDENCE_TEST_DATABASE_URL;
+const root = process.env.SOURCE_INDEPENDENCE_TEST_PG_ROOT;
+if (process.env.SOURCE_INDEPENDENCE_TEST_REQUIRED === '1' && (!url || !root)) {
+  throw new Error('Dedicated PostgreSQL source-independence fixture is required');
+}
+const postgresTest = url && root ? it : it.skip;
+
+postgresTest('persists a healthy source in PostgreSQL after X denies access', async () => {
+  const parsed = new URL(url!);
+  if (parsed.protocol !== 'postgresql:' || parsed.hostname !== '127.0.0.1' || !parsed.port ||
+      ['5432', '5433'].includes(parsed.port) || parsed.password || parsed.search || parsed.hash ||
+      !/^test_source_independence_[a-z0-9_]+$/.test(parsed.pathname.slice(1)) ||
+      !/^\/tmp\/TEST-source-independence-pg\.[A-Za-z0-9_]+$/.test(root!)) throw new Error('Invalid private test database');
+  const rootStat = lstatSync(root!), dataStat = lstatSync(`${root}/data`);
+  if (!rootStat.isDirectory() || !dataStat.isDirectory() || rootStat.uid !== process.getuid?.() || (rootStat.mode & 0o077) !== 0)
+    throw new Error('Private test database directory custody mismatch');
+  const admin = new Client({ connectionString: url });
+  await admin.connect();
+  const identity = await admin.query<{ data: string; db: string }>(
+    "SELECT current_setting('data_directory') AS data,current_database() AS db");
+  if (realpathSync(identity.rows[0]!.data) !== realpathSync(`${root}/data`) || identity.rows[0]!.db !== parsed.pathname.slice(1))
+    throw new Error('Private test database identity mismatch');
+  const tenant = randomUUID(), workspace = randomUUID(), interest = randomUUID();
+  const x = { provider: 'x-twitter' as const, binding: randomUUID(), policy: randomUUID() };
+  const hn = { provider: 'hacker-news' as const, binding: randomUUID(), policy: randomUUID() };
+  await admin.query('INSERT INTO tenants(id,slug,name,updated_at) VALUES ($1,$2,$3,now())', [tenant, `test-${tenant}`, 'Fixture']);
+  await admin.query('INSERT INTO workspaces(id,tenant_id,slug,name,updated_at) VALUES ($1,$2,$3,$4,now())', [workspace, tenant, 'fixture', 'Fixture']);
+  await admin.query('INSERT INTO interests(id,tenant_id,workspace_id,name,query,updated_at) VALUES ($1,$2,$3,$4,$5,now())',
+    [interest, tenant, workspace, 'Fixture', 'fixture']);
+  for (const source of [x, hn]) {
+    const catalog = randomUUID();
+    await admin.query('INSERT INTO source_catalog_entries(id,provider_key,display_name,acquisition_mode,readiness,updated_at) VALUES ($1,$2,$2,$3,$4,now())',
+      [catalog, source.provider, 'fixture', 'test']);
+    await admin.query('INSERT INTO capability_profiles(id,source_id,version,schema_version,config) VALUES ($1,$2,1,1,$3)', [randomUUID(), catalog, {}]);
+    await admin.query('INSERT INTO source_bindings(id,tenant_id,workspace_id,interest_id,source_catalog_entry_id,capability_profile_version,status,config,updated_at) VALUES ($1,$2,$3,$4,$5,1,$6,$7,now())',
+      [source.binding, tenant, workspace, interest, catalog, 'ENABLED', {}]);
+    await admin.query('INSERT INTO scan_policies(id,tenant_id,workspace_id,source_binding_id,interval_seconds,freshness_seconds,retry_budget,next_run_at,updated_at) VALUES ($1,$2,$3,$4,3600,3600,0,now(),now())',
+      [source.policy, tenant, workspace, source.binding]);
+  }
+  const server = new Server();
+  let requests = 0;
+  server.addService(XCollectorServiceService, { collectDailySearch(_call: ServerUnaryCall<CollectDailySearchRequest, CollectDailySearchResponse>,
+    callback: sendUnaryData<CollectDailySearchResponse>) {
+    requests++; callback({ code: status.PERMISSION_DENIED, message: 'Synthetic X denial' });
+  } });
+  const port = await new Promise<number>((resolve, reject) => server.bindAsync('127.0.0.1:0', ServerCredentials.createInsecure(),
+    (error, value) => error ? reject(error) : resolve(value)));
+  const old = { enabled: process.env.X_COLLECTOR_ENABLED, address: process.env.X_COLLECTOR_GRPC_ADDRESS,
+    timeout: process.env.X_COLLECTOR_GRPC_TIMEOUT_MS };
+  process.env.X_COLLECTOR_ENABLED = '1'; process.env.X_COLLECTOR_GRPC_ADDRESS = `127.0.0.1:${port}`;
+  process.env.X_COLLECTOR_GRPC_TIMEOUT_MS = '5000';
+  const clients: XCollectorServiceClient[] = [];
+  jest.spyOn(GrpcXDailyCollectorClient, 'connect').mockImplementation(({ address, clock, options }) => {
+    const raw = new XCollectorServiceClient(address, credentials.createInsecure()); clients.push(raw);
+    return new GrpcXDailyCollectorClient(raw, clock, options);
+  });
+  jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected fixture network'));
+  jest.spyOn(HttpReadabilityArticleContentExtractor.prototype, 'extract').mockRejectedValue(new Error('No fixture article HTTP'));
+  const now = new Date(), day = now.toISOString().slice(0, 10);
+  jest.spyOn(HackerNewsSourceProvider.prototype, 'scan').mockResolvedValue({ items: [{ externalId: 'synthetic-hn',
+    canonicalUrl: 'https://example.test/synthetic-hn', title: 'Synthetic', body: 'Synthetic', publishedAt: now }],
+    nextCursor: 'synthetic-hn-next', warnings: [] });
+  const connection = await PrismaIngestionWorkerConnection.createForProcess(url!, 'daily-runner');
+  const target = (source: typeof x | typeof hn): CleanRealDaySourceBindingTarget => ({ tenantId: tenant, workspaceId: workspace,
+    interestId: interest, interestQuery: 'fixture', sourceBindingId: source.binding, scanPolicyId: source.policy,
+    providerKey: source.provider, config: { mode: 'search', limit: 1 }, sourceQuery: { mode: 'search', query: 'fixture' } });
+  const end = new Date(`${day}T00:00:00.000Z`); end.setUTCDate(end.getUTCDate() + 1);
+  let pending: ReturnType<typeof executeCleanRealDayProviderAcquisition> | undefined;
+  try {
+    pending = executeCleanRealDayProviderAcquisition({ targets: [target(x), target(hn)], connection,
+      durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader, requestedUtcDay: day,
+      targetWindowEndedAt: end, runStartedAt: now, waitForXReadiness: false });
+    const scans = await pending;
+    const persisted = await admin.query<{ source: boolean; feed: boolean; cursor: boolean; x_cursor: boolean }>(
+      'SELECT EXISTS(SELECT 1 FROM source_items WHERE source_binding_id=$1) AS source, '
+      + 'EXISTS(SELECT 1 FROM feed_items WHERE source_binding_id=$1) AS feed, '
+      + 'EXISTS(SELECT 1 FROM cursor_checkpoints WHERE source_binding_id=$1) AS cursor, '
+      + 'EXISTS(SELECT 1 FROM cursor_checkpoints WHERE source_binding_id=$2) AS x_cursor', [hn.binding, x.binding]);
+    expect(scans.find((scan) => scan.providerKey === 'x-twitter')).toMatchObject({
+      status: 'failed', observability: { failureKind: 'auth_failed' } });
+    expect(scans.find((scan) => scan.providerKey === 'hacker-news')?.status).toBe('succeeded');
+    expect(persisted.rows[0]).toEqual({ source: true, feed: true, cursor: true, x_cursor: false });
+    expect(requests).toBe(1);
+  } finally {
+    for (const client of clients) client.close();
+    server.forceShutdown();
+    if (pending) await pending.catch(() => undefined);
+    await connection.close(); await admin.end();
+    if (old.enabled === undefined) delete process.env.X_COLLECTOR_ENABLED; else process.env.X_COLLECTOR_ENABLED = old.enabled;
+    if (old.address === undefined) delete process.env.X_COLLECTOR_GRPC_ADDRESS; else process.env.X_COLLECTOR_GRPC_ADDRESS = old.address;
+    if (old.timeout === undefined) delete process.env.X_COLLECTOR_GRPC_TIMEOUT_MS; else process.env.X_COLLECTOR_GRPC_TIMEOUT_MS = old.timeout;
+    jest.restoreAllMocks();
+  }
+}, 20_000);

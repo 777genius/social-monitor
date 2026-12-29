@@ -1,5 +1,6 @@
 // Each label states the CI regression the mutated workflow must reject.
 export const unitMutations = [
+  ['X PostgreSQL isolation gate removed', (w) => replaceRun(w, 'backend_unit_shards', 'python3 scripts/run-source-independence-postgres.py', 'true')],
   // Regression: drafts run only the light lane; ready_for_review must still start the heavy jobs.
   ['heavy shards run on draft pull requests', (w) => delete w.jobs.backend_unit_shards.if],
   ['heavy build runs on draft pull requests', (w) => delete w.jobs.backend_build_contracts.if],
