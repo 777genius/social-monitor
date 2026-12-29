@@ -367,6 +367,7 @@ describe('production PostgreSQL construction and entrypoint inventory', () => {
       scripts/lib/reader-value-postgres-fixture-cleanup.spec.ts
       scripts/lib/reader-value-postgres-fixture-cleanup.ts
       scripts/lib/reader-value-postgres-fixture.ts
+      scripts/lib/reddit-historical-missing-only.postgres.spec.ts
       scripts/lib/scan-attempt-compatibility.integration.ts
       scripts/lib/social-source-private-input-database.spec.ts
       scripts/lib/social-source-private-input-database.ts
