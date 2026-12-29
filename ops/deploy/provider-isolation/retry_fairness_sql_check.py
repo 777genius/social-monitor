@@ -53,6 +53,20 @@ def check(case):
             cur.execute('UPDATE scan_failure_queue_entries SET claim_token=NULL,claimed_until=NULL,last_claimed_at=NULL')
             cur.execute(sql, (2, 300))
             case.assertEqual({str(row[0]) for row in cur.fetchall()}, {ids[0], ids[1]})
+            # An acknowledged delivery deletes its queue row. Its sibling
+            # must not lose the lane's service history and starve another
+            # binding when the consumer requests one item at a time.
+            cur.execute('DELETE FROM scan_failure_queue_entries')
+            cur.execute("INSERT INTO scan_failure_queue_entries(id,tenant_id,workspace_id,source_binding_id,status,created_at) "
+                        "VALUES (%s,%s,%s,%s,'RETRY_ENQUEUED','2001-01-01'),"
+                        "(%s,%s,%s,%s,'RETRY_ENQUEUED','2001-01-02')",
+                        (ids[0],tenant,workspace,binding_a,ids[2],tenant,workspace,binding_a))
+            cur.execute(sql, (1, 300)); case.assertEqual(str(cur.fetchone()[0]), ids[0])
+            cur.execute('DELETE FROM scan_failure_queue_entries WHERE id=%s', (ids[0],))
+            cur.execute("INSERT INTO scan_failure_queue_entries(id,tenant_id,workspace_id,source_binding_id,status,created_at) "
+                        "VALUES (%s,%s,%s,%s,'RETRY_ENQUEUED','2001-01-03')", (ids[1],tenant,workspace,binding_b))
+            cur.execute(sql, (1, 300))
+            case.assertEqual(str(cur.fetchone()[0]), ids[1], 'acknowledging a busy source must not starve a new binding')
     finally:
         if admin is not None: admin.close()
         with bootstrap.cursor() as cur:

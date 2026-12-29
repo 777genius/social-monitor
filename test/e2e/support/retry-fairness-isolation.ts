@@ -36,6 +36,21 @@ export async function checkRetryFairnessIsolation(client: Client, queue: ScanFai
     const rows = await client.query('SELECT scan_job_id FROM scan_failure_queue_entries WHERE scan_job_id IN ($1,$2,$3)',
       [aJob, aSiblingJob, bJob]);
     expect(rows.rows.map((row: { scan_job_id: string }) => row.scan_job_id).sort()).toEqual([aJob, aSiblingJob].sort());
+
+    // Ack removes the first row, but must not erase the lane's turn while
+    // it still has a backlog and another binding is waiting.
+    await client.query('DELETE FROM scan_failure_queue_entries WHERE scan_job_id IN ($1,$2,$3)', [aJob, aSiblingJob, bJob]);
+    await enqueue(fixture.a, aJob);
+    await enqueue(fixture.a, aSiblingJob);
+    await client.query("UPDATE scan_failure_queue_entries SET created_at='1900-01-01' WHERE scan_job_id=$1", [aJob]);
+    await client.query("UPDATE scan_failure_queue_entries SET created_at='1900-01-02' WHERE scan_job_id=$1", [aSiblingJob]);
+    const acknowledged = await claim();
+    expect(acknowledged.map((entry) => entry.command.scanJobId)).toEqual([aJob]);
+    await acknowledged[0]!.ack();
+    await enqueue(fixture.b, bJob);
+    await client.query("UPDATE scan_failure_queue_entries SET created_at='1900-01-03' WHERE scan_job_id=$1", [bJob]);
+    const next = await claim();
+    expect(next.map((entry) => entry.command.scanJobId)).toEqual([bJob]);
   } finally {
     await client.query('DELETE FROM scan_failure_queue_entries WHERE scan_job_id IN ($1,$2,$3)', [aJob, aSiblingJob, bJob]);
   }
