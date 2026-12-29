@@ -2,6 +2,13 @@
 
 This is a sandbox candidate, not authorization to install or execute it on the production writer. The production router rejects `historical-reddit`. The checked host snapshot is pinned by `render-preclaim-candidate.py`; the sandbox entrypoint and Dockerfile explicitly prohibit production use.
 
+The sandbox renderer now combines the Reddit policy with a fail-closed guard
+against any `executionState` field in prior current-slot artifacts. A local
+test exercises all three current-slot policy entry points and checks that
+removing each guard is detected. The old pre-rendered files and image evidence
+are stale. This is still only a synthetic policy check; production installation
+and validation of all retained receipts remain outstanding.
+
 The sandbox overlay previously omitted the atomic projection and other changed
 runtime modules. It now includes all 23 changed ingestion/collection runtime
 files relative to commit `697b86f55a2763362ec7de9653d8e65f960461f6`; a local

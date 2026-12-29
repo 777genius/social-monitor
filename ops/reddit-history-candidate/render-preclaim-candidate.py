@@ -22,6 +22,29 @@ def replace_exact(text, old, new, count=1):
     return text.replace(old, new)
 
 
+def protect_unknown_current_execution(policy):
+    """Compose the current-slot ambiguity guard with the Reddit-only policy."""
+    comment = '# Exact-day provider artifact validation shared by run and reconciliation.\n'
+    helper = '''known_execution_states() {
+  [[ -f $1 && ! -L $1 ]] || return 1
+  jq -e 'type == "object" and ((.scans | type) == "array") and
+    all(.scans[]; type == "object" and (has("executionState") | not))' "$1" >/dev/null 2>&1
+}
+'''
+    policy = replace_exact(policy, comment, comment + helper)
+    local = '  local artifact_mode=$1 artifact_day=$2 artifact_name=$3 coverage=${4:-full} expected artifact_path\n'
+    gate = '''  if [[ $artifact_mode == current-slot ]]; then
+    artifact_path=$(artifact_path "$artifact_name" "$artifact_day") || return 1
+    known_execution_states "$artifact_path" || return 1
+  fi
+'''
+    policy = replace_exact(policy, local, local + gate, 2)
+    partial = '  local path=$1 day=$2 mode=$3 expected\n  [[ -f $path && ! -L $path ]] || return 1\n'
+    policy = replace_exact(policy, partial, partial +
+        '  if [[ $mode == current-slot ]]; then known_execution_states "$path" || return 1; fi\n')
+    return policy
+
+
 def main():
     original = {}
     for name, pin in PINS.items():
@@ -35,7 +58,7 @@ def main():
     router = replace_exact(original['social-monitor-posts-once'],
         '  historical-hn-rss)\n',
         '  historical-reddit) echo "SANDBOX_CANDIDATE_NOT_QUALIFIED" >&2; exit 78 ;;\n  historical-hn-rss)\n')
-    policy = replace_exact(original['social-monitor-posts-provider-policy.sh'],
+    policy = replace_exact(protect_unknown_current_execution(original['social-monitor-posts-provider-policy.sh']),
         '  if [[ $artifact_mode == historical-x-late ]]; then\n',
         '  if [[ $artifact_mode == historical-reddit ]]; then\n'
         '    [[ $coverage == partial ]] || return 1\n'
