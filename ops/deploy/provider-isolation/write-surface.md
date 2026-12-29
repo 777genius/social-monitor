@@ -135,9 +135,16 @@ admission and cursor-policy fragments with a minimal synthetic schema. It
 checks a mismatched row, one-use admission, stale snapshot, revocation locking,
 a same-job retry with a new login and progress by another source. An opt-in Prisma lease resolver requests the
 identity within the admission transaction; it is not wired into production. A
-contained Linux-only fixture invokes that resolver and the real Prisma lease
-adapter against a separate minimal database; that integration has not yet run
-on this revision and is not a full-schema or production-grant qualification.
+local isolated-container run invoked that resolver and the real Prisma lease
+adapter against PostgreSQL 18 with the relevant candidate SQL fragments and a
+minimal synthetic schema. It checked acquisition, release and refusal to reuse
+the same credential on source commit `87b21aaf3`. The disposable containers used
+local image IDs `sha256:dae47219c5f0b6e73547db1bb45414cb7bf012464e28073cf81fbbe2261ad115`
+(Node 24) and `sha256:d4e55489302f9c75af116f3b3147f613e712f07e5eb8dabec82d9147dd0a00e5`
+(PostgreSQL 18), a private Docker bridge and
+loopback port; its host driver remains an untracked temporary fixture. The
+separate Linux CI cgroup run remains pending. Neither run establishes the full
+ordered schema or production grants.
 This does not cover the full ordered schema, real grants, process closure,
 credential delivery, the other write surfaces or safe recovery/cutover.
 It also does not establish immutable job-to-binding ownership for provisioning.
