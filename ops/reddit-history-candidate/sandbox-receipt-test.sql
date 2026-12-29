@@ -75,3 +75,17 @@ DO $$ BEGIN
   IF receipt_fixture.prove('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',2,1) IS DISTINCT FROM false THEN
     RAISE EXCEPTION 'multiple transactions accepted'; END IF;
 END $$;
+-- A feed-only repair may reference an existing source in exactly this scope.
+INSERT INTO receipt_fixture.admissions VALUES (
+  'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', (SELECT oid FROM pg_roles WHERE rolname='fixture_reddit_repair'),
+  '11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222',
+  '33333333-3333-4333-8333-333333333333','2026-12-19');
+SET SESSION AUTHORIZATION fixture_reddit_repair;
+INSERT INTO data_fixture.feed_items VALUES
+ ('99999999-9999-4999-8999-999999999999','11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222','33333333-3333-4333-8333-333333333333','reddit','2026-12-19 12:00Z','44444444-4444-4444-8444-444444444444');
+RESET SESSION AUTHORIZATION;
+DO $$ BEGIN
+  IF receipt_fixture.prove('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',0,1) IS DISTINCT FROM true OR
+     receipt_fixture.prove('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',1,1) IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'feed-only repair attribution mismatch'; END IF;
+END $$;

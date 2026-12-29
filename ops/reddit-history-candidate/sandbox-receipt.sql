@@ -7,6 +7,7 @@ DO $$ BEGIN
 END $$;
 CREATE ROLE fixture_receipt_owner NOLOGIN NOBYPASSRLS;
 CREATE ROLE fixture_reddit_writer NOLOGIN NOBYPASSRLS;
+CREATE ROLE fixture_reddit_repair NOLOGIN NOBYPASSRLS;
 CREATE ROLE fixture_other_writer NOLOGIN NOBYPASSRLS;
 CREATE SCHEMA receipt_fixture AUTHORIZATION fixture_receipt_owner;
 CREATE SCHEMA data_fixture;
@@ -19,8 +20,8 @@ CREATE TABLE data_fixture.feed_items (
   source_binding_id uuid NOT NULL, provider_key text NOT NULL, published_at timestamptz NOT NULL,
   source_item_id uuid NOT NULL REFERENCES data_fixture.source_items(id)
 );
-GRANT USAGE ON SCHEMA data_fixture TO fixture_reddit_writer, fixture_other_writer;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA data_fixture TO fixture_reddit_writer, fixture_other_writer;
+GRANT USAGE ON SCHEMA data_fixture TO fixture_reddit_writer, fixture_reddit_repair, fixture_other_writer;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA data_fixture TO fixture_reddit_writer, fixture_reddit_repair, fixture_other_writer;
 SET ROLE fixture_receipt_owner;
 CREATE TABLE receipt_fixture.admissions (
   attempt_id uuid PRIMARY KEY, writer_oid oid NOT NULL UNIQUE,
