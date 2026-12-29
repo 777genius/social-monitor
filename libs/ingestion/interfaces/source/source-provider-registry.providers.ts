@@ -32,6 +32,8 @@ import { RegistrySourceFetcherAdapter } from '../../adapters/source/registry-sou
 import { RedditAppOnlyTokenProvider } from '../../adapters/source/reddit/app-only-reddit-token-provider';
 import { HttpRedditClient } from '../../adapters/source/reddit/http-reddit-client';
 import { RedditRefreshTokenProvider } from '../../adapters/source/reddit/refresh-token-reddit-token-provider';
+import type { RedditRefreshTokenProviderPort } from '../../adapters/source/reddit/refresh-token-reddit-token-provider';
+import type { RedditTokenProviderPort } from '../../adapters/source/reddit/reddit-token-provider.port';
 import { RedditSourceProvider } from '../../adapters/source/reddit/reddit-source.provider';
 import { HttpRssClient } from '../../adapters/source/rss/http-rss-client';
 import { RssSourceProvider } from '../../adapters/source/rss/rss-source.provider';
@@ -51,6 +53,7 @@ import type {
   SourceConfigReaderPort,
   SourceProviderPort,
 } from '../../ports';
+import { SourceFetchError } from '../../ports';
 import {
   INGESTION_SOURCE_PROVIDER_RUNTIME_SETTINGS,
   sourceProviderRuntimeSettingsProvider,
@@ -135,16 +138,32 @@ export const sourceProviderRegistryProviders: readonly Provider[] = [
     provide: RedditAppOnlyTokenProvider,
     useFactory: (
       settings: SourceProviderRuntimeSettings,
-    ): RedditAppOnlyTokenProvider | null =>
-      settings.redditAppOnlyToken === null
-        ? null
-        : new RedditAppOnlyTokenProvider(settings.redditAppOnlyToken),
+    ): RedditTokenProviderPort | null => {
+      const options = settings.redditAppOnlyToken;
+      if (options === null) return null;
+      let provider: RedditAppOnlyTokenProvider | undefined;
+      return { getAccessToken: async () => {
+        if (provider === undefined) {
+          try { provider = new RedditAppOnlyTokenProvider(options); }
+          catch { throw redditInitializationFailure(); }
+        }
+        return provider.getAccessToken();
+      } };
+    },
     inject: [INGESTION_SOURCE_PROVIDER_RUNTIME_SETTINGS],
   },
   {
     provide: RedditRefreshTokenProvider,
-    useFactory: (settings: SourceProviderRuntimeSettings) =>
-      new RedditRefreshTokenProvider(settings.redditRefreshToken),
+    useFactory: (settings: SourceProviderRuntimeSettings): RedditRefreshTokenProviderPort => {
+      let provider: RedditRefreshTokenProvider | undefined;
+      return { getAccessToken: async (request) => {
+        if (provider === undefined) {
+          try { provider = new RedditRefreshTokenProvider(settings.redditRefreshToken); }
+          catch { throw redditInitializationFailure(); }
+        }
+        return provider.getAccessToken(request);
+      } };
+    },
     inject: [INGESTION_SOURCE_PROVIDER_RUNTIME_SETTINGS],
   },
   {
@@ -156,8 +175,8 @@ export const sourceProviderRegistryProviders: readonly Provider[] = [
     provide: RedditSourceProvider,
     useFactory: (
       client: HttpRedditClient,
-      tokenProvider: RedditAppOnlyTokenProvider | null,
-      refreshTokenProvider: RedditRefreshTokenProvider,
+      tokenProvider: RedditTokenProviderPort | null,
+      refreshTokenProvider: RedditRefreshTokenProviderPort,
     ) =>
       new RedditSourceProvider(
         client,
@@ -311,3 +330,8 @@ export const sourceProviderRegistryProviders: readonly Provider[] = [
     inject: [RegistrySourceFetcherAdapter],
   },
 ];
+
+function redditInitializationFailure(): SourceFetchError {
+  return new SourceFetchError({ providerKey: 'reddit', kind: 'unknown', retryable: false,
+    message: 'Provider initialization failed' });
+}
