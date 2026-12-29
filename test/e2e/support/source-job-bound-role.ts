@@ -10,6 +10,13 @@ export async function checkJobBoundSourceRole(admin: Client, databaseUrl: string
   await admin.query('INSERT INTO source_bindings(id,tenant_id,workspace_id,interest_id,source_catalog_entry_id,capability_profile_version,status,config,updated_at) '
     + "SELECT $1,tenant_id,workspace_id,interest_id,source_catalog_entry_id,capability_profile_version,'ENABLED','{}',now() FROM source_bindings WHERE id=$2",
   [binding, scope.templateBinding]);
+  const unsafeRole = 'source_test_unsafe_principal';
+  await admin.query(`CREATE ROLE ${unsafeRole} LOGIN NOINHERIT BYPASSRLS`);
+  try {
+    await expect(admin.query('INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key,bound_scan_job_id) '
+      + "SELECT oid::bigint,rolname,$1,$2,$3,'fake-source',$4 FROM pg_roles WHERE rolname=$5",
+    [scope.tenant, scope.workspace, binding, job, unsafeRole])).rejects.toMatchObject({ code: '23514' });
+  } finally { await admin.query(`DROP ROLE ${unsafeRole}`); }
   await admin.query(`CREATE ROLE ${role} LOGIN NOINHERIT NOBYPASSRLS`);
   await admin.query(`GRANT USAGE ON SCHEMA public TO ${role}`);
   await admin.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON source_scan_admissions,source_items,feed_items TO ${role}`);
@@ -44,6 +51,22 @@ export async function checkJobBoundSourceRole(admin: Client, databaseUrl: string
     await stale.query('ROLLBACK TO SAVEPOINT wrong_job');
     await insert(admission, job);
     await stale.query('COMMIT');
+    // LOGIN changes do not terminate existing sessions; the RLS fence must
+    // deny that still-open session until the original principal is restored.
+    await admin.query(`ALTER ROLE ${role} NOLOGIN`);
+    await begin();
+    expect((await stale.query('SELECT id FROM source_items WHERE id=$1', [source])).rowCount).toBe(0);
+    await stale.query('ROLLBACK');
+    await admin.query(`ALTER ROLE ${role} LOGIN`);
+    const nestedRole = 'source_test_nested_role';
+    await admin.query(`CREATE ROLE ${nestedRole} NOLOGIN`);
+    try {
+      await admin.query(`GRANT ${nestedRole} TO ${role}`);
+      await begin();
+      expect((await stale.query('SELECT id FROM source_items WHERE id=$1', [source])).rowCount).toBe(0);
+      await stale.query('ROLLBACK');
+      await admin.query(`REVOKE ${nestedRole} FROM ${role}`);
+    } finally { await admin.query(`DROP ROLE ${nestedRole}`); }
     await begin();
     expect((await stale.query("UPDATE source_items SET title='During admitted scan' WHERE id=$1", [source])).rowCount).toBe(1);
     await closer.query('BEGIN');

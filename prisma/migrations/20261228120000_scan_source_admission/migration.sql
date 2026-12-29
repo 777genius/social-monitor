@@ -82,6 +82,16 @@ CREATE UNIQUE INDEX "source_scan_role_scope_active_key"
   ON "source_scan_role_scopes" ("tenant_id", "workspace_id", "source_binding_id", "purpose") WHERE "active";
 CREATE INDEX "source_scan_role_scope_lookup_idx"
   ON "source_scan_role_scopes" ("tenant_id", "workspace_id", "source_binding_id");
+-- A mapped login must be a dedicated, unprivileged identity. Memberships in
+-- either direction are refused: NOINHERIT alone still permits SET ROLE.
+CREATE FUNCTION public."source_role_principal_safe"(p_oid BIGINT,p_name TEXT)
+RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog AS $$
+  SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_roles r WHERE r.oid::bigint=p_oid AND r.rolname=p_name
+    AND r.rolcanlogin AND NOT r.rolsuper AND NOT r.rolbypassrls AND NOT r.rolcreaterole
+    AND NOT r.rolcreatedb AND NOT r.rolreplication AND NOT r.rolinherit
+    AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid))
+$$;
+REVOKE ALL ON FUNCTION public."source_role_principal_safe"(BIGINT,TEXT) FROM PUBLIC;
 CREATE FUNCTION public."source_scan_role_scope_lifecycle"()
 RETURNS TRIGGER LANGUAGE plpgsql SET search_path=pg_catalog AS $$
 BEGIN
@@ -91,6 +101,9 @@ BEGIN
   IF TG_OP='INSERT' THEN
     IF NEW.active OR NEW.retired_at IS NOT NULL THEN
       RAISE EXCEPTION 'source role must be provisioned inactive' USING ERRCODE='23514';
+    END IF;
+    IF NOT public.source_role_principal_safe(NEW.role_oid,NEW.role_name) THEN
+      RAISE EXCEPTION 'source role principal is unsafe' USING ERRCODE='23514';
     END IF;
     SELECT b.source_authority_epoch,c.source_authority_epoch,p.source_authority_epoch INTO NEW.binding_epoch,NEW.catalog_epoch,NEW.profile_epoch
       FROM public.source_bindings b JOIN public.source_catalog_entries c ON c.id=b.source_catalog_entry_id
@@ -115,6 +128,9 @@ BEGIN
     RAISE EXCEPTION 'retired source role cannot be reactivated' USING ERRCODE='23514';
   END IF;
   IF NOT OLD.active AND NEW.active THEN
+    IF NOT public.source_role_principal_safe(NEW.role_oid,NEW.role_name) THEN
+      RAISE EXCEPTION 'source role principal is unsafe' USING ERRCODE='23514';
+    END IF;
     PERFORM 1 FROM public.source_bindings b JOIN public.source_catalog_entries c ON c.id=b.source_catalog_entry_id
       JOIN public.capability_profiles p ON p.source_id=c.id AND p.version=b.capability_profile_version
       WHERE b.id=NEW.source_binding_id AND b.tenant_id=NEW.tenant_id AND b.workspace_id=NEW.workspace_id
@@ -158,6 +174,7 @@ BEGIN
     JOIN public.capability_profiles p ON p.source_id=c.id AND p.version=b.capability_profile_version
     WHERE r.rolname=session_user AND s.tenant_id=p_tenant AND s.workspace_id=p_workspace
       AND s.source_binding_id=p_binding AND s.provider_key=p_provider AND s.active AND s.purpose='scan'
+      AND public.source_role_principal_safe(s.role_oid,s.role_name)
       AND s.binding_epoch=b.source_authority_epoch AND s.catalog_epoch=c.source_authority_epoch
       AND s.profile_epoch=p.source_authority_epoch FOR SHARE OF s,b,c,p;
   RETURN FOUND;
@@ -178,6 +195,7 @@ BEGIN
     JOIN public.capability_profiles p ON p.source_id=c.id AND p.version=b.capability_profile_version
     WHERE r.rolname=session_user AND s.tenant_id=p_tenant AND s.workspace_id=p_workspace
       AND s.source_binding_id=p_binding AND s.provider_key=p_provider AND s.active AND s.purpose='project'
+      AND public.source_role_principal_safe(s.role_oid,s.role_name)
       AND s.binding_epoch=b.source_authority_epoch AND s.catalog_epoch=c.source_authority_epoch
       AND s.profile_epoch=p.source_authority_epoch FOR SHARE OF s,b,c,p;
   RETURN FOUND;
