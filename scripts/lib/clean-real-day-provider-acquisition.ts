@@ -132,6 +132,10 @@ export const runCleanRealDayProviderAcquisitionPlan = async (
   };
   const outcomes = await runTargetedProviderCollection({
     targets: params.targets,
+    initialConcurrency: 4,
+    initialLaneKeys: (target) => [JSON.stringify([
+      target.tenantId.toLowerCase(), target.workspaceId.toLowerCase(), target.sourceBindingId.toLowerCase(),
+    ])],
     retryBudget: params.singleAttempt ? 0 : 2,
     collect: collectTarget,
     retryDisposition: (result) =>

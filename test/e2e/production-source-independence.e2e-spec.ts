@@ -5,6 +5,7 @@ import { credentials, Server, ServerCredentials, type ServerUnaryCall } from '@g
 import { XCollectorServiceClient, XCollectorServiceService, type CollectDailySearchRequest,
   type CollectDailySearchResponse } from '@social-monitor/contracts/generated/grpc/x_collector/v1/x_collector';
 import { GrpcXDailyCollectorClient } from '@social-monitor/ingestion/adapters/source/x-twitter-experimental-daily/grpc-x-daily-collector-client';
+import { RegistrySourceFetcherAdapter } from '@social-monitor/ingestion/adapters/source/registry-source-fetcher.adapter';
 import { HackerNewsSourceProvider } from '@social-monitor/ingestion/adapters/source/hacker-news/hacker-news-source.provider';
 import { HttpReadabilityArticleContentExtractor } from '@social-monitor/ingestion/adapters/enrichment/http-readability-article-content-extractor';
 import { PrismaIngestionWorkerConnection } from '../../apps/ingestion-worker/src/adapters/persistence/prisma-ingestion-worker-connection';
@@ -108,6 +109,60 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
     expect(requestsWhileHeld).toBeGreaterThan(0);
     expect(cancellationsWhileHeld).toBe(0);
     expect(persisted).toBe(true);
+
+    // Hold an existing feed row for one binding while another binding runs.
+    // The fixture checks both the PostgreSQL waiter and the other source's
+    // durable source/feed/cursor rows before releasing that lock.
+    const reddit = { provider: 'reddit' as const, binding: randomUUID(), policy: randomUUID() };
+    const catalog = randomUUID();
+    await admin.query('INSERT INTO source_catalog_entries(id,provider_key,display_name,acquisition_mode,readiness,updated_at) VALUES ($1,$2,$2,$3,$4,now())',
+      [catalog, reddit.provider, 'fixture', 'test']);
+    await admin.query('INSERT INTO capability_profiles(id,source_id,version,schema_version,config) VALUES ($1,$2,1,1,$3)', [randomUUID(), catalog, {}]);
+    await admin.query('INSERT INTO source_bindings(id,tenant_id,workspace_id,interest_id,source_catalog_entry_id,capability_profile_version,status,config,updated_at) VALUES ($1,$2,$3,$4,$5,1,$6,$7,now())',
+      [reddit.binding, tenant, workspace, interest, catalog, 'ENABLED', {}]);
+    await admin.query('INSERT INTO scan_policies(id,tenant_id,workspace_id,source_binding_id,interval_seconds,freshness_seconds,retry_budget,next_run_at,updated_at) VALUES ($1,$2,$3,$4,3600,3600,0,now(),now())',
+      [reddit.policy, tenant, workspace, reddit.binding]);
+    const blocker = new Client({ connectionString: url });
+    await blocker.connect();
+    let second: ReturnType<typeof executeCleanRealDayProviderAcquisition> | undefined;
+    try {
+      await blocker.query('BEGIN');
+      const locked = await blocker.query('SELECT id FROM feed_items WHERE source_binding_id=$1 FOR UPDATE', [hn.binding]);
+      expect(locked.rowCount).toBe(1);
+      jest.spyOn(RegistrySourceFetcherAdapter.prototype, 'fetch').mockImplementation(async (command) => {
+        const isHn = command.sourceBindingId === hn.binding;
+        if (!isHn && command.sourceBindingId !== reddit.binding) throw new Error('Unexpected source');
+        return { items: [{ externalId: isHn ? 'synthetic-hn' : 'synthetic-reddit',
+          canonicalUrl: isHn ? 'https://example.test/synthetic-hn' : 'https://example.test/synthetic-reddit',
+          title: isHn ? 'Changed HN' : 'Synthetic Reddit', body: 'Synthetic', publishedAt: now }],
+          nextCursor: isHn ? 'synthetic-hn-next-2' : 'synthetic-reddit-next', warnings: [] };
+      });
+      const redditTarget: CleanRealDaySourceBindingTarget = { ...target(hn), providerKey: reddit.provider,
+        sourceBindingId: reddit.binding, scanPolicyId: reddit.policy };
+      second = executeCleanRealDayProviderAcquisition({ targets: [target(hn), redditTarget], connection,
+        durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader, requestedUtcDay: day,
+        targetWindowEndedAt: end, runStartedAt: new Date(), waitForXReadiness: false });
+      void second.catch(() => undefined);
+      const until = Date.now() + 3000;
+      let independentProgressWhileBlocked = false, observedBlockedWriter = false;
+      while (Date.now() < until) {
+        const probe = await admin.query<{ source: boolean; feed: boolean; cursor: boolean; waiting: boolean }>(
+          'SELECT EXISTS(SELECT 1 FROM source_items WHERE source_binding_id=$1) AS source, '
+          + 'EXISTS(SELECT 1 FROM feed_items WHERE source_binding_id=$1) AS feed, '
+          + 'EXISTS(SELECT 1 FROM cursor_checkpoints WHERE source_binding_id=$1) AS cursor, '
+          + "EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query ILIKE '%feed_items%') AS waiting", [reddit.binding]);
+        const row = probe.rows[0];
+        observedBlockedWriter ||= !!row?.waiting;
+        independentProgressWhileBlocked = !!(row?.waiting && row.source && row.feed && row.cursor);
+        if (independentProgressWhileBlocked) break;
+        await new Promise<void>((resolve) => setTimeout(resolve, 50));
+      }
+      expect(observedBlockedWriter).toBe(true);
+      expect(independentProgressWhileBlocked).toBe(true);
+    } finally {
+      await blocker.query('ROLLBACK'); await blocker.end();
+      if (second) await second.catch(() => undefined);
+    }
   } finally {
     for (const client of clients) client.close();
     if (!shutdown) server.forceShutdown();
