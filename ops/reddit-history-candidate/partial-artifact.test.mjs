@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import process from 'node:process';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';

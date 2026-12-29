@@ -28,6 +28,7 @@ export function historicalRedditPasses(
     if (!seen.has(key) && !existingNew.has(key)) {
       seen.add(key);
       const { topTime: _topTime, ...rest } = pass;
+      void _topTime;
       result.push({ ...rest, listing: 'new' });
     }
   }
