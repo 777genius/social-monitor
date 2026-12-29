@@ -427,8 +427,13 @@ and job leases. A's role cannot read or alter B's cursor, attempt or candidate
 memory, nor forge B's attempt or failure row. Revoking A's role also denies its previously opened connection
 access to A's guarded workflow rows. These checks do not fence source, feed or
 other tables, establish cgroup/watchdog closure, or reconcile A's admission.
-The restrictive policies also deny unscoped API and retry-queue roles; separate
-least-privilege authorities are not implemented. The candidate-memory policy
+The restrictive policies still deny unscoped API and most control-plane roles.
+For the failure queue only, the system capability may claim and acknowledge
+under the existing tenant policy; a minimal PostgreSQL test runs the real claim
+and acknowledgement SQL after source admission closes, and checks source-role
+impersonation and cross-source denial. This capability is broadly privileged; a
+separate least-privilege retry authority and production provisioning remain
+unimplemented. The candidate-memory policy
 prevents a worker from clearing other bindings' expired records; a separate
 SECURITY DEFINER function can delete bounded expired rows without reading their
 payloads, skipping locks. The test verifies that a separately granted synthetic

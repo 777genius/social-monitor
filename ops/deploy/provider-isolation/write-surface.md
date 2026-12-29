@@ -9,7 +9,7 @@ actions and every enabled adapter before authorizing independent writers.
 | Write path | Existing scope and isolation issue |
 | --- | --- |
 | Scan leases (`prisma-scan-lease.adapter.ts`) | Scoped by tenant, workspace and `scanJobId`; expired leases are deleted. This does not fence the other writes or establish source closure. |
-| Scan attempts, failure queue, jobs, policies and cursors | The uninstalled draft applies source-admission RLS to attempts, failure queue, jobs, policies and cursors. Job/policy policies hold the admission lock and bind a job to its own policy; their PostgreSQL race cases include a separate policy-only lock check and passed locally on PostgreSQL 17 with a reconstructed schema; PostgreSQL 18 CI is pending. Final reporting has other paths that remain unaudited. These restrictions deny legacy shared API, scheduler and retry readers, as well as the existing reader-summary publication recovery principal, and are not deployable until replacement authorities and read access exist. The in-progress draft additionally keys cursors by database authority generation and preserves unverified legacy cursors with NULL generation. Production migration, refetch/rate-limit consequences and rollback remain unverified. |
+| Scan attempts, failure queue, jobs, policies and cursors | The uninstalled draft applies source-admission RLS to attempts, failure queue, jobs, policies and cursors. Job/policy policies hold the admission lock and bind a job to its own policy; their PostgreSQL race cases include a separate policy-only lock check and passed locally on PostgreSQL 17 with a reconstructed schema; PostgreSQL 18 CI is pending. Final reporting has other paths that remain unaudited. Most restrictions deny legacy shared API, scheduler and readers, including the existing reader-summary publication recovery principal. The failure queue now permits the existing privileged system capability, subject to tenant policy; remaining control-plane authorities and read access are not deployable. The in-progress draft additionally keys cursors by database authority generation and preserves unverified legacy cursors with NULL generation. Production migration, refetch/rate-limit consequences and rollback remain unverified. |
 | Source items (`prisma-source-item-batch-writer.ts`) | Uniqueness and lookups use tenant, workspace, provider and provider item ID, **not binding**. Different bindings for one provider can target the same row. A binding-only policy can reject a legitimate existing item or permit a cross-binding update, depending on its design. |
 | Feed and baseline (`prisma-feed-projection.adapter.ts`) | Feed dedupe is unique by tenant, interest and dedupe key, not by binding. A projection can update an existing row and set its binding. Baseline rows identify a feed item rather than a binding. Cross-binding dedupe and row ownership need an explicit transactional contract. |
 | Candidate memory (`prisma-source-candidate-memory.repository.ts`) | Normal upserts carry binding and provider; `remember` attempts a bounded workspace expiry purge. The uninstalled candidate policy limits workers to their own admitted binding. A separately granted, bounded expiry-only function uses `SKIP LOCKED` and is tested under a non-reader maintenance role; no production maintenance role or scheduler exists. Without that missing operation, inactive bindings could retain expired records. Audit all owner memberships and SECURITY DEFINER functions before rollout. |
@@ -84,11 +84,13 @@ system runtime inherits that capability while the ordinary app and collection
 roles do not. The isolated PostgreSQL fixture checks an inheriting worker and
 system-context RLS. This inventory is not a complete transitive grant audit or
 proof that the deployed scheduler will use the expected connection.
-The queue fixture uses the real tenant context functions and executes the
-claim as a capability-bearing role, but does not apply the separate candidate
-source-admission restriction to that queue. That restriction still denies the
-existing system dispatcher; dedicated retry authority and acknowledgement
-after admission closure remain unresolved.
+A separate minimal PostgreSQL fixture applies the candidate source-admission
+restriction and real tenant functions, then executes the actual claim and
+acknowledgement SQL as a capability-bearing dispatcher, including after the
+source admission is revoked. A source login cannot assume that capability or
+access another source by forging system context. The system capability remains
+a broadly trusted dispatcher, not an independently provisioned least-privilege
+retry role. Full schema and production role memberships remain unverified.
 Full schema, migration rollout and queue-grant validation remain required.
 
 The PostgreSQL 18 weekly-publication CI failure is one concrete example: its

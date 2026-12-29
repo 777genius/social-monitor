@@ -259,6 +259,20 @@ REVOKE ALL ON FUNCTION public."source_active_admission_matches"(UUID,UUID,UUID,U
 GRANT EXECUTE ON FUNCTION public."source_active_admission_matches"(UUID,UUID,UUID,UUID)
   TO "social_monitor_public_schema_owner";
 
+-- A separately provisioned system dispatcher may settle queued work after a
+-- source admission closes. It cannot use the source admission table as a
+-- writer; its SELECT is still constrained by that table's restrictive RLS.
+DO $retry_dispatch_permissions$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='social_monitor_tenant_system_runtime') THEN
+    GRANT SELECT ON public."source_scan_admissions" TO "social_monitor_tenant_system_runtime";
+    GRANT EXECUTE ON FUNCTION public."source_scan_scope_matches"(UUID,UUID,UUID,TEXT),
+      public."source_active_admission_matches"(UUID,UUID,UUID,UUID)
+      TO "social_monitor_tenant_system_runtime";
+  END IF;
+END;
+$retry_dispatch_permissions$;
+
 -- Lease rows have no binding column. Admission RLS restricts the invoker to
 -- its authenticated source, and the exact non-null job identifies the row to
 -- lock until the caller's transaction ends.
@@ -370,14 +384,16 @@ CREATE POLICY "source_scope" ON "scan_attempts" AS RESTRICTIVE
 ALTER TABLE "scan_failure_queue_entries" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "scan_failure_queue_entries" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "source_scope" ON "scan_failure_queue_entries" AS RESTRICTIVE
-  USING (public.source_active_admission_matches("tenant_id","workspace_id","source_binding_id","scan_job_id") AND EXISTS (SELECT 1 FROM "source_scan_admissions" a
+  USING (CASE WHEN pg_catalog.pg_has_role(current_user,'social_monitor_tenant_system_runtime','USAGE') THEN true
+    ELSE public.source_active_admission_matches("tenant_id","workspace_id","source_binding_id","scan_job_id") AND EXISTS (SELECT 1 FROM "source_scan_admissions" a
     WHERE a."tenant_id"="scan_failure_queue_entries"."tenant_id" AND a."workspace_id"="scan_failure_queue_entries"."workspace_id"
       AND a."source_binding_id"="scan_failure_queue_entries"."source_binding_id" AND a."scan_job_id"="scan_failure_queue_entries"."scan_job_id"
-      AND a."provider_key"="scan_failure_queue_entries"."provider_key"))
-  WITH CHECK (public.source_active_admission_matches("tenant_id","workspace_id","source_binding_id","scan_job_id") AND EXISTS (SELECT 1 FROM "source_scan_admissions" a
+      AND a."provider_key"="scan_failure_queue_entries"."provider_key") END)
+  WITH CHECK (CASE WHEN pg_catalog.pg_has_role(current_user,'social_monitor_tenant_system_runtime','USAGE') THEN true
+    ELSE public.source_active_admission_matches("tenant_id","workspace_id","source_binding_id","scan_job_id") AND EXISTS (SELECT 1 FROM "source_scan_admissions" a
     WHERE a."tenant_id"="scan_failure_queue_entries"."tenant_id" AND a."workspace_id"="scan_failure_queue_entries"."workspace_id"
       AND a."source_binding_id"="scan_failure_queue_entries"."source_binding_id" AND a."scan_job_id"="scan_failure_queue_entries"."scan_job_id"
-      AND a."provider_key"="scan_failure_queue_entries"."provider_key"));
+      AND a."provider_key"="scan_failure_queue_entries"."provider_key") END);
 
 -- The owner exception is reserved for audited SECURITY DEFINER recovery and
 -- migration operations. No source role may inherit or assume that owner.
