@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { checkScanJobAdmissionIsolation } from './scan-job-admission-isolation';
 import { Client } from 'pg';
 import { checkCandidateRetentionIsolation } from './source-candidate-retention-check';
+import { checkSharedRowIsolation } from './source-shared-row-isolation';
 import { checkObservationSealRace } from './source-observation-seal-race';
 import { checkProjectionReceiptScope, checkProjectorCannotAdmitScan } from './source-projection-receipt-scope';
 import { seedAndCheckProjectionContext } from './source-projection-context-recovery';
@@ -47,6 +48,8 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     [fixture.tenant, fixture.workspace, source.binding, projector]);
     await admin.query('UPDATE source_scan_role_scopes SET active=true WHERE role_name=$1', [projector]);
   }
+  await checkSharedRowIsolation(admin, databaseUrl, { tenant: fixture.tenant, workspace: fixture.workspace,
+    interest: fixture.interest, a: fixture.a.binding, b: fixture.b.binding });
   const children: ChildProcess[] = [];
   let workerNumber = 0;
   const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'hold-before-projection' | 'hold-before-cursor' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' | 'project-conflict' | 'project-progress' | 'project-batch' | 'capture-only', existingJob?: string) => {
@@ -528,8 +531,15 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     await expect(admin.query("UPDATE source_scan_role_scopes SET purpose='project' WHERE role_name=$1", [fixture.b.role]))
       .rejects.toMatchObject({ code: '23514' });
     stagedA.child.send('resume');
-    expect(await stagedA.receive()).toMatchObject({ kind: 'succeeded', fetched: 2 });
+    // The legacy direct-write path now refuses the same-provider identity
+    // already owned by B. Its unknown admission remains until its process
+    // has exited; this fixture then removes only that synthetic admission.
+    expect(await stagedA.receive()).toEqual({ kind: 'rejected', leaseHeld: false });
     expect(await stagedA.exited).toBe(0);
+    expect((await admin.query('SELECT count(*)::int AS n FROM source_scan_admissions WHERE scan_job_id=$1', [stagedA.job])).rows)
+      .toEqual([{ n: 1 }]);
+    await admin.query('DELETE FROM scan_leases WHERE scan_job_id=$1', [stagedA.job]);
+    await admin.query('DELETE FROM source_scan_admissions WHERE scan_job_id=$1', [stagedA.job]);
 
     // The dedicated capture-only path must stage both sources without
     // writing source/feed rows, attempts or live cursors.

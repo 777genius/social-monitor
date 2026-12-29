@@ -756,4 +756,38 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION public."source_projection_recover_context"(UUID,UUID,UUID,UUID,TEXT) FROM PUBLIC;
+-- Scope both shared canonical tables for mapped source logins. Legacy unmapped
+-- readers retain their existing tenant policy; an unmapped member of a source
+-- role is denied rather than inheriting that role's table grants unscoped.
+CREATE FUNCTION public."source_scoped_shared_row_allowed"(
+  p_tenant UUID,p_workspace UUID,p_binding UUID,p_provider TEXT)
+RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE mapped_purpose TEXT;
+BEGIN
+  SELECT s.purpose INTO mapped_purpose FROM public.source_scan_role_scopes s
+    JOIN pg_catalog.pg_roles r ON r.oid::bigint=s.role_oid AND r.rolname=s.role_name
+    WHERE r.rolname=session_user;
+  IF NOT FOUND THEN
+    RETURN NOT EXISTS (SELECT 1 FROM public.source_scan_role_scopes s
+      JOIN pg_catalog.pg_roles r ON r.oid::bigint=s.role_oid AND r.rolname=s.role_name
+      WHERE pg_catalog.pg_has_role(session_user,r.oid,'MEMBER'));
+  END IF;
+  IF mapped_purpose='scan' THEN
+    RETURN public.source_scan_scope_matches(p_tenant,p_workspace,p_binding,p_provider);
+  END IF;
+  IF mapped_purpose='project' THEN
+    RETURN public.source_projection_scope_matches(p_tenant,p_workspace,p_binding,p_provider);
+  END IF;
+  RETURN false;
+END;
+$$;
+-- The policy must also evaluate for existing unmapped tenant readers. The
+-- function discloses only whether the calling session may access its own row.
+GRANT EXECUTE ON FUNCTION public."source_scoped_shared_row_allowed"(UUID,UUID,UUID,TEXT) TO PUBLIC;
+CREATE POLICY "source_role_scope" ON "source_items" AS RESTRICTIVE
+  USING (public.source_scoped_shared_row_allowed("tenant_id","workspace_id","source_binding_id","provider_key"))
+  WITH CHECK (public.source_scoped_shared_row_allowed("tenant_id","workspace_id","source_binding_id","provider_key"));
+CREATE POLICY "source_role_scope" ON "feed_items" AS RESTRICTIVE
+  USING (public.source_scoped_shared_row_allowed("tenant_id","workspace_id","source_binding_id","provider_key"))
+  WITH CHECK (public.source_scoped_shared_row_allowed("tenant_id","workspace_id","source_binding_id","provider_key"));
 COMMIT;
