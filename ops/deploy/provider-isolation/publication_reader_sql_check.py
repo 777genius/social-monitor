@@ -6,6 +6,7 @@ import cursor_generation_sql_check as f
 DATABASE = 'test_publication_reader_source_scope'
 PUBLISHER = 'social_monitor_reader_summary_publication_owner'
 READER = 'source_publication_test_reader'
+DISPATCH = 'source_test_scan_scheduler'
 FOREIGN_TENANT = '30000000-0000-4000-8000-000000000021'
 FOREIGN_WORKSPACE = '30000000-0000-4000-8000-000000000022'
 FOREIGN_JOB = '30000000-0000-4000-8000-000000000023'
@@ -17,17 +18,19 @@ POLICY_B = '30000000-0000-4000-8000-000000000026'
 def check_publication_reader(case):
     bootstrap = case.connect(case.user, 'postgres')
     bootstrap.autocommit = True
-    admin = reader = worker = None
+    admin = reader = worker = scheduler = None
     roles = []
     created = False
     try:
         with bootstrap.cursor() as cur:
-            for role in (f.OWNER, f.SYSTEM, f.OLD, f.ROTATED, f.NEW, f.OTHER, PUBLISHER, READER):
+            for role in (f.OWNER, f.SYSTEM, f.OLD, f.ROTATED, f.NEW, f.OTHER, PUBLISHER, READER, DISPATCH):
                 cur.execute('SELECT 1 FROM pg_roles WHERE rolname=%s', (role,))
                 if cur.fetchone() is not None: raise RuntimeError('synthetic publication role unexpectedly exists')
-            for role in (f.OWNER, f.SYSTEM, f.OLD, f.ROTATED, f.NEW, f.OTHER, PUBLISHER, READER):
-                cur.execute(f'CREATE ROLE {role} ' + ('NOLOGIN' if role in (f.OWNER, f.SYSTEM, PUBLISHER) else 'LOGIN NOINHERIT NOBYPASSRLS'))
+            for role in (f.OWNER, f.SYSTEM, f.OLD, f.ROTATED, f.NEW, f.OTHER, PUBLISHER, READER, DISPATCH):
+                options = 'NOLOGIN' if role in (f.OWNER, f.SYSTEM, PUBLISHER) else ('LOGIN INHERIT NOBYPASSRLS' if role == DISPATCH else 'LOGIN NOINHERIT NOBYPASSRLS')
+                cur.execute(f'CREATE ROLE {role} ' + options)
                 roles.append(role)
+            cur.execute(f'GRANT {f.SYSTEM} TO {DISPATCH}')
             cur.execute(f'CREATE DATABASE {DATABASE}')
             created = True
         admin = case.connect(case.user, DATABASE)
@@ -36,10 +39,11 @@ def check_publication_reader(case):
         _setup(admin)
         reader = case.connect(READER, DATABASE)
         worker = case.connect(f.OLD, DATABASE)
-        _run(case, admin, reader, worker)
+        scheduler = case.connect(DISPATCH, DATABASE)
+        _run(case, admin, reader, worker, scheduler)
     finally:
         failures = []
-        for connection in (reader, worker, admin):
+        for connection in (reader, worker, scheduler, admin):
             if connection is not None:
                 try: connection.close()
                 except BaseException as error: failures.append(error)
@@ -77,6 +81,7 @@ def _setup(admin):
         cur.execute(f'GRANT USAGE,CREATE ON SCHEMA public TO {PUBLISHER}; GRANT USAGE ON SCHEMA public TO {READER}')
         cur.execute(f'GRANT SELECT,UPDATE(id),DELETE ON scan_jobs TO {PUBLISHER}')
         cur.execute(f'GRANT SELECT,UPDATE(id) ON scan_policies TO {f.OLD}; GRANT SELECT,UPDATE ON scan_jobs TO {f.OLD}')
+        cur.execute(f'GRANT SELECT,INSERT,UPDATE,DELETE ON scan_policies,scan_jobs TO {f.SYSTEM}')
         cur.execute(f'GRANT UPDATE(id) ON source_scan_admissions TO {f.OLD}')
         cur.execute(f'GRANT EXECUTE ON FUNCTION public.source_active_admission_matches(uuid,uuid,uuid,uuid),public.source_scan_job_policy_matches(uuid,uuid,uuid,uuid) TO {f.OLD}')
         cur.execute(f'SET ROLE {PUBLISHER}')
@@ -94,7 +99,7 @@ def _scope(cur, tenant, workspace, system='false'):
     cur.execute("SELECT set_config('social_monitor.tenant_id',%s,true),set_config('social_monitor.workspace_id',%s,true),set_config('social_monitor.system_access',%s,true)", (tenant, workspace, system))
 
 
-def _run(case, admin, reader, worker):
+def _run(case, admin, reader, worker, scheduler):
     for isolation in ('READ COMMITTED', 'REPEATABLE READ'):
         worker.set_session(isolation_level=isolation)
         f._scope(worker)
@@ -123,9 +128,25 @@ def _run(case, admin, reader, worker):
         case.assertEqual(cur.fetchone(), (False,))
     f._scope(worker)
     with worker.cursor() as cur:
+        cur.execute("SELECT set_config('social_monitor.system_access','true',true)")
         cur.execute('SELECT id FROM scan_jobs')
         case.assertEqual(cur.fetchall(), [])
+        cur.execute('SELECT id FROM scan_policies')
+        case.assertEqual(cur.fetchall(), [])
     worker.rollback()
+    with scheduler.cursor() as cur:
+        _scope(cur, f.TENANT, f.WORKSPACE)
+        cur.execute('SELECT id::text FROM scan_jobs ORDER BY id')
+        case.assertEqual(cur.fetchall(), sorted([(f.JOB_A,), (f.JOB_B,)]))
+        cur.execute('SELECT id::text FROM scan_policies ORDER BY id')
+        case.assertEqual(cur.fetchall(), sorted([(POLICY_A,), (POLICY_B,)]))
+        cur.execute('INSERT INTO scan_jobs VALUES (%s,%s,%s,%s,%s)',
+                    ('30000000-0000-4000-8000-000000000027', f.TENANT, f.WORKSPACE, f.A, POLICY_A))
+        _scope(cur, f.TENANT, FOREIGN_WORKSPACE)
+        cur.execute('SELECT id FROM scan_jobs'); case.assertEqual(cur.fetchall(), [])
+        _scope(cur, f.TENANT, FOREIGN_WORKSPACE, 'true')
+        cur.execute('SELECT count(*) FROM scan_jobs'); case.assertEqual(cur.fetchone(), (4,))
+    scheduler.rollback()
     with reader.cursor() as cur:
         _scope(cur, f.TENANT, f.WORKSPACE)
         cur.execute('SAVEPOINT denied_role')

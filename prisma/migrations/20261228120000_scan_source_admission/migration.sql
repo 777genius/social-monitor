@@ -403,9 +403,11 @@ ALTER TABLE "scan_policies" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "maintenance_owner_access" ON "scan_policies"
   TO "social_monitor_public_schema_owner" USING (true) WITH CHECK (true);
 CREATE POLICY "source_scope" ON "scan_policies" AS RESTRICTIVE
-  USING (CASE WHEN current_user='social_monitor_public_schema_owner' THEN true ELSE
+  USING (CASE WHEN current_user='social_monitor_public_schema_owner' OR
+      pg_catalog.pg_has_role(current_user,'social_monitor_tenant_system_runtime','USAGE') THEN true ELSE
     public.source_active_admission_matches("tenant_id","workspace_id","source_binding_id",NULL) END)
-  WITH CHECK (CASE WHEN current_user='social_monitor_public_schema_owner' THEN true ELSE
+  WITH CHECK (CASE WHEN current_user='social_monitor_public_schema_owner' OR
+      pg_catalog.pg_has_role(current_user,'social_monitor_tenant_system_runtime','USAGE') THEN true ELSE
     public.source_active_admission_matches("tenant_id","workspace_id","source_binding_id",NULL) END);
 
 -- Delay the policy row lock until a source branch actually needs it. The
@@ -424,6 +426,14 @@ GRANT EXECUTE ON FUNCTION public."source_scan_job_policy_matches"(UUID,UUID,UUID
   TO "social_monitor_public_schema_owner", "social_monitor_reader_summary_publication_owner";
 GRANT EXECUTE ON FUNCTION public."source_active_admission_matches"(UUID,UUID,UUID,UUID)
   TO "social_monitor_reader_summary_publication_owner";
+DO $system_job_policy_permission$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='social_monitor_tenant_system_runtime') THEN
+    GRANT EXECUTE ON FUNCTION public."source_scan_job_policy_matches"(UUID,UUID,UUID,UUID)
+      TO "social_monitor_tenant_system_runtime";
+  END IF;
+END;
+$system_job_policy_permission$;
 
 ALTER TABLE "scan_jobs" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "scan_jobs" FORCE ROW LEVEL SECURITY;
@@ -435,11 +445,13 @@ CREATE POLICY "source_scope" ON "scan_jobs" AS RESTRICTIVE
       current_setting('social_monitor.system_access',true)='false'
       AND "tenant_id"::text=current_setting('social_monitor.tenant_id',true)
       AND "workspace_id"::text=current_setting('social_monitor.workspace_id',true)
+    WHEN pg_catalog.pg_has_role(current_user,'social_monitor_tenant_system_runtime','USAGE') THEN true
     ELSE (
     public.source_active_admission_matches("tenant_id","workspace_id","source_binding_id","id") AND
     public.source_scan_job_policy_matches("tenant_id","workspace_id","source_binding_id","scan_policy_id")) END)
   WITH CHECK (CASE WHEN current_user='social_monitor_public_schema_owner' THEN true
-    WHEN current_user='social_monitor_reader_summary_publication_owner' THEN false ELSE (
+    WHEN current_user='social_monitor_reader_summary_publication_owner' THEN false
+    WHEN pg_catalog.pg_has_role(current_user,'social_monitor_tenant_system_runtime','USAGE') THEN true ELSE (
     public.source_active_admission_matches("tenant_id","workspace_id","source_binding_id","id") AND
     public.source_scan_job_policy_matches("tenant_id","workspace_id","source_binding_id","scan_policy_id")) END);
 CREATE POLICY "publication_no_delete" ON "scan_jobs" AS RESTRICTIVE FOR DELETE
