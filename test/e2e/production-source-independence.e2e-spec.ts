@@ -384,6 +384,59 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
       if (gapRun) await gapRun.catch(() => undefined);
       gapFetch.mockRestore(); gapProject.mockRestore();
     }
+    // A shared provider item may belong to two interests. The global source
+    // owner is not a reason to suppress a separate interest's feed projection.
+    const otherInterest = randomUUID(), hnOther = { binding: randomUUID(), policy: randomUUID() };
+    await admin.query('INSERT INTO interests(id,tenant_id,workspace_id,name,query,updated_at) VALUES ($1,$2,$3,$4,$5,now())',
+      [otherInterest, tenant, workspace, 'Other fixture', 'other']);
+    await admin.query('INSERT INTO source_bindings(id,tenant_id,workspace_id,interest_id,source_catalog_entry_id,capability_profile_version,status,config,updated_at) VALUES ($1,$2,$3,$4,$5,1,$6,$7,now())',
+      [hnOther.binding, tenant, workspace, otherInterest, sameCatalog.rows[0]!.id, 'ENABLED', {}]);
+    await admin.query('INSERT INTO scan_policies(id,tenant_id,workspace_id,source_binding_id,interval_seconds,freshness_seconds,retry_budget,next_run_at,updated_at) VALUES ($1,$2,$3,$4,3600,3600,0,now(),now())',
+      [hnOther.policy, tenant, workspace, hnOther.binding]);
+    let holdOriginal!: () => void, releaseOriginal!: () => void, otherFinished!: () => void;
+    const originalHeld = new Promise<void>((resolve) => { holdOriginal = resolve; });
+    const originalRelease = new Promise<void>((resolve) => { releaseOriginal = resolve; });
+    const otherInterestProjected = new Promise<void>((resolve) => { otherFinished = resolve; });
+    const interestFetch = jest.spyOn(RegistrySourceFetcherAdapter.prototype, 'fetch').mockImplementation(async (command) => {
+      if (command.sourceBindingId === hnOther.binding) await originalHeld;
+      return { items: [{ externalId: 'shared-hn-interests', canonicalUrl: 'https://example.test/shared-hn-interests',
+        title: 'Synthetic interests', body: 'Synthetic', publishedAt: now }], warnings: [],
+      nextCursor: command.sourceBindingId === hn.binding ? 'interest-first' : 'interest-second',
+      telemetry: { targetItemCount: 1, collectedItemCount: 1, acceptedItemCount: 1, outsideWindowItemCount: 0, pageCount: 1,
+        paginationDuplicateItemCount: 0, paginationStopReason: 'target_items', rateLimitEventCount: 0, newestAcceptedPublishedAt: end } };
+    });
+    const interestProject = jest.spyOn(PrismaFeedProjectionAdapter.prototype, 'project').mockImplementation(async function (command) {
+      if (command.sourceBindingId === hn.binding) { holdOriginal(); await originalRelease; }
+      const projected = await originalProject.call(this, command);
+      if (command.sourceBindingId === hnOther.binding) otherFinished();
+      return projected;
+    });
+    let interestRun: ReturnType<typeof executeCleanRealDayProviderAcquisition> | undefined;
+    let interestTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      interestRun = executeCleanRealDayProviderAcquisition({ targets: [target(hn), { ...target(hn), interestId: otherInterest,
+        sourceBindingId: hnOther.binding, scanPolicyId: hnOther.policy }], connection,
+        durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader, requestedUtcDay: day,
+        targetWindowEndedAt: end, runStartedAt: new Date(), waitForXReadiness: false });
+      await Promise.race([otherInterestProjected, interestRun.then(() => { throw new Error('Other interest did not project'); }),
+        new Promise<never>((_resolve, reject) => { interestTimer = setTimeout(() => reject(new Error('Interest fixture timed out')), 5000); })]);
+      releaseOriginal();
+      const interestResults = await interestRun;
+      expect(interestResults.map((scan) => scan.status)).toEqual(['succeeded', 'succeeded']);
+      expect(interestResults.map((scan) => scan.attemptCount)).toEqual([1, 1]);
+      const feeds = await admin.query<{ interest_id: string; source_binding_id: string }>(
+        "SELECT interest_id::text, source_binding_id::text FROM feed_items WHERE tenant_id=$1 AND canonical_url='https://example.test/shared-hn-interests' ORDER BY interest_id", [tenant]);
+      expect(feeds.rows).toEqual(expect.arrayContaining([
+        { interest_id: interest, source_binding_id: hn.binding },
+        { interest_id: otherInterest, source_binding_id: hnOther.binding },
+      ]));
+      expect(feeds.rows).toHaveLength(2);
+    } finally {
+      if (interestTimer !== undefined) clearTimeout(interestTimer);
+      releaseOriginal();
+      if (interestRun) await interestRun.catch(() => undefined);
+      interestFetch.mockRestore(); interestProject.mockRestore();
+    }
   } finally {
     for (const client of clients) client.close();
     if (!shutdown) server.forceShutdown();

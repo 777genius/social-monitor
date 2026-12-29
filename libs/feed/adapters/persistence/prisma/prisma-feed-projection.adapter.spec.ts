@@ -36,6 +36,26 @@ type BaselineUpsertArgs = Parameters<
 >[0];
 
 describe("PrismaFeedProjectionAdapter", () => {
+  it("does not overwrite a third binding when the latest source belongs to another interest", async () => {
+    const prisma = new FakePrismaFeedClient(true);
+    const item = sourceItem({ title: "Synthetic", body: "Synthetic", authorHandle: "fixture",
+      publishedAt: firstObservedAt, ingestedAt: firstObservedAt, metadata: {} });
+    const ids = new SequenceIdGenerator(["feed-1", "sample-1", "feed-2", "sample-2"]);
+    await new PrismaFeedProjectionAdapter(prisma, ids).project({ ...projectionCommand(), sourceItems: [item] });
+    if (prisma.feedItemRecord === undefined) throw new Error("Fixture feed missing");
+    prisma.feedItemRecord = { ...prisma.feedItemRecord, sourceBindingId: "binding-third" };
+    const guarded: PrismaFeedClient = {
+      feedItem: prisma.feedItem,
+      feedSignalBaselineSample: prisma.feedSignalBaselineSample,
+      sourceItem: { findFirst: async () => ({ id: "source-coverage-item", sourceBindingId: "binding-other",
+        observedAt: reprojectedAt, lastObservedAt: reprojectedAt }) },
+      sourceBinding: { findFirst: async () => ({ interestId: "other-interest" }) },
+    };
+    await expect(new PrismaFeedProjectionAdapter(guarded, ids).project({ ...projectionCommand(), sourceItems: [item] }))
+      .rejects.toThrow("Feed projection owner is ambiguous across interests");
+    expect(prisma.feedItemRecord.sourceBindingId).toBe("binding-third");
+  });
+
   it.each([
     ["explicit update", true],
     ["upsert update fallback", false],

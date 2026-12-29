@@ -22,6 +22,10 @@ export type PrismaFeedClient = {
         readonly observedAt?: Date; readonly lastObservedAt: Date | null;
       } | null>;
   };
+  readonly sourceBinding?: {
+    findFirst(args: { readonly where: { readonly id: string; readonly tenantId: string;
+      readonly workspaceId: string } }): Promise<{ readonly interestId: string } | null>;
+  };
   readonly $executeRawUnsafe?: (query: string) => Promise<number>;
   readonly $queryRawUnsafe?: <Result>(
     query: string,
