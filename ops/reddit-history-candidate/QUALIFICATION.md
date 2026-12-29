@@ -148,3 +148,14 @@ privilege. The selected test passed with a separate non-superuser,
 non-CREATEROLE login and SCRAM on disposable PostgreSQL 17. This narrows the
 operator fixture to its intended test and does not substitute for the separate
 full PostgreSQL suite or for running the actual production operator.
+
+The rendered sandbox cleanup and prior-terminal validation now require both
+aggregate consistency and an attempt-scoped receipt verifier. Without that
+verifier they fail closed; the production route remains disabled. A disposable
+PostgreSQL integration connects the shell guard to the actual synthetic receipt
+created by the generated Prisma transaction. It rejects a different attempt,
+workspace or claimed count and accepts the same receipt after a separate
+same-scope writer and a rolled-back projection. The query bridge is fixture-only;
+the pinned native operator fixture still stubs that interface, as well as its
+watchdog/container checks. This does not provide a production receipt schema,
+production verifier, trusted registration, installation, or crash recovery.

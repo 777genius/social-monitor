@@ -55,11 +55,12 @@ test('partial terminal proof binds exact state and artifact bytes and refuses ta
   const hash = value => createHash('sha256').update(value).digest('hex');
   const artifactBytes = JSON.stringify(fixture());
   const stateBytes = `COMPLETED_PARTIAL mode=historical-reddit date=2026-12-19 artifact=${artifactDir.split('/').at(-1)} collector_exit=1 exit=0 before=1,1 after=2,2\n`;
-  const verify = () => spawnSync('bash', ['-c', 'source "$1"; source "$2"; reddit_best_effort_terminal_proof "$3" "$4" "$5" 2026-12-19', '_', 'ops/reddit-history-candidate/partial-artifact.sh', 'ops/reddit-history-candidate/terminal-proof.sh', state, proof, path]).status;
+  const verify = (receipt = true) => spawnSync('bash', ['-c', `${receipt ? 'reddit_receipt_verify() { [[ "$1 $2 $3 $4" == "00000000-0000-4000-8000-000000000001 2026-12-19 1 1" ]] && printf verified; }; ' : ''}source "$1"; source "$2"; reddit_best_effort_terminal_proof "$3" "$4" "$5" 2026-12-19`, '_', 'ops/reddit-history-candidate/partial-artifact.sh', 'ops/reddit-history-candidate/terminal-proof.sh', state, proof, path]).status;
   try {
     writeFileSync(path, artifactBytes); writeFileSync(state, stateBytes);
     writeFileSync(proof, `sha256=${hash(stateBytes)} artifact_sha256=${hash(artifactBytes)}\n`);
     assert.equal(verify(), 0);
+    assert.notEqual(verify(false), 0, 'missing receipt verifier must fail closed');
     writeFileSync(path, `${artifactBytes} `); assert.notEqual(verify(), 0);
     writeFileSync(path, artifactBytes); writeFileSync(state, stateBytes.replace('exit=0', 'exit=1'));
     assert.notEqual(verify(), 0);

@@ -5,8 +5,9 @@ import { defaultPostgresRuntimePoolConfig, PostgresRuntimePoolRegistry, runWithT
 import { guardPostgresPoolCommitAcknowledgements } from '../../libs/platform/persistence/src/postgres-runtime-pool-commit-ack';
 import { loadPrismaRuntimeClient } from '@social-monitor/platform-persistence/prisma-runtime-client';
 import { redditHistoricalAtomicProjection } from './reddit-historical-atomic-projection';
-import { installSyntheticRedditReceipt } from './reddit-historical-receipt-prisma.spec-support';
-import { readFileSync } from 'node:fs';
+import { installSyntheticRedditReceipt, verifySyntheticTerminalReceipt } from './reddit-historical-receipt-prisma.spec-support';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FixedClock, tenantId, workspaceId } from '@social-monitor/shared-kernel';
 import { SourceItem, createSourceBinding } from '@social-monitor/ingestion/domain';
@@ -188,6 +189,7 @@ sqlTest('runs atomic Reddit projection through the guarded Prisma runtime', asyn
   const receiptOwner = `test_reddit_receipt_${randomUUID().replaceAll('-', '')}`;
   const receiptAttempt = randomUUID();
   const writerPassword = randomBytes(24).toString('hex');
+  const receiptDirectory = mkdtempSync(join(tmpdir(), 'TEST-reddit-terminal-receipt-'));
   let roleCreated = false;
   let lease: Awaited<ReturnType<PostgresRuntimePoolRegistry['acquire']>> | undefined;
   try {
@@ -253,6 +255,23 @@ sqlTest('runs atomic Reddit projection through the guarded Prisma runtime', asyn
     expect(await prove(1, 1)).toBe(true);
     expect(await prove(2, 1)).toBe(false);
     expect(await prove(1, 1, randomUUID())).toBe(false);
+    const artifactDirectory = join(receiptDirectory, `collection-reddit-20261219-${receiptAttempt}`);
+    mkdirSync(artifactDirectory);
+    const artifact = join(artifactDirectory, 'reader-summary-clean-real-day-collection.2026-12-19.v1.json');
+    const report = readFileSync('ops/reddit-history-candidate/fixture-report.json', 'utf8');
+    writeFileSync(artifact, report);
+    const terminalProof = (workspace = scope.workspaceId) => verifySyntheticTerminalReceipt(artifact, url!, schema,
+      receiptOwner, { ...scope, workspaceId: workspace });
+    expect(terminalProof()).toBe(0);
+    expect(terminalProof(randomUUID() as typeof scope.workspaceId)).not.toBe(0);
+    const otherDirectory = join(receiptDirectory, `collection-reddit-20261219-${randomUUID()}`);
+    mkdirSync(otherDirectory);
+    const otherArtifact = join(otherDirectory, 'reader-summary-clean-real-day-collection.2026-12-19.v1.json');
+    writeFileSync(otherArtifact, report);
+    expect(verifySyntheticTerminalReceipt(otherArtifact, url!, schema, receiptOwner, scope)).not.toBe(0);
+    writeFileSync(artifact, report.replace('"projected":1', '"projected":2'));
+    expect(terminalProof()).not.toBe(0);
+    writeFileSync(artifact, report);
     const guarded = lease.client as unknown as { $transaction<T>(op: (tx: {
       $queryRawUnsafe<T>(sql: string): Promise<T> }) => Promise<T>): Promise<T> };
     const visibility = () => guarded.$transaction(tx => tx.$queryRawUnsafe<{ role: string; visible: bigint }[]>(
@@ -273,10 +292,12 @@ sqlTest('runs atomic Reddit projection through the guarded Prisma runtime', asyn
       provider_content_hash,metadata FROM source_items WHERE provider_item_id='reddit:prisma'`, [unrelatedId]);
     expect(await prove(1, 1)).toBe(true);
     expect(await prove(2, 1)).toBe(false);
+    expect(terminalProof()).toBe(0);
     await f.pool.query('DELETE FROM source_items WHERE id=$1', [unrelatedId]);
     externalId = 'reddit:conflict';
     await expect(collect()).rejects.toMatchObject({ code: 'P2002' });
     expect(await prove(1, 1)).toBe(true); // The failed transaction left no receipt event.
+    expect(terminalProof()).toBe(0);
     expect((await f.pool.query('SELECT provider_item_id FROM source_items')).rows).toEqual([{ provider_item_id: 'reddit:prisma' }]);
     expect((await f.pool.query('SELECT count(*)::int AS n FROM feed_items')).rows[0].n).toBe(1);
   } finally {
@@ -287,7 +308,7 @@ sqlTest('runs atomic Reddit projection through the guarded Prisma runtime', asyn
         await f.pool.query(`DROP OWNED BY "${receiptOwner}" CASCADE; DROP ROLE "${receiptOwner}"`);
       }
     }
-    finally { await f.close(); }
+    finally { await f.close(); rmSync(receiptDirectory, { recursive: true, force: true }); }
   }
 }, 20_000);
 

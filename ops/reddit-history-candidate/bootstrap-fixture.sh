@@ -47,6 +47,8 @@ test "$rc" = 1
 path="/var/data/social-monitor/artifacts/$artifact/reader-summary-clean-real-day-collection.2026-12-19.v1.json"
 source ops/reddit-history-candidate/partial-artifact.sh
 source ops/reddit-history-candidate/terminal-proof.sh
+# Synthetic interface stub only; production has no qualified verifier yet.
+reddit_receipt_verify() { [[ "$1 $2 $3 $4" == '00000000-0000-4000-8000-000000000001 2026-12-19 1 1' ]] && printf verified; }
 reddit_best_effort_artifact "$path" 2026-12-19
 printf 'COMPLETED_PARTIAL mode=historical-reddit date=2026-12-19 artifact=%s collector_exit=1 exit=0 before=1,1 after=2,2\n' "$artifact" > /tmp/state
 printf 'sha256=%s artifact_sha256=%s\n' "$(sha256sum /tmp/state | cut -d' ' -f1)" "$(sha256sum "$path" | cut -d' ' -f1)" > /tmp/proof

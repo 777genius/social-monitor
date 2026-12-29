@@ -42,16 +42,18 @@ m.OUTPUT=pathlib.Path(sys.argv[1])/'rendered'; m.main()`;
   assert.ok(start >= 0 && end > start);
   const harness = `stat() { if [[ "$2" == '%u:%g:%a' ]]; then printf '0:0:755'; else printf '0:0:644:1'; fi; }; ` +
     `source "$1"; source "$2"; ${loader}\n${router.slice(start, end)}\n` +
+    'reddit_receipt_verify() { [[ "$RECEIPT_OK" == yes && "$1 $2 $3 $4" == "00000000-0000-4000-8000-000000000001 2026-12-19 1 1" ]] && printf verified; }; ' +
     'artifact_path() { printf "%s\\n" "$FIXTURE_ARTIFACT"; }; posts_preclaim_refuse() { exit 75; }; ' +
     'history_role_closed() { [[ "$ROLE_OK" == yes ]]; }; remove_container() { :; }; stop_watchdog() { :; }; sync() { :; }; ' +
     'state="$FIXTURE_ROOT"; mode=historical-reddit; day="$TARGET_DAY"; source "$3"';
-  const check = (day = '2026-12-20', role = 'yes') => spawnSync('bash', ['-c', harness, '_',
+  const check = (day = '2026-12-20', role = 'yes', receipt = 'yes') => spawnSync('bash', ['-c', harness, '_',
     join(candidate, 'social-monitor-posts-provider-policy.sh'), join(candidate, 'social-monitor-posts-historical-scope.sh'), preclaimPath],
-  { env: { ...process.env, FIXTURE_ROOT: root, FIXTURE_ARTIFACT: artifact, TARGET_DAY: day, ROLE_OK: role } }).status;
+  { env: { ...process.env, FIXTURE_ROOT: root, FIXTURE_ARTIFACT: artifact, TARGET_DAY: day, ROLE_OK: role, RECEIPT_OK: receipt } }).status;
   try {
     writeState('2,2'); assert.equal(check(), 0);
     assert.equal(check('2026-12-19'), 75);
     assert.equal(check('2026-12-20', 'no'), 75);
+    assert.equal(check('2026-12-20', 'yes', 'no'), 75);
     const helper = join(helperDir, 'terminal-proof.sh'), original = readFileSync(helper);
     writeFileSync(helper, Buffer.concat([original, Buffer.from('\n# altered\n')]));
     assert.equal(check(), 75);

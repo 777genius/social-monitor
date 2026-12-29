@@ -89,7 +89,8 @@ def prepare_reddit_cleanup(router):
     cleanup = replace_exact(cleanup, old, new, 6)
     anchor = '  if [[ $mode == current-slot ]]; then\n    # A collection crossing a UTC slot, day or credential cutoff needs review.\n'
     guard = '''  if [[ $mode == historical-reddit && $artifact_partial -eq 0 ]]; then
-    reddit_candidate_load_helpers && reddit_best_effort_counts_proof "$path" "$day" "$before" "$after" || artifact_partial=1
+    reddit_candidate_load_helpers && reddit_best_effort_counts_proof "$path" "$day" "$before" "$after" &&
+      reddit_best_effort_scoped_proof "$path" "$day" || artifact_partial=1
   fi
 '''
     cleanup = replace_exact(cleanup, anchor, guard + anchor)
