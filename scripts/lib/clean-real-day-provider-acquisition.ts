@@ -17,6 +17,8 @@ import { SocialResearchSourceQueryPlannerAdapter } from "@social-monitor/ingesti
 import { ExecuteScanUseCase } from "@social-monitor/ingestion/features/execute-scan/execute-scan.use-case";
 import {
   NOOP_SOURCE_CANDIDATE_MEMORY,
+  noopConversationProjection,
+  noopSourceEngagementProjection,
   noopSourceItemEnrichment,
   type SourceQuery,
   type SourceRuntimeConfig,
@@ -408,12 +410,12 @@ export const buildLiveRuntime = (params: {
     clock,
     undefined,
     missingOnly ? noopSourceItemEnrichment : new ArticleContentSourceItemEnrichmentAdapter(new HttpReadabilityArticleContentExtractor()),
-    new ConversationUnitProjectionAdapter(
+    missingOnly ? noopConversationProjection : new ConversationUnitProjectionAdapter(
       new PrismaConversationUnitRepository(params.connection, ids),
       ids,
     ),
     missingOnly ? NOOP_SOURCE_CANDIDATE_MEMORY : new PrismaSourceCandidateMemoryRepository(params.connection, ids),
-    new PrismaSourceEngagementProjectionAdapter(params.connection, ids),
+    missingOnly ? noopSourceEngagementProjection : new PrismaSourceEngagementProjectionAdapter(params.connection, ids),
   );
   return { executeScan, scanExecution, ...(missingOnlyFetcher === undefined ? {} : { missingOnlyFetcher }) };
 };

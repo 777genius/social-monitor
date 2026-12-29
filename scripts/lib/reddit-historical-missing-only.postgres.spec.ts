@@ -11,6 +11,7 @@ import { RedditHistoricalMissingOnlyFetcher, readExistingRedditIdentities } from
 import { xInsertOnlyFeedTransaction } from './x-historical-missing-only';
 import { writeCollectionArtifactAtomically } from './reader-summary-clean-real-day-collection-artifact';
 import { readerSummaryProductionHistoryScope } from './reader-summary-daily-maintenance-scope';
+import { buildLiveRuntime } from './clean-real-day-provider-acquisition';
 import type { CleanRealDayCollectionReport } from './clean-real-day-collection-report';
 
 const url = process.env.INGESTION_CAPTURE_TEST_DATABASE_URL;
@@ -18,6 +19,35 @@ const sqlTest = url === undefined ? it.skip : it;
 const scope = { tenantId: tenantId('00000000-0000-7000-8000-000000006101'), workspaceId: workspaceId('00000000-0000-7000-8000-000000006102'),
   interestId: '30000000-0000-4000-8000-000000000003', sourceBindingId: '40000000-0000-4000-8000-000000000004', providerKey: 'reddit' };
 const observed = new Date('2026-12-19T12:00:00Z');
+
+sqlTest('historical Reddit recovery does not purge other sources engagement history', async () => {
+  const f = await capturePostgresFixture(url!, randomUUID().replaceAll('-', ''));
+  try {
+    await f.pool.query('CREATE TABLE engagement_observations (tenant_id uuid, workspace_id uuid, provider_key text, observed_at timestamptz)');
+    await f.pool.query('CREATE TABLE engagement_rollups (tenant_id uuid, workspace_id uuid, provider_key text, day timestamptz)');
+    await f.pool.query("INSERT INTO engagement_observations VALUES ($1,$2,'reddit','2026-10-01'),($1,$2,'rss','2026-10-01')", [scope.tenantId, scope.workspaceId]);
+    await f.pool.query("INSERT INTO engagement_rollups VALUES ($1,$2,'reddit','2024-01-01'),($1,$2,'rss','2024-01-01')", [scope.tenantId, scope.workspaceId]);
+    const transaction = async (operation: (tx: unknown) => Promise<unknown>) => operation({
+      sourceItemEngagementObservation: { deleteMany: async ({ where }: { where: { tenantId: string; workspaceId: string; observedAt: { lt: Date } } }) =>
+        ({ count: (await f.pool.query('DELETE FROM engagement_observations WHERE tenant_id=$1 AND workspace_id=$2 AND observed_at<$3', [where.tenantId, where.workspaceId, where.observedAt.lt])).rowCount }) },
+      sourceItemEngagementDailyRollup: { deleteMany: async ({ where }: { where: { tenantId: string; workspaceId: string; day: { lt: Date } } }) =>
+        ({ count: (await f.pool.query('DELETE FROM engagement_rollups WHERE tenant_id=$1 AND workspace_id=$2 AND day<$3', [where.tenantId, where.workspaceId, where.day.lt])).rowCount }) },
+    });
+    const scanExecution = { scanCursors: { findBySourceBinding: jest.fn(), save: jest.fn() },
+      reporter: { reportSucceeded: jest.fn(), reportFailed: jest.fn() },
+      scanJobIdForAttempt: () => 'scan', correlationId: 'fixture', causationId: 'fixture' };
+    const projectionFor = (historical: boolean) => (buildLiveRuntime({ connection: { $transaction: transaction } as never,
+      targets: [], includeGitHub: false, scanExecution, ...(historical ? { redditHistoricalBestEffort: true } : {})
+    }).executeScan as unknown as { sourceEngagementProjection: { project(command: unknown): Promise<unknown> } }).sourceEngagementProjection;
+    const command = { ...scope, scanJobId: 'scan', observedAt: new Date('2026-12-29T00:00:00Z'), samples: [] };
+    await projectionFor(true).project(command);
+    expect((await f.pool.query('SELECT count(*)::int AS n FROM engagement_observations')).rows[0].n).toBe(2);
+    expect((await f.pool.query('SELECT count(*)::int AS n FROM engagement_rollups')).rows[0].n).toBe(2);
+    await projectionFor(false).project(command); // Control: the ordinary live adapter performs retention.
+    expect((await f.pool.query('SELECT count(*)::int AS n FROM engagement_observations')).rows[0].n).toBe(0);
+    expect((await f.pool.query('SELECT count(*)::int AS n FROM engagement_rollups')).rows[0].n).toBe(0);
+  } finally { await f.close(); }
+});
 
 sqlTest('preserves an existing source with missing feed and refuses mismatched source races', async () => {
   const f = await capturePostgresFixture(url!, randomUUID().replaceAll('-', ''));
