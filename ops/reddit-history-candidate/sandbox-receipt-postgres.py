@@ -16,7 +16,7 @@ try:
     db = 'test_reddit_receipt_' + uuid.uuid4().hex
     run([pg/'createdb', '-h', root, '-p', port, db])
     psql = [pg/'psql', '-X', '-v', 'ON_ERROR_STOP=1', '-h', root, '-p', port, '-d', db]
-    for filename in ('sandbox-receipt.sql', 'sandbox-receipt-test.sql'):
+    for filename in ('sandbox-receipt.sql', 'sandbox-receipt-test.sql', 'sandbox-current-guard.sql'):
         run(psql + ['-f', repo/'ops/reddit-history-candidate'/filename])
     print('Synthetic receipt attribution tests passed on isolated PostgreSQL 17')
 finally:
