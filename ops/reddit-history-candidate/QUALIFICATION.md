@@ -113,3 +113,19 @@ In the 09:00 UTC hour, the account-event aggregate recorded nine successful
 passes with zero fetched items and one failed authentication pass; this is not
 proof that any other historical date is unavailable.
 The installed GitHub archive manifest has no December 8–10 or 19–26 partition.
+
+A separate sandbox-only receipt experiment records source/feed row IDs and a
+transaction ID in a protected table from insert triggers keyed by the synthetic
+writer's session-role OID. Its verifier requires one transaction, exact claimed
+counts, matching persisted Reddit scope and a nonempty receipt. On an isolated
+PostgreSQL 17 cluster, tests reject unrelated writes (including same-scope
+Reddit writes), rolled-back transactions, out-of-scope writes, writer access to
+the receipt table, modified source rows and multiple transactions. Removing the
+source trigger causes the negative-control test to fail. This is only a fixture:
+it has no production table or RLS, real collector, host admission or terminal
+integration. Installing triggers would require a reviewed migration, privileges,
+role-membership and OID-reuse analysis, performance/locking evaluation,
+protected attempt registration, artifact binding, crash recovery and rollback.
+An empty receipt remains ambiguous and is not accepted. The native route still
+refuses historical Reddit. A PostgreSQL 18 container check is configured in the
+branch fixture workflow; it is not evidence until its exact-head job passes.
