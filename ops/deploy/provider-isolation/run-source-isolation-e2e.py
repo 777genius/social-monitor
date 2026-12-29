@@ -125,6 +125,7 @@ def main(termination):
         run(sql + ['-c', 'DROP TABLE source_scan_admissions,source_scan_role_scopes,source_observation_inbox,source_observation_batches,source_observation_projections; '
                    'CREATE ROLE social_monitor_public_schema_owner NOLOGIN; '
                    'CREATE ROLE social_monitor_tenant_system_runtime NOLOGIN; '
+                   'CREATE ROLE social_monitor_reader_summary_publication_owner NOLOGIN; '
                    'GRANT USAGE,CREATE ON SCHEMA public TO social_monitor_public_schema_owner; '
                    'ALTER TABLE scan_leases OWNER TO social_monitor_public_schema_owner;'], stdout=subprocess.DEVNULL)
         migration = (REPO / 'prisma/migrations/20260723153000_tenant_row_level_security/migration.sql').read_text()

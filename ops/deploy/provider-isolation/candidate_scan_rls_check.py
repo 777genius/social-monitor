@@ -48,6 +48,7 @@ def check_candidate_scan_rls(case):
             # must not rely on a role leaked by a preceding test.
             cur.execute('CREATE ROLE social_monitor_tenant_system_runtime NOLOGIN')
             cur.execute('CREATE ROLE social_monitor_public_schema_owner NOLOGIN')
+            cur.execute('CREATE ROLE social_monitor_reader_summary_publication_owner NOLOGIN')
             cur.execute('GRANT USAGE,CREATE ON SCHEMA public TO social_monitor_public_schema_owner')
             cur.execute('ALTER TABLE scan_leases OWNER TO social_monitor_public_schema_owner')
             tenant_sql = (repo / 'prisma/migrations/20260723153000_tenant_row_level_security/migration.sql').read_text()
@@ -325,7 +326,7 @@ def _seed(cur):
         cur.execute(f'CREATE ROLE {role} LOGIN NOINHERIT NOBYPASSRLS')
         cur.execute(f'GRANT USAGE ON SCHEMA public TO {role}; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO {role}')
         cur.execute(f'REVOKE ALL ON source_scan_role_scopes FROM {role}')
-        cur.execute(f'GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid,text),public.source_active_admission_matches(uuid,uuid,uuid,uuid),public.source_active_job_admission_matches(uuid,uuid,uuid) TO {role}')
+        cur.execute(f'GRANT EXECUTE ON FUNCTION public.source_scan_scope_matches(uuid,uuid,uuid,text),public.source_active_admission_matches(uuid,uuid,uuid,uuid),public.source_active_job_admission_matches(uuid,uuid,uuid),public.source_scan_job_policy_matches(uuid,uuid,uuid,uuid) TO {role}')
         cur.execute("INSERT INTO source_scan_role_scopes(role_oid,role_name,tenant_id,workspace_id,source_binding_id,provider_key) SELECT oid::bigint,rolname,%s,%s,%s,'fake-source' FROM pg_roles WHERE rolname=%s", (TENANT, WORKSPACE, binding, role))
         cur.execute('UPDATE source_scan_role_scopes SET active=true WHERE role_name=%s', (role,))
         cur.execute("INSERT INTO source_scan_admissions(id,tenant_id,workspace_id,source_binding_id,provider_key,scan_job_id,acquired_at) VALUES (%s,%s,%s,%s,'fake-source',%s,now())", (admission, TENANT, WORKSPACE, binding, job))

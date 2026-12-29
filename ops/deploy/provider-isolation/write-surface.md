@@ -61,10 +61,15 @@ and joins historical jobs and attempts after their admissions have ended. The
 recovery connection principal comes from its configured database URL; it must
 not be assumed to be the publication owner. Test both principals and their
 cross-tenant boundaries against the ordered migration chain before any cutover.
-The full PostgreSQL 18 weekly-publication gate now reaches the real publication
-function and fails with permission denied on `scan_policies`; granting inserts
-to the test seeder does not resolve the publication reader's missing authority.
-This is a production-compatibility blocker, not an expected fixture failure.
+The full PostgreSQL 18 weekly-publication gate reached the real publication
+function and failed with permission denied on `scan_policies`. The uninstalled
+candidate now permits the existing publication owner to read historical jobs
+only in its explicitly set tenant/workspace, without granting it policy-table
+access. A private PostgreSQL test checks cross-workspace denial, no publication
+writes, retained worker policy locks, and independent-source progress. The real
+weekly publication function, its other recovery principals and their complete
+privilege boundaries still require the ordered-migration CI gate. Source roles
+also need the new invoker policy-lock function in their eventual grant audit.
 
 The restrictive source policy applies to all roles, so adding a permissive
 scheduler or reader policy alone cannot restore these operations. Separate

@@ -181,6 +181,10 @@ class PostgresFencePrototype(unittest.TestCase):
         from observation_api_check import check
         check(self)
 
+    def test_publication_reader_is_workspace_scoped(self):
+        from publication_reader_sql_check import check_publication_reader
+        check_publication_reader(self)
+
     def test_per_attempt_cursor_fence(self):
         from attempt_fence_experiment_checks import check_attempt_fence
         check_attempt_fence(self)
