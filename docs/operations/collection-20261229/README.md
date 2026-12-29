@@ -1,0 +1,25 @@
+# Offline collector pin-cascade experiment
+
+These files are an offline experiment against privately captured, hash-pinned
+host preimages. They do not install anything and their output is explicitly
+unqualified. Run the regression checks with a private directory containing the
+exact captured preimages and the patched policy:
+
+```sh
+python3 -B docs/operations/collection-20261229/test-unknown-execution-policy.py PREIMAGE_DIR/policy.before
+python3 -B docs/operations/collection-20261229/test-pin-cascade.py PREIMAGE_DIR
+```
+
+The policy regression rejects an unknown execution state in the current-slot
+artifact paths while retaining the existing handling of known provider outages.
+The cascade generator computes dependent hashes only; metadata supplied on its
+command line is not verified and is not release authorization.
+
+Production use requires a separately reviewed release procedure. At minimum it
+must establish exact source and complete CI provenance, immutable image identity
+and compatibility, host identity and current file custody, quiescence and the
+native coordination lock, durable backups and a fail-closed interrupted-update
+recovery, atomic installation, and verified rollback. It must also preserve
+historical receipt validation and safely handle all active and uncertain
+attempts. None of those properties follows from these offline tests. The
+existing cohort release lane does not update the posts-only collector.
