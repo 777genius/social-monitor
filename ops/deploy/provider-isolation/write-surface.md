@@ -114,7 +114,9 @@ COMMITTED and REPEATABLE READ while another source progresses. The full-schema
 E2E now also checks that an in-flight staged insert blocks revocation before a
 second source stages; it has not yet run on this revision. A minimal PostgreSQL
 17 test checks seal and revocation in both orders while another source seals;
-the batch trigger allows sealing only in READ COMMITTED. Full-schema CI and
+the full-schema E2E also exercises a sealer, a waiting insert and a waiting
+revocation together, and remains pending. The batch trigger allows sealing only
+in READ COMMITTED. Full-schema CI and
 broader lock-order review remain necessary. Reusing a source login across
 attempts also remains unsafe. A separate disposable SQL API experiment takes the admission
 lock before batch operations and denies direct source DML; its tests cover
