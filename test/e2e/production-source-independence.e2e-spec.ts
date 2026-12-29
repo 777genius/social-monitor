@@ -70,7 +70,7 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
   jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected fixture network'));
   jest.spyOn(HttpReadabilityArticleContentExtractor.prototype, 'extract').mockRejectedValue(new Error('No fixture article HTTP'));
   const now = new Date(), day = now.toISOString().slice(0, 10);
-  jest.spyOn(HackerNewsSourceProvider.prototype, 'scan').mockResolvedValue({ items: [{ externalId: 'synthetic-hn',
+  const hnSpy = jest.spyOn(HackerNewsSourceProvider.prototype, 'scan').mockResolvedValue({ items: [{ externalId: 'synthetic-hn',
     canonicalUrl: 'https://example.test/synthetic-hn', title: 'Synthetic', body: 'Synthetic', publishedAt: now }],
     nextCursor: 'synthetic-hn-next', warnings: [] });
   const connection = await PrismaIngestionWorkerConnection.createForProcess(url!, 'daily-runner');
@@ -188,7 +188,7 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
     const lateRun = executeCleanRealDayProviderAcquisition({ targets: [deadlineTarget], connection,
       durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader, requestedUtcDay: day,
       targetWindowEndedAt: end, runStartedAt: new Date(), waitForXReadiness: false, sourceFetchDeadlineMs: 100 });
-    await lateStarted;
+    await Promise.race([lateStarted, lateRun.then(() => { throw new Error('Reddit fetch did not start'); })]);
     const lateResult = await lateRun;
     expect(lateResult[0]).toMatchObject({ status: 'failed', attemptCount: 1,
       observability: { failureKind: 'unavailable' } });
@@ -200,6 +200,37 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
       "SELECT EXISTS(SELECT 1 FROM source_items WHERE source_binding_id=$1 AND provider_item_id='synthetic-too-late') AS source, "
       + "EXISTS(SELECT 1 FROM cursor_checkpoints WHERE source_binding_id=$1 AND cursor_payload->>'cursor'='must-not-commit') AS cursor", [reddit.binding]);
     expect(afterDeadline.rows[0]).toEqual({ source: false, cursor: false });
+
+    hnSpy.mockRestore();
+    let releaseHn!: (value: Response) => void;
+    let markHnStarted!: () => void;
+    let hnSignal: AbortSignal | undefined;
+    const hnStarted = new Promise<void>((resolve) => { markHnStarted = resolve; });
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const address = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (!address.startsWith('https://hn.algolia.com/api/v1/search_by_date?')) throw new Error('Unexpected fixture HTTP');
+      hnSignal = init?.signal ?? undefined;
+      markHnStarted();
+      return new Promise<Response>((resolve, reject) => {
+        releaseHn = resolve;
+        hnSignal?.addEventListener('abort', () => reject(new Error('Synthetic cancellation')), { once: true });
+      });
+    });
+    const hnRun = executeCleanRealDayProviderAcquisition({ targets: [target(hn)], connection,
+      durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader, requestedUtcDay: day,
+      targetWindowEndedAt: end, runStartedAt: new Date(), waitForXReadiness: false, sourceFetchDeadlineMs: 100 });
+    await Promise.race([hnStarted, hnRun.then(() => { throw new Error('HN fetch did not start'); })]);
+    const hnResult = await hnRun;
+    expect(hnResult[0]).toMatchObject({ status: 'failed', attemptCount: 1,
+      observability: { failureKind: 'unavailable' } });
+    expect(hnSignal?.aborted).toBe(true);
+    releaseHn(new Response(JSON.stringify({ hits: [{ objectID: '99999999', title: 'Synthetic',
+      created_at_i: Math.floor(now.getTime() / 1000) }] }), { status: 200 }));
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    const afterHnDeadline = await admin.query<{ source: boolean; cursor: boolean }>(
+      "SELECT EXISTS(SELECT 1 FROM source_items WHERE source_binding_id=$1 AND provider_item_id='hacker-news:99999999') AS source, "
+      + "EXISTS(SELECT 1 FROM cursor_checkpoints WHERE source_binding_id=$1 AND cursor_payload->>'cursor'='must-not-commit') AS cursor", [hn.binding]);
+    expect(afterHnDeadline.rows[0]).toEqual({ source: false, cursor: false });
   } finally {
     for (const client of clients) client.close();
     if (!shutdown) server.forceShutdown();
@@ -210,7 +241,7 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
     if (old.timeout === undefined) delete process.env.X_COLLECTOR_GRPC_TIMEOUT_MS; else process.env.X_COLLECTOR_GRPC_TIMEOUT_MS = old.timeout;
     jest.restoreAllMocks();
   }
-}, 20_000);
+}, 40_000);
 
 function redditTargetForDeadline(
   source: { binding: string; policy: string }, original: CleanRealDaySourceBindingTarget,

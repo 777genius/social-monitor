@@ -41,12 +41,13 @@ export function awaitBeforeDeadline<T>(request: Promise<T>, deadline: AbortSigna
   });
 }
 
-export async function runBeforeDeadline<T>(start: () => Promise<T>, deadline?: AbortSignal): Promise<T> {
+export async function runBeforeDeadline<T>(start: () => Promise<T>, deadline?: AbortSignal,
+  drainOnAbort = false): Promise<T> {
   if (deadline?.aborted) {
     throw new Error('Hacker News historical scan incomplete: duration budget exhausted');
   }
   const result = start();
-  const value = deadline === undefined ? await result : await awaitBeforeDeadline(result, deadline);
+  const value = deadline === undefined || drainOnAbort ? await result : await awaitBeforeDeadline(result, deadline);
   if (deadline?.aborted) {
     throw new Error('Hacker News historical scan incomplete: duration budget exhausted');
   }

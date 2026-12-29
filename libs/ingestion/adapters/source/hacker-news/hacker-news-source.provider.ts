@@ -110,6 +110,7 @@ export class HackerNewsSourceProvider implements SourceProviderPort {
     plan: SourceProviderScanPlan,
     context: SourceProviderScanContext,
   ): Promise<SourceProviderScanResult> {
+    context.signal?.throwIfAborted();
     const scanPasses = readScanPasses(context.config);
     const maxItemAgeHours = readOptionalPositiveInteger(
       context.config?.maxItemAgeHours,
@@ -148,6 +149,7 @@ export class HackerNewsSourceProvider implements SourceProviderPort {
         fallbackMaxCommentsPerPost: maxCommentsPerPost,
         fallbackCommentDepth: commentDepth,
         targetWindow,
+        signal: context.signal,
       });
     }
 
@@ -157,8 +159,11 @@ export class HackerNewsSourceProvider implements SourceProviderPort {
     if (historical && plan.query.mode === "listing") {
       throw new Error("Hacker News historical listing incomplete: historical ranking unavailable");
     }
-    const deadlineScope = historical ? createHistoricalDeadline(searchOptions?.deadline) : undefined;
-    const deadline = deadlineScope?.signal;
+    const parentDeadline = searchOptions?.deadline === undefined ? context.signal :
+      context.signal === undefined ? searchOptions.deadline : AbortSignal.any([searchOptions.deadline, context.signal]);
+    const deadlineScope = historical ? createHistoricalDeadline(parentDeadline) : undefined;
+    const deadline = deadlineScope?.signal ?? parentDeadline;
+    const drainOnAbort = !historical && context.signal !== undefined;
     try {
       const stories =
         plan.query.mode === "listing"
@@ -167,12 +172,12 @@ export class HackerNewsSourceProvider implements SourceProviderPort {
               plan.maxItems,
               undefined,
               deadline,
-            ), deadline)
+            ), deadline, drainOnAbort)
           : await runBeforeDeadline(() => this.client.searchStories(
               plan.query.query,
               plan.maxItems,
               deadline === undefined ? searchOptions : { ...searchOptions, deadline },
-            ), deadline);
+            ), deadline, drainOnAbort);
       const cursorTime = decodeTimeCursor(plan.cursor);
       const sourceKey =
         plan.query.mode === "listing" ? plan.query.query : "search";
@@ -189,7 +194,8 @@ export class HackerNewsSourceProvider implements SourceProviderPort {
         commentDepth,
         targetWindow,
         deadline,
-      }), deadline);
+        drainOnAbort,
+      }), deadline, drainOnAbort);
       const items = normalized.items.filter(
         (item) =>
           cursorTime === undefined || item.publishedAt.getTime() > cursorTime,
@@ -203,6 +209,7 @@ export class HackerNewsSourceProvider implements SourceProviderPort {
         filteredItems.map((item) => item.externalId),
       );
 
+      context.signal?.throwIfAborted();
       if (deadline?.aborted) {
         throw new Error('Hacker News historical scan incomplete: duration budget exhausted');
       }

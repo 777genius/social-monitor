@@ -215,7 +215,14 @@ export class HttpHackerNewsClient implements HackerNewsClientPort {
     const validIds = storyIds.filter((id): id is number => Number.isInteger(id));
     const ids = validIds.slice(0, normalizeLimit(limit));
     if (validIds.length > ids.length || validIds.length < storyIds.length) onIncomplete?.();
-    const stories = await Promise.all(ids.map((id) => this.getStory(id, deadline)));
+    const results = await Promise.allSettled(ids.map((id) => Promise.resolve().then(() => {
+      deadline?.throwIfAborted();
+      return this.getStory(id, deadline);
+    })));
+    deadline?.throwIfAborted();
+    const failed = results.find((result) => result.status === 'rejected');
+    if (failed?.status === 'rejected') throw failed.reason;
+    const stories = results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
     if (stories.some((story) => story === null)) onIncomplete?.();
     return stories.filter((story): story is HackerNewsStory => story !== null);
   }
