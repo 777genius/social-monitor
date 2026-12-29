@@ -79,6 +79,23 @@ def reddit_helper_loader():
 '''
 
 
+def prepare_reddit_cleanup(router):
+    """Render cleanup behavior for fixtures; the mode entry remains disabled."""
+    start = router.index('cleanup() {\n')
+    end = router.index('\ntrap cleanup EXIT', start)
+    cleanup = router[start:end]
+    old = '( $mode == historical-hn-rss || $mode == historical-reddit-x || $mode == historical-x-late )'
+    new = '( $mode == historical-hn-rss || $mode == historical-reddit-x || $mode == historical-x-late || $mode == historical-reddit )'
+    cleanup = replace_exact(cleanup, old, new, 6)
+    anchor = '  if [[ $mode == current-slot ]]; then\n    # A collection crossing a UTC slot, day or credential cutoff needs review.\n'
+    guard = '''  if [[ $mode == historical-reddit && $artifact_partial -eq 0 ]]; then
+    reddit_candidate_load_helpers && reddit_best_effort_counts_proof "$path" "$day" "$before" "$after" || artifact_partial=1
+  fi
+'''
+    cleanup = replace_exact(cleanup, anchor, guard + anchor)
+    return router[:start] + cleanup + router[end:]
+
+
 def main():
     original = {}
     for name, pin in PINS.items():
@@ -94,6 +111,7 @@ def main():
         '  historical-reddit) echo "SANDBOX_CANDIDATE_NOT_QUALIFIED" >&2; exit 78 ;;\n  historical-hn-rss)\n')
     router = replace_exact(router, 'provider_policy=/usr/local/sbin/social-monitor-posts-provider-policy.sh\n',
         reddit_helper_loader() + 'provider_policy=/usr/local/sbin/social-monitor-posts-provider-policy.sh\n')
+    router = prepare_reddit_cleanup(router)
     policy = replace_exact(protect_unknown_current_execution(original['social-monitor-posts-provider-policy.sh']),
         '  if [[ $artifact_mode == historical-x-late ]]; then\n',
         '  if [[ $artifact_mode == historical-reddit ]]; then\n'

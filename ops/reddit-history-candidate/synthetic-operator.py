@@ -119,14 +119,18 @@ def main():
         else: raise RuntimeError('synthetic concurrent session did not open')
         # The fixture models production CLI's exit 1 for a partial report; this
         # is deliberately not evidence that the production entrypoint ran.
-        source = ROUTER.read_text(); start = source.index('cleanup() {\n'); end = source.index('\ntrap cleanup EXIT', start)
-        cleanup = source[start:end]
-        old = '( $mode == historical-hn-rss || $mode == historical-reddit-x || $mode == historical-x-late )'
-        if cleanup.count(old) != 6: raise RuntimeError('native cleanup anchors changed')
-        cleanup = cleanup.replace(old, '( $mode == historical-hn-rss || $mode == historical-reddit-x || $mode == historical-x-late || $mode == historical-reddit )')
+        source = ROUTER.read_text()
+        renderer_path = '/app/ops/reddit-history-candidate/render-preclaim-candidate.py'
+        renderer_spec = importlib.util.spec_from_file_location('fixture_renderer', renderer_path)
+        renderer = importlib.util.module_from_spec(renderer_spec); renderer_spec.loader.exec_module(renderer)
+        candidate = renderer.prepare_reddit_cleanup(source)
+        start = candidate.index('cleanup() {\n'); end = candidate.index('\ntrap cleanup EXIT', start)
+        cleanup = candidate[start:end]
         close_sql = fence.mutation_sql('fixture_reddit', oid, "NOLOGIN VALID UNTIL '2000-01-01'", terminate=True)
         script = r'''set -euo pipefail
 source /app/ops/reddit-history-candidate/partial-artifact.sh
+source /app/ops/reddit-history-candidate/terminal-proof.sh
+reddit_candidate_load_helpers() { :; }
 mode=historical-reddit; day=2026-12-19; artifact="$FIXTURE_ARTIFACT"; record="$FIXTURE_RECORD"
 name=synthetic-collector; watchdog_unit=synthetic-watchdog; collector_rc=1; collector_quiesced=1; before=0,0; slot_field=
 artifact_path() { printf '%s\n' "$FIXTURE_PATH"; }

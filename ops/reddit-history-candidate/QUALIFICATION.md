@@ -19,6 +19,13 @@ missing, changed, symlinked and incorrectly permissioned helpers, and exercise
 the full prior loop with the generated loader. Ownership/mode results are stubs
 in the local test; real host custody and role/container closure remain unproved.
 The generated router still refuses to start historical Reddit collection.
+Its sandbox cleanup now supports a Reddit partial terminal only after validating
+the artifact, count deltas and pinned helpers; inconsistent counts or an
+unclosed role leave a failed/unresolved state without a completion proof. A
+fixture runs the captured cleanup with synthetic role, container, database and
+watchdog stubs and checks the missing-guard negative control. Aggregate counts
+do not attribute writes, and the real closure, crash path and operator remain
+unqualified.
 
 The sandbox overlay previously omitted the atomic projection and other changed
 runtime modules. It now includes all 23 changed ingestion/collection runtime
@@ -27,7 +34,7 @@ contract test checks those paths. This does not establish the base image's
 source identity or prove the resulting image's behavior. Older image evidence
 is invalid for this overlay; a clean rebuild and source-to-image proof remain
 required before any production qualification.
-The synthetic image builder copies only its five named operator-fixture files,
+The synthetic image builder copies only its six named operator-fixture files,
 excluding local evidence and other untracked files. Its Linux runner now checks
 the image hashes of all 23 changed collection runtime sources before starting
 the fixture. The local build-context probe used a stub Docker command; it did
@@ -36,6 +43,9 @@ The branch-scoped `Reddit history synthetic image` workflow builds this
 fixture from the selected commit and checks the 23 source hashes in the image.
 It does not execute the native operator, use production credentials, establish
 a trusted base image or authorize a production release.
+The synthetic PostgreSQL operator now runs the same rendered cleanup function
+as the candidate rather than independently reconstructing it. Its loader,
+watchdog and container checks remain stubs; it is not the production operator.
 
 For Reddit, the candidate limits target dates to closed UTC days 2026-12-19 through 2026-12-26 and reports `BEST_EFFORT_PARTIAL`. Search/listing API bounds do not establish complete historical coverage. It suppresses identities already present in the scoped feed and may reuse an unchanged source to restore a missing feed projection. Reuse requires the same binding, canonical URL and publication timestamp; any mismatch fails closed. New source and feed writes are insert-only. It disables the live cursor, enrichment and comment fetch, and fails on ambiguous scope, duplicate identities, unexpected conversation units or a conflicting feed insert. These are local implementation changes, not an installed release.
 

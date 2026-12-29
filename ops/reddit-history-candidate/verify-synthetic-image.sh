@@ -30,6 +30,7 @@ for path in \
   scripts/lib/reader-summary-clean-real-day-collection-artifact.ts \
   scripts/run-reader-summary-clean-real-day-collection.ts \
   ops/reddit-history-candidate/synthetic-operator.py \
+  ops/reddit-history-candidate/render-preclaim-candidate.py \
   ops/reddit-history-candidate/fixture-report.json \
   ops/reddit-history-candidate/partial-artifact.sh \
   ops/reddit-history-candidate/terminal-proof.sh; do
