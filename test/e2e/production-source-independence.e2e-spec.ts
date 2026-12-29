@@ -6,6 +6,7 @@ import { XCollectorServiceClient, XCollectorServiceService, type CollectDailySea
   type CollectDailySearchResponse } from '@social-monitor/contracts/generated/grpc/x_collector/v1/x_collector';
 import { GrpcXDailyCollectorClient } from '@social-monitor/ingestion/adapters/source/x-twitter-experimental-daily/grpc-x-daily-collector-client';
 import { RegistrySourceFetcherAdapter } from '@social-monitor/ingestion/adapters/source/registry-source-fetcher.adapter';
+import { PrismaFeedProjectionAdapter } from '@social-monitor/feed/adapters/persistence/prisma/prisma-feed-projection.adapter';
 import { HackerNewsSourceProvider } from '@social-monitor/ingestion/adapters/source/hacker-news/hacker-news-source.provider';
 import { HttpReadabilityArticleContentExtractor } from '@social-monitor/ingestion/adapters/enrichment/http-readability-article-content-extractor';
 import { PrismaIngestionWorkerConnection } from '../../apps/ingestion-worker/src/adapters/persistence/prisma-ingestion-worker-connection';
@@ -231,6 +232,93 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
       "SELECT EXISTS(SELECT 1 FROM source_items WHERE source_binding_id=$1 AND provider_item_id='hacker-news:99999999') AS source, "
       + "EXISTS(SELECT 1 FROM cursor_checkpoints WHERE source_binding_id=$1 AND cursor_payload->>'cursor'='must-not-commit') AS cursor", [hn.binding]);
     expect(afterHnDeadline.rows[0]).toEqual({ source: false, cursor: false });
+
+    // Different providers can discover the same canonical article concurrently.
+    // Feed deduplication must retain both raw source items and both cursors.
+    let arrivals = 0, releaseRacingFetches!: () => void;
+    const bothFetching = new Promise<void>((resolve) => { releaseRacingFetches = resolve; });
+    const raceSpy = jest.spyOn(RegistrySourceFetcherAdapter.prototype, 'fetch').mockImplementation(async (command) => {
+      arrivals++;
+      if (arrivals === 2) releaseRacingFetches();
+      await bothFetching;
+      const isHn = command.sourceBindingId === hn.binding;
+      if (!isHn && command.sourceBindingId !== reddit.binding) throw new Error('Unexpected race source');
+      return { items: [{ externalId: isHn ? 'race-hn' : 'race-reddit',
+        canonicalUrl: 'https://example.test/shared-canonical', title: isHn ? 'HN title' : 'Reddit title',
+        body: 'Synthetic', publishedAt: now }], nextCursor: isHn ? 'race-hn-cursor' : 'race-reddit-cursor', warnings: [] };
+    });
+    try {
+      const racingScans = await executeCleanRealDayProviderAcquisition({ targets: [target(hn), redditTargetForDeadline(reddit, target(hn))], connection,
+        durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader, requestedUtcDay: day,
+        targetWindowEndedAt: end, runStartedAt: new Date(), waitForXReadiness: false });
+      expect(racingScans.map((scan) => scan.status)).toEqual(['succeeded', 'succeeded']);
+      const raceRows = await admin.query<{ source_count: number; feed_count: number; consistent: boolean; cursors: number }>(
+        "SELECT (SELECT count(*)::int FROM source_items WHERE tenant_id=$1 AND provider_item_id IN ('race-hn','race-reddit')) AS source_count, "
+        + "(SELECT count(*)::int FROM feed_items WHERE tenant_id=$1 AND canonical_url='https://example.test/shared-canonical') AS feed_count, "
+        + "NOT EXISTS(SELECT 1 FROM feed_items f JOIN source_items s ON s.id=f.source_item_id WHERE f.tenant_id=$1 "
+        + "AND f.canonical_url='https://example.test/shared-canonical' AND (f.source_binding_id<>s.source_binding_id OR f.provider_key<>s.provider_key)) AS consistent, "
+        + "(SELECT count(*)::int FROM cursor_checkpoints WHERE tenant_id=$1 AND cursor_payload->>'cursor' IN ('race-hn-cursor','race-reddit-cursor')) AS cursors", [tenant]);
+      expect(raceRows.rows[0]).toEqual({ source_count: 2, feed_count: 1, consistent: true, cursors: 2 });
+    } finally { raceSpy.mockRestore(); }
+
+    // Two bindings can observe the same provider item. Hold the older
+    // projection until the newer binding has completed its own projection.
+    const hn2 = { binding: randomUUID(), policy: randomUUID() };
+    const sameCatalog = await admin.query<{ id: string }>('SELECT source_catalog_entry_id AS id FROM source_bindings WHERE id=$1', [hn.binding]);
+    await admin.query('INSERT INTO source_bindings(id,tenant_id,workspace_id,interest_id,source_catalog_entry_id,capability_profile_version,status,config,updated_at) VALUES ($1,$2,$3,$4,$5,1,$6,$7,now())',
+      [hn2.binding, tenant, workspace, interest, sameCatalog.rows[0]!.id, 'ENABLED', {}]);
+    await admin.query('INSERT INTO scan_policies(id,tenant_id,workspace_id,source_binding_id,interval_seconds,freshness_seconds,retry_budget,next_run_at,updated_at) VALUES ($1,$2,$3,$4,3600,3600,0,now(),now())',
+      [hn2.policy, tenant, workspace, hn2.binding]);
+    let markHeld!: () => void, markOtherProjected!: () => void, releaseProjection!: () => void;
+    const heldProjection = new Promise<void>((resolve) => { markHeld = resolve; });
+    const otherProjected = new Promise<void>((resolve) => { markOtherProjected = resolve; });
+    const projectionRelease = new Promise<void>((resolve) => { releaseProjection = resolve; });
+    const sharedFetch = jest.spyOn(RegistrySourceFetcherAdapter.prototype, 'fetch').mockImplementation(async (command) => {
+      if (command.sourceBindingId === hn2.binding) await heldProjection;
+      return { items: [{ externalId: 'shared-hn-id', canonicalUrl: 'https://example.test/shared-hn',
+        title: 'Synthetic shared post', body: 'Synthetic', publishedAt: now }],
+      nextCursor: command.sourceBindingId === hn.binding ? 'shared-hn-first' : 'shared-hn-second', warnings: [],
+      telemetry: { targetItemCount: 1, collectedItemCount: 1, acceptedItemCount: 1, outsideWindowItemCount: 0, pageCount: 1,
+        paginationDuplicateItemCount: 0, paginationStopReason: 'target_items', rateLimitEventCount: 0, newestAcceptedPublishedAt: end } };
+    });
+    const originalProject = PrismaFeedProjectionAdapter.prototype.project;
+    const projectionSpy = jest.spyOn(PrismaFeedProjectionAdapter.prototype, 'project').mockImplementation(async function (command) {
+      if (command.sourceBindingId === hn.binding) { markHeld(); await projectionRelease; }
+      const projected = await originalProject.call(this, command);
+      if (command.sourceBindingId === hn2.binding) markOtherProjected();
+      return projected;
+    });
+    let sharedRun: ReturnType<typeof executeCleanRealDayProviderAcquisition> | undefined;
+    let sharedTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      sharedRun = executeCleanRealDayProviderAcquisition({ targets: [target(hn), { ...target(hn), sourceBindingId: hn2.binding,
+        scanPolicyId: hn2.policy }], connection, durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader,
+        requestedUtcDay: day, targetWindowEndedAt: end, runStartedAt: new Date(), waitForXReadiness: false });
+      await Promise.race([otherProjected, sharedRun.then(() => { throw new Error('Second projection did not complete'); }),
+        new Promise<never>((_resolve, reject) => { sharedTimer = setTimeout(() => reject(new Error('Shared item projection timed out')), 5000); })]);
+      const beforeRelease = await admin.query<{ source_binding: string; feed_binding: string }>(
+        "SELECT s.source_binding_id::text AS source_binding, f.source_binding_id::text AS feed_binding "
+        + "FROM source_items s JOIN feed_items f ON f.source_item_id=s.id WHERE s.tenant_id=$1 AND s.provider_item_id='shared-hn-id'", [tenant]);
+      expect(beforeRelease.rows).toEqual([{ source_binding: hn2.binding, feed_binding: hn2.binding }]);
+      releaseProjection();
+      const sharedResults = await sharedRun;
+      expect(sharedResults.map((scan) => scan.status)).toEqual(['succeeded', 'succeeded']);
+      expect(sharedResults.map((scan) => scan.attemptCount)).toEqual([1, 1]);
+      const sharedRows = await admin.query<{ consistent: boolean; source_count: number; cursors: number; source_binding: string; feed_binding: string }>(
+        "SELECT NOT EXISTS(SELECT 1 FROM feed_items f JOIN source_items s ON s.id=f.source_item_id WHERE f.tenant_id=$1 "
+        + "AND s.provider_item_id='shared-hn-id' AND (f.source_binding_id<>s.source_binding_id OR f.provider_key<>s.provider_key)) AS consistent, "
+        + "(SELECT count(*)::int FROM source_items WHERE tenant_id=$1 AND provider_item_id='shared-hn-id') AS source_count, "
+        + "(SELECT count(*)::int FROM cursor_checkpoints WHERE tenant_id=$1 AND cursor_payload->>'cursor' IN ('shared-hn-first','shared-hn-second')) AS cursors, "
+        + "(SELECT source_binding_id::text FROM source_items WHERE tenant_id=$1 AND provider_item_id='shared-hn-id') AS source_binding, "
+        + "(SELECT f.source_binding_id::text FROM feed_items f JOIN source_items s ON s.id=f.source_item_id WHERE s.tenant_id=$1 AND s.provider_item_id='shared-hn-id') AS feed_binding", [tenant]);
+      expect(sharedRows.rows[0]).toEqual({ consistent: true, source_count: 1, cursors: 2,
+        source_binding: hn2.binding, feed_binding: hn2.binding });
+    } finally {
+      if (sharedTimer !== undefined) clearTimeout(sharedTimer);
+      releaseProjection();
+      if (sharedRun) await sharedRun.catch(() => undefined);
+      sharedFetch.mockRestore(); projectionSpy.mockRestore();
+    }
   } finally {
     for (const client of clients) client.close();
     if (!shutdown) server.forceShutdown();

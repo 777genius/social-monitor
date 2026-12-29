@@ -15,6 +15,13 @@ export type PrismaFeedSignalBaselineSampleRecord = {
 };
 
 export type PrismaFeedClient = {
+  readonly sourceItem?: {
+    findFirst(args: { readonly where: { readonly tenantId: string; readonly workspaceId: string;
+      readonly providerKey: string; readonly providerItemId: string } }): Promise<{
+        readonly id: string; readonly sourceBindingId?: string;
+        readonly observedAt?: Date; readonly lastObservedAt: Date | null;
+      } | null>;
+  };
   readonly $executeRawUnsafe?: (query: string) => Promise<number>;
   readonly $queryRawUnsafe?: <Result>(
     query: string,

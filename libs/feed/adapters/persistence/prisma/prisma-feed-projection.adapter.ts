@@ -89,6 +89,29 @@ export class PrismaFeedProjectionAdapter implements FeedProjectionPort {
                 status: "VISIBLE",
               },
             });
+            // Another binding may have committed a newer version while this
+            // scan was between source persistence and feed projection. Read in
+            // the same Serializable transaction so retries see its true owner.
+            const currentSource = await transaction.sourceItem?.findFirst({
+              where: {
+                tenantId: command.tenantId,
+                workspaceId: command.workspaceId,
+                providerKey: command.providerKey,
+                providerItemId: plan.snapshot.externalId,
+              },
+            });
+            if (currentSource !== undefined && currentSource !== null &&
+                currentSource.id === plan.snapshot.id && currentSource.sourceBindingId !== undefined &&
+                (currentSource.lastObservedAt ?? currentSource.observedAt) !== undefined &&
+                currentSource.sourceBindingId !== command.sourceBindingId &&
+                (currentSource.lastObservedAt ?? currentSource.observedAt)!.getTime() >= plan.snapshot.ingestedAt.getTime()) {
+              if (existingFeedItem === null || existingFeedItem.sourceBindingId !== currentSource.sourceBindingId) {
+                throw new Error("Newer source observation has not reached feed projection");
+              }
+              projectedItems.push({ sourceItemId: plan.snapshot.id,
+                sourceExternalId: plan.snapshot.externalId, feedItemId: existingFeedItem.id });
+              continue;
+            }
             const engagementSnapshot =
               (await transaction.sourceItemEngagementSnapshot?.findUnique({
                 where: {
