@@ -791,6 +791,7 @@ model SourceScanRoleScope {
   sourceBindingId String  @map("source_binding_id") @db.Uuid
   providerKey     String  @map("provider_key")
   purpose         String  @default("scan")
+  boundScanJobId  String? @map("bound_scan_job_id") @db.Uuid
   bindingEpoch    String  @map("binding_epoch") @db.Uuid
   catalogEpoch    String  @map("catalog_epoch") @db.Uuid
   profileEpoch    String  @map("profile_epoch") @db.Uuid

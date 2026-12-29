@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { checkScanJobAdmissionIsolation } from './scan-job-admission-isolation';
 import { Client } from 'pg';
 import { checkCandidateRetentionIsolation } from './source-candidate-retention-check';
+import { checkJobBoundSourceRole } from './source-job-bound-role';
 import { checkSharedRowIsolation } from './source-shared-row-isolation';
 import { checkObservationSealRace } from './source-observation-seal-race';
 import { checkProjectionReceiptScope, checkProjectorCannotAdmitScan } from './source-projection-receipt-scope';
@@ -50,6 +51,8 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
   }
   await checkSharedRowIsolation(admin, databaseUrl, { tenant: fixture.tenant, workspace: fixture.workspace,
     interest: fixture.interest, a: fixture.a.binding, b: fixture.b.binding });
+  await checkJobBoundSourceRole(admin, databaseUrl, { tenant: fixture.tenant, workspace: fixture.workspace,
+    interest: fixture.interest, templateBinding: fixture.a.binding });
   const children: ChildProcess[] = [];
   let workerNumber = 0;
   const start = (source: Source, mode: 'hold' | 'hold-after-projection' | 'hold-before-projection' | 'hold-before-cursor' | 'run' | 'fail' | 'stage' | 'stage-empty' | 'read-staged' | 'stage-run' | 'project-shared' | 'project-independent' | 'project-conflict' | 'project-progress' | 'project-batch' | 'capture-only', existingJob?: string) => {
