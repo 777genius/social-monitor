@@ -4,6 +4,13 @@ This is a sandbox candidate, not authorization to install or execute it on the p
 
 For Reddit, the candidate limits target dates to closed UTC days 2026-12-19 through 2026-12-26 and reports `BEST_EFFORT_PARTIAL`. Search/listing API bounds do not establish complete historical coverage. It suppresses identities already present in the scoped feed and may reuse an unchanged source to restore a missing feed projection. Reuse requires the same binding, canonical URL and publication timestamp; any mismatch fails closed. New source and feed writes are insert-only. It disables the live cursor, enrichment and comment fetch, and fails on ambiguous scope, duplicate identities, unexpected conversation units or a conflicting feed insert. These are local implementation changes, not an installed release.
 
+Historical missing-only modes now use no-op engagement and conversation
+projections. Previously an empty engagement projection could run the ordinary
+workspace-wide retention purge, affecting other sources. A disposable
+PostgreSQL test verifies that old Reddit and RSS engagement rows survive the
+historical path and that its live-mode control actually invokes retention.
+This does not make source and feed insertion atomic or qualify production use.
+
 The candidate terminal validator now refuses a report with no inserted or
 projected rows, an unknown execution state, or a receipt whose aggregate counts
 did not increase monotonically by at least the reported insert/projection counts.

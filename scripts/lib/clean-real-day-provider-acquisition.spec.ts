@@ -289,6 +289,29 @@ describe("clean real-day provider acquisition", () => {
     expect(runtime.missingOnlyFetcher).toBeDefined();
   });
 
+  it.each(['reddit', 'x-twitter'] as const)(
+    'does not run workspace engagement retention during historical %s recovery', async provider => {
+      const deleteMany = jest.fn(async () => ({ count: 1 }));
+      const transaction = jest.fn(async (operation: (tx: unknown) => Promise<unknown>) => operation({
+        sourceItemEngagementObservation: { deleteMany }, sourceItemEngagementDailyRollup: { deleteMany },
+      }));
+      const runtime = buildLiveRuntime({
+        connection: { $transaction: transaction } as never, targets: [target(provider)], includeGitHub: false,
+        ...(provider === 'reddit' ? { redditHistoricalBestEffort: true } : { xMissingOnly: true }),
+        scanExecution: { scanCursors: { findBySourceBinding: jest.fn(), save: jest.fn() },
+          reporter: { reportSucceeded: jest.fn(), reportFailed: jest.fn() },
+          scanJobIdForAttempt: () => 'scan', correlationId: 'correlation', causationId: 'cause' },
+      });
+      const projection = (runtime.executeScan as unknown as {
+        sourceEngagementProjection: { project(command: unknown): Promise<unknown> };
+      }).sourceEngagementProjection;
+      await projection.project({ tenantId: 'tenant', workspaceId: 'workspace', sourceBindingId: 'binding',
+        scanJobId: 'scan', providerKey: provider, observedAt: new Date('2026-12-29T00:00:00Z'), samples: [] });
+      expect(transaction).not.toHaveBeenCalled();
+      expect(deleteMany).not.toHaveBeenCalled();
+    },
+  );
+
   it("refuses missing-only mode for other providers or a not-yet-closed day", async () => {
     const base = { connection: {} as never, durableSnapshotReader: {} as never,
       requestedUtcDay: "2026-11-25", targetWindowEndedAt: new Date("2026-11-25T09:00:00Z"),
