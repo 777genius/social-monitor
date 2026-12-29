@@ -16,6 +16,11 @@ The synthetic transition regression also extracts the captured new-attempt
 admission function: it accepts only the old image before the pin change and
 only the candidate image after it, while preserving the tested historical-mode
 image rules. This does not validate retained historical receipts or a live host.
+At 2026-12-29 11:56 UTC, a read-only production inventory found 301
+completed or reconciled current-slot artifacts with no `executionState` field;
+the inventory found no missing, malformed or unsafe artifact in that scope.
+That field-level compatibility check does not validate the complete artifacts,
+their receipts, or records created after the inventory.
 The cascade generator computes dependent hashes only; metadata supplied on its
 command line is not verified and is not release authorization.
 
