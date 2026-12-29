@@ -20,9 +20,15 @@
     "prisma/migrations/20260907170000_reader_summary_new_input_refresh_reconciliation/migration.sql",
     "prisma/migrations/20260920120000_reader_value_assessments/migration.sql",
     "prisma/migrations/20261204120000_reader_preliminary_publications/migration.sql",
-    "prisma/migrations/20261228120000_scan_source_admission/migration.sql"
+    "prisma/migrations/20261228120000_scan_source_admission/migration.sql",
+    "prisma/migrations/20261229120000_scan_retry_fair_claim_order/migration.sql"
   ],
   "forwardRlsCoverage": [
+    {
+      "table": "scan_retry_lane_service",
+      "migrationPath": "prisma/migrations/20261229120000_scan_retry_fair_claim_order/migration.sql",
+      "ownerRole": "social_monitor_public_schema_owner"
+    },
     {
       "table": "source_observation_projections",
       "migrationPath": "prisma/migrations/20261228120000_scan_source_admission/migration.sql",
@@ -192,6 +198,7 @@
     "relevance_memory_projections",
     "scan_attempts",
     "scan_failure_queue_entries",
+    "scan_retry_lane_service",
     "scan_jobs",
     "scan_leases",
     "source_observation_batches",

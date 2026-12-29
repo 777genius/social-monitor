@@ -26,6 +26,8 @@ def check(case):
         admin = case.connect(case.user, DATABASE); admin.autocommit = True
         with admin.cursor() as cur:
             cur.execute(f'GRANT CREATE ON SCHEMA public TO {OWNER}')
+            cur.execute("CREATE FUNCTION social_monitor_rls_system_access() RETURNS boolean LANGUAGE sql STABLE "
+                        "AS $$ SELECT coalesce(current_setting('fixture.system', true),'') = 'true' $$")
             cur.execute('CREATE FUNCTION social_monitor_rls_workspace_match(uuid,uuid) RETURNS boolean '
                         "LANGUAGE sql STABLE AS $$ SELECT $2::text = current_setting('fixture.workspace', true) $$")
             cur.execute('CREATE TABLE scan_failure_queue_entries ('
@@ -48,17 +50,17 @@ def check(case):
             if match is None: raise AssertionError('actual retry claim query not found')
             sql = match.group(1).replace('${params.limit}', '%s').replace('${params.visibilityTimeoutSeconds}', '%s')
             if '${' in sql: raise AssertionError('unexpected retry claim interpolation')
-            cur.execute(sql, (1, 300)); case.assertEqual(str(cur.fetchone()[0]), ids[0])
+            cur.execute(sql, (1, 1, 300)); case.assertEqual(str(cur.fetchone()[0]), ids[0])
             cur.execute('UPDATE scan_failure_queue_entries SET claim_token=NULL, claimed_until=NULL WHERE id=%s', (ids[0],))
             cur.execute("INSERT INTO scan_failure_queue_entries(id,tenant_id,workspace_id,source_binding_id,status,created_at) "
                         "VALUES (%s,%s,%s,%s,'RETRY_ENQUEUED','2001-01-03')", (ids[1],tenant,workspace,binding_b))
-            cur.execute(sql, (2, 300))
+            cur.execute(sql, (2, 2, 300))
             case.assertEqual({str(row[0]) for row in cur.fetchall()}, {ids[1], ids[2]})
             cur.execute('SELECT claim_token IS NULL AND claimed_until IS NULL, last_claimed_at IS NOT NULL '
                         'FROM scan_failure_queue_entries WHERE id=%s', (ids[0],))
             case.assertEqual(cur.fetchone(), (True, True))
             cur.execute('UPDATE scan_failure_queue_entries SET claim_token=NULL,claimed_until=NULL,last_claimed_at=NULL')
-            cur.execute(sql, (2, 300))
+            cur.execute(sql, (2, 2, 300))
             case.assertEqual({str(row[0]) for row in cur.fetchall()}, {ids[0], ids[1]})
             # An acknowledged delivery deletes its queue row. Its sibling
             # must not lose the lane's service history and starve another
@@ -68,11 +70,11 @@ def check(case):
                         "VALUES (%s,%s,%s,%s,'RETRY_ENQUEUED','2001-01-01'),"
                         "(%s,%s,%s,%s,'RETRY_ENQUEUED','2001-01-02')",
                         (ids[0],tenant,workspace,binding_a,ids[2],tenant,workspace,binding_a))
-            cur.execute(sql, (1, 300)); case.assertEqual(str(cur.fetchone()[0]), ids[0])
+            cur.execute(sql, (1, 1, 300)); case.assertEqual(str(cur.fetchone()[0]), ids[0])
             cur.execute('DELETE FROM scan_failure_queue_entries WHERE id=%s', (ids[0],))
             cur.execute("INSERT INTO scan_failure_queue_entries(id,tenant_id,workspace_id,source_binding_id,status,created_at) "
                         "VALUES (%s,%s,%s,%s,'RETRY_ENQUEUED','2001-01-03')", (ids[1],tenant,workspace,binding_b))
-            cur.execute(sql, (1, 300))
+            cur.execute(sql, (1, 1, 300))
             case.assertEqual(str(cur.fetchone()[0]), ids[1], 'acknowledging a busy source must not starve a new binding')
             # A held claim and lane update for A must not prevent a distinct B
             # from claiming its item. Rollback must also roll back lane history.
@@ -85,24 +87,52 @@ def check(case):
             held = case.connect(case.user, DATABASE)
             try:
                 with held.cursor() as holding:
-                    holding.execute(sql, (1, 300)); case.assertEqual(str(holding.fetchone()[0]), ids[0])
+                    holding.execute(sql, (1, 1, 300)); case.assertEqual(str(holding.fetchone()[0]), ids[0])
                     cur.execute("SET statement_timeout='2s'")
-                    cur.execute(sql, (1, 300)); case.assertEqual(str(cur.fetchone()[0]), ids[1])
+                    cur.execute(sql, (1, 1, 300)); case.assertEqual(str(cur.fetchone()[0]), ids[1])
                     held.rollback()
-                cur.execute('SELECT source_binding_id FROM scan_retry_lane_service')
-                case.assertEqual([str(row[0]) for row in cur.fetchall()], [binding_b])
+                cur.execute('SELECT source_binding_id, last_served IS NOT NULL FROM scan_retry_lane_service')
+                case.assertEqual({str(row[0]): row[1] for row in cur.fetchall()}, {binding_a: False, binding_b: True})
             finally:
                 held.close()
             cur.execute('SET ROLE social_monitor_app')
             try:
                 cur.execute("SELECT set_config('fixture.workspace',%s,false)", (workspace,))
-                cur.execute('SELECT count(*) FROM scan_retry_lane_service'); case.assertEqual(cur.fetchone(), (1,))
+                cur.execute('SELECT count(*) FROM scan_retry_lane_service'); case.assertEqual(cur.fetchone(), (2,))
                 cur.execute("SELECT set_config('fixture.workspace',%s,false)", (str(uuid4()),))
                 cur.execute('SELECT count(*) FROM scan_retry_lane_service'); case.assertEqual(cur.fetchone(), (0,))
+                cur.execute("SELECT set_config('fixture.workspace',%s,false)", (workspace,))
+                cur.execute('SELECT source_binding_id FROM scan_retry_lane_service FOR UPDATE')
+                case.assertEqual(cur.fetchall(), [])
+                cur.execute("SELECT set_config('fixture.system','true',false)")
+                cur.execute('SELECT source_binding_id FROM scan_retry_lane_service FOR UPDATE')
+                case.assertEqual(len(cur.fetchall()), 2)
                 with case.assertRaises(psycopg2.errors.InsufficientPrivilege):
                     cur.execute('DELETE FROM scan_retry_lane_service')
             finally:
                 cur.execute('RESET ROLE')
+            # A second worker may otherwise choose a sibling of a lane whose
+            # service row is locked by the first worker, and hold healthy B's
+            # row while waiting for A's trigger update.
+            cur.execute('DELETE FROM scan_failure_queue_entries')
+            cur.execute('DELETE FROM scan_retry_lane_service')
+            cur.execute("INSERT INTO scan_failure_queue_entries(id,tenant_id,workspace_id,source_binding_id,status,created_at) "
+                        "VALUES (%s,%s,%s,%s,'RETRY_ENQUEUED','2001-01-01'),"
+                        "(%s,%s,%s,%s,'RETRY_ENQUEUED','2001-01-02'),"
+                        "(%s,%s,%s,%s,'RETRY_ENQUEUED','2001-01-03')",
+                        (ids[0],tenant,workspace,binding_a,ids[2],tenant,workspace,binding_a,
+                         ids[1],tenant,workspace,binding_b))
+            held = case.connect(case.user, DATABASE)
+            try:
+                with held.cursor() as holding:
+                    holding.execute(sql, (1, 1, 300)); case.assertEqual(str(holding.fetchone()[0]), ids[0])
+                    cur.execute("SET statement_timeout='1s'")
+                    cur.execute(sql, (2, 2, 300))
+                    case.assertIn(ids[1], {str(row[0]) for row in cur.fetchall()})
+                    held.rollback()
+            finally:
+                held.rollback()
+                held.close()
     finally:
         if admin is not None: admin.close()
         with bootstrap.cursor() as cur:

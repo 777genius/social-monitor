@@ -58,8 +58,11 @@ A new nullable column records claim time; its migration must precede the new
 consumer, and mixed old/new consumers do not provide this ordering. A disposable
 PostgreSQL test runs the actual claim SQL and checks its existing claim-pair
 constraint. A security-definer trigger preserves the lane's claim time when a
-delivery is deleted. A PostgreSQL 17 fixture checks rollback and that a held
-claim for one binding does not block a single-item claim for another. Lane rows
+delivery is deleted. A claimant first locks a bounded number of eligible lanes
+with SKIP LOCKED; a PostgreSQL 17 fixture verifies rollback and that a held
+claim does not block another binding, including a batch with a sibling retry.
+Enqueue creates its lane, and migration backfills existing lanes while holding
+a write-conflicting lock; its production lock duration needs qualification. Lane rows
 can outlive their binding: retention, grants and RLS, multi-lane lock/deadlock
 behavior and production load remain unqualified. The query still scans and
 ranks the retry backlog. It does not isolate a hung handler or connection pool.

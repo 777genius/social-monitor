@@ -668,7 +668,7 @@ model ScanRetryLaneService {
   tenantId        String   @map("tenant_id") @db.Uuid
   workspaceId     String   @map("workspace_id") @db.Uuid
   sourceBindingId String   @map("source_binding_id") @db.Uuid
-  lastServed      DateTime @map("last_served") @db.Timestamptz(6)
+  lastServed      DateTime? @map("last_served") @db.Timestamptz(6)
 
   @@id([tenantId, workspaceId, sourceBindingId])
   @@map("scan_retry_lane_service")

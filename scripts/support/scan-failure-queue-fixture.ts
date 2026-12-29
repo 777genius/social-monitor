@@ -59,7 +59,7 @@ export function createScanRetryClaimFixture(records: PrismaScanFailureQueueEntry
   return async <T>(query: TemplateStringsArray, ...values: unknown[]): Promise<T> => {
     const sql = query.join('?');
     if (sql.includes('WITH lane_service AS')) {
-      const [limit, ttl] = values as [number, number];
+      const [, limit, ttl] = values as [number, number, number];
       const laneKey = (record: PrismaScanFailureQueueEntryRecord) =>
         JSON.stringify([record.tenantId.toLowerCase(), record.workspaceId.toLowerCase(), record.sourceBindingId.toLowerCase()]);
       for (const record of records.filter((entry) => entry.status === 'RETRY_ENQUEUED')) {
