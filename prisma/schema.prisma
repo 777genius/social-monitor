@@ -346,6 +346,7 @@ model ScanJob {
   workspaceId       String        @map("workspace_id") @db.Uuid
   sourceBindingId   String        @map("source_binding_id") @db.Uuid
   scanPolicyId      String        @map("scan_policy_id") @db.Uuid
+  sourceAttemptEpoch String       @default(dbgenerated("gen_random_uuid()")) @map("source_attempt_epoch") @db.Uuid
   status            ScanJobStatus @default(REQUESTED)
   idempotencyKey    String        @map("idempotency_key")
   leasedUntil       DateTime?     @map("leased_until") @db.Timestamptz(6)
@@ -793,6 +794,7 @@ model SourceScanRoleScope {
   purpose         String  @default("scan")
   boundScanJobId  String? @map("bound_scan_job_id") @db.Uuid
   boundAdmissionId String? @unique(map: "source_role_bound_admission_key") @map("bound_admission_id") @db.Uuid
+  boundJobEpoch   String? @map("bound_job_epoch") @db.Uuid
   bindingEpoch    String  @map("binding_epoch") @db.Uuid
   catalogEpoch    String  @map("catalog_epoch") @db.Uuid
   profileEpoch    String  @map("profile_epoch") @db.Uuid

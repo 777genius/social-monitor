@@ -121,7 +121,7 @@ def main(termination):
                    "'{\"cursor\":\"legacy-synthetic\"}',now())"], stdout=subprocess.DEVNULL)
         run(sql + ['-c', 'ALTER TABLE source_bindings DROP COLUMN source_authority_epoch; '
                    'ALTER TABLE source_catalog_entries DROP COLUMN source_authority_epoch; '
-                   'ALTER TABLE capability_profiles DROP COLUMN source_authority_epoch'], stdout=subprocess.DEVNULL)
+                   'ALTER TABLE capability_profiles DROP COLUMN source_authority_epoch; ALTER TABLE scan_jobs DROP COLUMN source_attempt_epoch'], stdout=subprocess.DEVNULL)
         run(sql + ['-c', 'DROP TABLE source_scan_admissions,source_scan_role_scopes,source_observation_inbox,source_observation_batches,source_observation_projections,scan_retry_lane_service; '
                    'ALTER TABLE scan_failure_queue_entries DROP COLUMN last_claimed_at; '
                    'DROP INDEX scan_retry_lane_pending_idx; '

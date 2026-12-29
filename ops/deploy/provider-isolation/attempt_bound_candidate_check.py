@@ -75,7 +75,7 @@ def check(case):
               CREATE TABLE scan_leases(id uuid PRIMARY KEY,tenant_id uuid,workspace_id uuid,scan_job_id uuid,
                 worker_id text,fencing_token text,leased_at timestamptz,expires_at timestamptz,
                 UNIQUE(tenant_id,workspace_id,scan_job_id));
-              CREATE TABLE scan_jobs(id uuid PRIMARY KEY,tenant_id uuid,workspace_id uuid,source_binding_id uuid,scan_policy_id uuid);
+              CREATE TABLE scan_jobs(id uuid PRIMARY KEY,tenant_id uuid,workspace_id uuid,source_binding_id uuid,scan_policy_id uuid,status text NOT NULL DEFAULT 'ENQUEUED');
               ALTER TABLE source_catalog_entries OWNER TO social_monitor_public_schema_owner;
               ALTER TABLE capability_profiles OWNER TO social_monitor_public_schema_owner;
               ALTER TABLE source_bindings OWNER TO social_monitor_public_schema_owner;

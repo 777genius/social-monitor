@@ -533,3 +533,9 @@ activate a production role, isolate a cgroup, close PostgreSQL sessions, or
 qualify the production schema/grant inventory. No production path calls this
 candidate; the native controller must prove those properties and revalidate
 scope before activation.
+
+Bound roles also capture a database-controlled job generation. Changing the
+job status or authority, or recreating its identifier, invalidates that role;
+the disposable fixture exercises cancellation, re-enqueue and identifier reuse.
+Terminal status changes therefore require a privileged controller to reconcile
+the admission after the worker has closed; that controller is not implemented.

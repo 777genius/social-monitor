@@ -4,6 +4,7 @@ import { checkScanJobAdmissionIsolation } from './scan-job-admission-isolation';
 import { Client } from 'pg';
 import { checkCandidateRetentionIsolation } from './source-candidate-retention-check';
 import { prepareCaptureRole } from '../../../ops/deploy/provider-isolation/source-capture-role-provisioner';
+import { checkBoundJobGeneration } from './source-job-generation-isolation';
 import { checkJobBoundSourceRole } from './source-job-bound-role';
 import { checkSharedRowIsolation } from './source-shared-row-isolation';
 import { checkObservationSealRace } from './source-observation-seal-race';
@@ -54,6 +55,8 @@ export const checkScopedWorkerProcesses = async (admin: Client, databaseUrl: str
     interest: fixture.interest, a: fixture.a.binding, b: fixture.b.binding });
   await checkJobBoundSourceRole(admin, databaseUrl, { tenant: fixture.tenant, workspace: fixture.workspace,
     interest: fixture.interest, templateBinding: fixture.a.binding });
+  await checkBoundJobGeneration(admin, databaseUrl, { tenant: fixture.tenant, workspace: fixture.workspace,
+    templateBinding: fixture.a.binding, unaffectedBinding: fixture.b.binding });
   const children: ChildProcess[] = [];
   const boundRoles: string[] = [];
   let workerNumber = 0;

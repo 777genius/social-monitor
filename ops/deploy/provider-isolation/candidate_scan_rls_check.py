@@ -41,7 +41,7 @@ def check_candidate_scan_rls(case):
                         'ON cursor_checkpoints(tenant_id,source_binding_id)')
             cur.execute('ALTER TABLE source_bindings DROP COLUMN source_authority_epoch; '
                         'ALTER TABLE source_catalog_entries DROP COLUMN source_authority_epoch; '
-                        'ALTER TABLE capability_profiles DROP COLUMN source_authority_epoch')
+                        'ALTER TABLE capability_profiles DROP COLUMN source_authority_epoch; ALTER TABLE scan_jobs DROP COLUMN source_attempt_epoch')
             cur.execute('DROP TABLE source_scan_admissions,source_scan_role_scopes,source_observation_inbox,'
                         'source_observation_batches,source_observation_projections')
             # Roles are cluster-wide. This case owns its system capability and
@@ -55,7 +55,7 @@ def check_candidate_scan_rls(case):
             cur.execute(tenant_sql[tenant_sql.index('CREATE OR REPLACE FUNCTION public.social_monitor_rls_system_access()'):
                                    tenant_sql.index('DO $tenant_root_rls$')])
             for table in ('cursor_checkpoints', 'scan_leases', 'scan_attempts', 'scan_failure_queue_entries', 'source_candidate_memory',
-                          'source_bindings', 'scan_policies', 'scan_jobs', 'outbox_events'):
+                          'source_bindings', 'scan_policies', 'scan_jobs', 'outbox_events', 'source_items', 'feed_items'):
                 cur.execute(f'ALTER TABLE {table} OWNER TO social_monitor_public_schema_owner; '
                             f'ALTER TABLE {table} ENABLE ROW LEVEL SECURITY; CREATE POLICY tenant_isolation ON {table} '
                             'USING (public.social_monitor_rls_workspace_match(tenant_id,workspace_id)) '

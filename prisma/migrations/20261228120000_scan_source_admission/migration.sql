@@ -9,6 +9,22 @@ SET LOCAL search_path = public, pg_catalog;
 ALTER TABLE "source_bindings" ADD COLUMN "source_authority_epoch" UUID NOT NULL DEFAULT gen_random_uuid();
 ALTER TABLE "source_catalog_entries" ADD COLUMN "source_authority_epoch" UUID NOT NULL DEFAULT gen_random_uuid();
 ALTER TABLE "capability_profiles" ADD COLUMN "source_authority_epoch" UUID NOT NULL DEFAULT gen_random_uuid();
+ALTER TABLE "scan_jobs" ADD COLUMN "source_attempt_epoch" UUID NOT NULL DEFAULT gen_random_uuid();
+CREATE FUNCTION public."source_scan_job_authority_epoch"()
+RETURNS TRIGGER LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+  IF TG_OP='INSERT' THEN NEW.source_attempt_epoch:=gen_random_uuid();
+  ELSIF (NEW.id,NEW.tenant_id,NEW.workspace_id,NEW.source_binding_id,NEW.scan_policy_id,NEW.status) IS DISTINCT FROM
+        (OLD.id,OLD.tenant_id,OLD.workspace_id,OLD.source_binding_id,OLD.scan_policy_id,OLD.status) THEN
+    NEW.source_attempt_epoch:=gen_random_uuid();
+  ELSIF NEW.source_attempt_epoch IS DISTINCT FROM OLD.source_attempt_epoch THEN
+    RAISE EXCEPTION 'source job generation is database controlled' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER source_scan_job_authority_epoch BEFORE INSERT OR UPDATE ON "scan_jobs"
+  FOR EACH ROW EXECUTE FUNCTION public."source_scan_job_authority_epoch"();
 CREATE FUNCTION public."source_binding_authority_epoch"()
 RETURNS TRIGGER LANGUAGE plpgsql SET search_path=pg_catalog AS $$
 BEGIN
@@ -69,8 +85,9 @@ CREATE TABLE "source_scan_role_scopes" (
   "purpose" TEXT NOT NULL DEFAULT 'scan' CHECK ("purpose" IN ('scan','project')),
   "bound_scan_job_id" UUID,
   "bound_admission_id" UUID,
-  CHECK (("bound_scan_job_id" IS NULL AND "bound_admission_id" IS NULL) OR
-    ("purpose"='scan' AND "bound_scan_job_id" IS NOT NULL AND "bound_admission_id" IS NOT NULL)),
+  "bound_job_epoch" UUID,
+  CHECK (("bound_scan_job_id" IS NULL AND "bound_admission_id" IS NULL AND "bound_job_epoch" IS NULL) OR
+    ("purpose"='scan' AND "bound_scan_job_id" IS NOT NULL AND "bound_admission_id" IS NOT NULL AND "bound_job_epoch" IS NOT NULL)),
   "binding_epoch" UUID NOT NULL,
   "catalog_epoch" UUID NOT NULL,
   "profile_epoch" UUID NOT NULL,
@@ -109,6 +126,13 @@ BEGIN
     IF NOT public.source_role_principal_safe(NEW.role_oid,NEW.role_name) THEN
       RAISE EXCEPTION 'source role principal is unsafe' USING ERRCODE='23514';
     END IF;
+    IF NEW.bound_scan_job_id IS NOT NULL THEN
+      SELECT j.source_attempt_epoch INTO NEW.bound_job_epoch FROM public.scan_jobs j
+        WHERE j.id=NEW.bound_scan_job_id AND j.tenant_id=NEW.tenant_id AND j.workspace_id=NEW.workspace_id
+          AND j.source_binding_id=NEW.source_binding_id AND j.status='ENQUEUED' FOR SHARE OF j;
+      IF NOT FOUND THEN RAISE EXCEPTION 'source role job unavailable' USING ERRCODE='23514'; END IF;
+    ELSE NEW.bound_job_epoch:=NULL;
+    END IF;
     SELECT b.source_authority_epoch,c.source_authority_epoch,p.source_authority_epoch INTO NEW.binding_epoch,NEW.catalog_epoch,NEW.profile_epoch
       FROM public.source_bindings b JOIN public.source_catalog_entries c ON c.id=b.source_catalog_entry_id
       JOIN public.capability_profiles p ON p.source_id=c.id AND p.version=b.capability_profile_version
@@ -117,8 +141,8 @@ BEGIN
     IF NOT FOUND THEN RAISE EXCEPTION 'source authority scope not found' USING ERRCODE='23514'; END IF;
     RETURN NEW;
   END IF;
-  IF (NEW.role_oid,NEW.role_name,NEW.tenant_id,NEW.workspace_id,NEW.source_binding_id,NEW.provider_key,NEW.purpose,NEW.bound_scan_job_id,NEW.bound_admission_id,NEW.binding_epoch,NEW.catalog_epoch,NEW.profile_epoch)
-      IS DISTINCT FROM (OLD.role_oid,OLD.role_name,OLD.tenant_id,OLD.workspace_id,OLD.source_binding_id,OLD.provider_key,OLD.purpose,OLD.bound_scan_job_id,OLD.bound_admission_id,OLD.binding_epoch,OLD.catalog_epoch,OLD.profile_epoch) THEN
+  IF (NEW.role_oid,NEW.role_name,NEW.tenant_id,NEW.workspace_id,NEW.source_binding_id,NEW.provider_key,NEW.purpose,NEW.bound_scan_job_id,NEW.bound_admission_id,NEW.bound_job_epoch,NEW.binding_epoch,NEW.catalog_epoch,NEW.profile_epoch)
+      IS DISTINCT FROM (OLD.role_oid,OLD.role_name,OLD.tenant_id,OLD.workspace_id,OLD.source_binding_id,OLD.provider_key,OLD.purpose,OLD.bound_scan_job_id,OLD.bound_admission_id,OLD.bound_job_epoch,OLD.binding_epoch,OLD.catalog_epoch,OLD.profile_epoch) THEN
     RAISE EXCEPTION 'source role identity is immutable' USING ERRCODE='23514';
   END IF;
   IF NEW.retired_at IS DISTINCT FROM OLD.retired_at THEN
@@ -179,6 +203,9 @@ BEGIN
     WHERE r.rolname=session_user AND s.tenant_id=p_tenant AND s.workspace_id=p_workspace
       AND s.source_binding_id=p_binding AND s.provider_key=p_provider AND s.active AND s.purpose='scan'
       AND public.source_role_principal_safe(s.role_oid,s.role_name)
+      AND (s.bound_scan_job_id IS NULL OR EXISTS (SELECT 1 FROM public.scan_jobs j WHERE j.id=s.bound_scan_job_id
+        AND j.tenant_id=s.tenant_id AND j.workspace_id=s.workspace_id AND j.source_binding_id=s.source_binding_id
+        AND j.status='ENQUEUED' AND j.source_attempt_epoch=s.bound_job_epoch FOR SHARE OF j))
       AND s.binding_epoch=b.source_authority_epoch AND s.catalog_epoch=c.source_authority_epoch
       AND s.profile_epoch=p.source_authority_epoch FOR SHARE OF s,b,c,p;
   RETURN FOUND;
@@ -297,30 +324,6 @@ REVOKE ALL ON FUNCTION public."source_retire_job_bound_role"() FROM PUBLIC;
 CREATE TRIGGER source_retire_job_bound_role AFTER DELETE ON "source_scan_admissions"
   FOR EACH ROW EXECUTE FUNCTION public."source_retire_job_bound_role"();
 
--- Resolve a preassigned admission only for the authenticated job-specific
--- role and the still-enqueued job. The acquisition transaction locks both.
-CREATE FUNCTION public."source_expected_admission_id"(
-  p_tenant UUID,p_workspace UUID,p_binding UUID,p_provider TEXT,p_job UUID)
-RETURNS UUID LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
-DECLARE expected UUID;
-BEGIN
-  IF public.social_monitor_rls_workspace_match(p_tenant,p_workspace) IS DISTINCT FROM TRUE OR
-     public.source_scan_scope_matches(p_tenant,p_workspace,p_binding,p_provider) IS DISTINCT FROM TRUE THEN
-    RAISE EXCEPTION 'source attempt authority unavailable' USING ERRCODE='42501';
-  END IF;
-  SELECT s.bound_admission_id INTO expected FROM public.source_scan_role_scopes s
-    JOIN pg_catalog.pg_roles r ON r.oid::bigint=s.role_oid AND r.rolname=s.role_name
-    JOIN public.scan_jobs j ON j.id=s.bound_scan_job_id AND j.tenant_id=s.tenant_id
-      AND j.workspace_id=s.workspace_id AND j.source_binding_id=s.source_binding_id AND j.status='ENQUEUED'
-    WHERE r.rolname=session_user AND s.active AND s.purpose='scan' AND s.tenant_id=p_tenant
-      AND s.workspace_id=p_workspace AND s.source_binding_id=p_binding AND s.provider_key=p_provider
-      AND s.bound_scan_job_id=p_job AND s.bound_admission_id IS NOT NULL FOR SHARE OF s,j;
-  IF NOT FOUND THEN RAISE EXCEPTION 'source attempt authority unavailable' USING ERRCODE='42501'; END IF;
-  RETURN expected;
-END;
-$$;
-REVOKE ALL ON FUNCTION public."source_expected_admission_id"(UUID,UUID,UUID,TEXT,UUID) FROM PUBLIC;
-
 -- Source workers must not mutate another binding's admitted workflow.
 -- The invoker sees only admissions allowed by the existing tenant and source
 -- policies. The row lock survives until the protected statement's transaction
@@ -338,6 +341,31 @@ $$;
 REVOKE ALL ON FUNCTION public."source_active_admission_matches"(UUID,UUID,UUID,UUID) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public."source_active_admission_matches"(UUID,UUID,UUID,UUID)
   TO "social_monitor_public_schema_owner";
+
+-- Resolve a preassigned admission only for the authenticated job-specific
+-- role and the still-enqueued job. The acquisition transaction locks both.
+CREATE FUNCTION public."source_expected_admission_id"(
+  p_tenant UUID,p_workspace UUID,p_binding UUID,p_provider TEXT,p_job UUID)
+RETURNS UUID LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE expected UUID;
+BEGIN
+  IF public.social_monitor_rls_workspace_match(p_tenant,p_workspace) IS DISTINCT FROM TRUE OR
+     public.source_scan_scope_matches(p_tenant,p_workspace,p_binding,p_provider) IS DISTINCT FROM TRUE THEN
+    RAISE EXCEPTION 'source attempt authority unavailable' USING ERRCODE='42501';
+  END IF;
+  SELECT s.bound_admission_id INTO expected FROM public.source_scan_role_scopes s
+    JOIN pg_catalog.pg_roles r ON r.oid::bigint=s.role_oid AND r.rolname=s.role_name
+    JOIN public.scan_jobs j ON j.id=s.bound_scan_job_id AND j.tenant_id=s.tenant_id
+      AND j.workspace_id=s.workspace_id AND j.source_binding_id=s.source_binding_id AND j.status='ENQUEUED'
+      AND j.source_attempt_epoch=s.bound_job_epoch
+    WHERE r.rolname=session_user AND s.active AND s.purpose='scan' AND s.tenant_id=p_tenant
+      AND s.workspace_id=p_workspace AND s.source_binding_id=p_binding AND s.provider_key=p_provider
+      AND s.bound_scan_job_id=p_job AND s.bound_admission_id IS NOT NULL FOR SHARE OF s,j;
+  IF NOT FOUND THEN RAISE EXCEPTION 'source attempt authority unavailable' USING ERRCODE='42501'; END IF;
+  RETURN expected;
+END;
+$$;
+REVOKE ALL ON FUNCTION public."source_expected_admission_id"(UUID,UUID,UUID,TEXT,UUID) FROM PUBLIC;
 
 -- A separately provisioned system dispatcher may settle queued work after a
 -- source admission closes. It cannot use the source admission table as a
