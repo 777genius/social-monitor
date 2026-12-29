@@ -125,6 +125,16 @@ describe("PrismaSourceEngagementProjectionAdapter", () => {
     expect(prisma.observations).toHaveLength(observationCount);
   });
 
+  it("does not run workspace retention for an admitted source scan", async () => {
+    const prisma = new FakeEngagementPrisma();
+    const adapter = new PrismaSourceEngagementProjectionAdapter(prisma, { generate: () => 'fixture' });
+    const base = command("2026-07-10T12:00:00Z", 10, false);
+    await adapter.project({ ...base, samples: [], scan: { scanJobId: base.scanJobId, admissionId: 'fixture-admission' } });
+    expect(prisma.retentionDeleteCalls).toBe(0);
+    await adapter.project({ ...base, samples: [] });
+    expect(prisma.retentionDeleteCalls).toBe(2);
+  });
+
   it("allows repair composition to skip tenant-wide retention while preserving projection", async () => {
     const prisma = new FakeEngagementPrisma();
     const guard = jest.fn(async () => undefined);

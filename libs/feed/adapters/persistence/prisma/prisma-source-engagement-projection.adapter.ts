@@ -109,7 +109,9 @@ export class PrismaSourceEngagementProjectionAdapter
     | "retentionRollupsPurged"
     | "retentionPurgeDeferred"
   >> {
-    if (this.options.retention === "skip") return {};
+    // An admitted scan owns only one source. Workspace-wide retention belongs
+    // to a separate maintenance authority, not to that source's transaction.
+    if (this.options.retention === "skip" || command.scan?.admissionId !== undefined) return {};
     const scopeKey = `${command.tenantId}:${command.workspaceId}`;
     const lastPurgeAt = this.lastRetentionPurgeAtByScope.get(scopeKey);
     if (

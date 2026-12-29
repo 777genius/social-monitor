@@ -52,6 +52,14 @@ export async function checkEngagementAdmissionIsolation(client: Client, prisma: 
     await seed(fixture.b, b, bId);
     await runWithTenantDatabaseAccess(scope, () => engagement.project(metricCommand(fixture.a, a, aId, 10)));
     await runWithTenantDatabaseAccess(scope, () => engagement.project(metricCommand(fixture.b, b, bId, 10)));
+    // Age B's records beyond both retention windows. An empty scan for A must
+    // not run the workspace-wide maintenance delete against B.
+    await client.query("UPDATE source_item_engagement_observations SET observed_at=now()-interval '40 days' WHERE source_item_id=$1", [bId]);
+    await client.query("UPDATE source_item_engagement_daily_rollups SET day=(now()-interval '400 days')::date WHERE source_item_id=$1", [bId]);
+    const bBeforeRetention = await metricState(client, bId);
+    await runWithTenantDatabaseAccess(scope, () => engagement.project({
+      ...metricCommand(fixture.a, a, aId, 10, new Date(now.getTime() + 2 * 86_400_000)), samples: [] }));
+    expect(await metricState(client, bId)).toEqual(bBeforeRetention);
     const before = await client.query('SELECT provider_metadata FROM feed_items WHERE source_item_id=$1', [aId]);
     const beforeMetrics = await metricState(client, aId);
     expect(beforeMetrics.snapshot).toHaveLength(1);

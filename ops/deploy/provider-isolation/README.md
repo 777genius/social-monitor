@@ -534,6 +534,12 @@ qualify the production schema/grant inventory. No production path calls this
 candidate; the native controller must prove those properties and revalidate
 scope before activation.
 
+An admitted source scan does not run the workspace-wide engagement retention
+purge. The disposable database test ages another source's observations and
+rollups beyond the retention windows and checks that they survive the scan.
+An independently scheduled and authorized maintenance path is still needed
+before enabling isolated scans in production; otherwise aged records can remain.
+
 Bound roles also capture a database-controlled job generation. Changing the
 job status or authority, or recreating its identifier, invalidates that role;
 the disposable fixture exercises cancellation, re-enqueue and identifier reuse.
