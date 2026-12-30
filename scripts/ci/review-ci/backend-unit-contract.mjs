@@ -112,9 +112,6 @@ const nativePg18 = [
   "  [[ \"$pg18_version\" =~ ^$pg18_tool\\ \\(PostgreSQL\\)\\ 18\\. ]]",
   "  printf '%s\\n' \"$pg18_version\"",
   "done",
-  'if [ "${{ matrix.shard }}" = 2 ]; then',
-  '  SOURCE_INDEPENDENCE_PG_BIN=/usr/lib/postgresql/18/bin python3 scripts/run-source-independence-postgres.py',
-  'fi',
 ].join('\n');
 const coverageMetadataProof = [
   "set -euo pipefail",
@@ -192,6 +189,8 @@ export function backendUnitShardingViolations(source) {
   jobChecks(jobs.backend_unit_shards, 'backend_unit_shards', `Backend unit shard ${shard}/6`, [
     ...setup().map((step) => step.run === 'npm ci' ? { run: 'npm ci --prefer-offline --no-audit' } : step),
     { run: nativePg18, env: nativeRunnerEnvironment },
+    { run: 'python3 scripts/run-source-independence-postgres.py',
+      env: { SOURCE_INDEPENDENCE_PG_BIN: '/usr/lib/postgresql/18/bin' } },
     { run: `set -euo pipefail\nmkdir -p reports\n${ignore}\n${inventory}` },
     { run: `set -euo pipefail\n${ignore}\n# Provisional shard2 pilot; keep all other executions serial.\nunit_workers=(--runInBand)\nif [ "${shard}" = 2 ]; then\n  unit_workers=(--maxWorkers=2)\nfi\n${jest} "\${unit_workers[@]}" --shard=${shard}/6 ${selector} --coverage --coverageDirectory=coverage --coverageReporters=lcovonly --json --outputFile=reports/execution.json`, env: { TS_NODE_BASEURL: '.' } },
     { uses: upload, with: { name: `backend-unit-report-${shard}`, path: 'reports/*.json', 'if-no-files-found': 'error', 'retention-days': 1 } },

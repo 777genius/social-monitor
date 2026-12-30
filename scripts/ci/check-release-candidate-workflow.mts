@@ -27,6 +27,7 @@ const GATES = [
   'npm run check:container',
   'npm run check:runtime-compose',
   'npm run check:production-lifecycle-runner:containment', 'npm run check:production-deploy-lifecycle',
+  "python3 -m unittest discover -s ops/deploy/posts-only-current -p 'test_*.py'",
 ];
 const HELPER = [
   'set -euo pipefail',

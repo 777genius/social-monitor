@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { currentDatabaseLockTimeout } from './database-lock-timeout-context';
 
 import {
   currentDatabaseAccess,
@@ -21,6 +22,7 @@ type TransactionScopeState = {
   initialAction: 'available' | 'consumed';
   characteristic: 'read-only' | 'read-write' | undefined;
   access: DatabaseAccess | undefined;
+  lockTimeoutMs: number | undefined;
   configured: Promise<void> | undefined;
 };
 
@@ -181,6 +183,7 @@ function invokeInteractiveTransaction(params: {
       initialAction: 'available',
       characteristic: undefined,
       access: undefined,
+      lockTimeoutMs: undefined,
       configured: undefined,
     };
     const guardedTransaction = params.guardedObject(transaction, {
@@ -278,6 +281,11 @@ async function invokeInsideTransaction(
   if (state === undefined || transaction === undefined) {
     throw new Error('Prisma transaction scope state is unavailable');
   }
+  const lockTimeoutMs = currentDatabaseLockTimeout();
+  if (state.access !== undefined && state.lockTimeoutMs !== lockTimeoutMs) {
+    throw new Error('A Prisma transaction cannot change database lock timeout');
+  }
+  state.lockTimeoutMs = lockTimeoutMs;
   state.access = assertSameDatabaseAccess(state.access, access);
   consumeInitialAction(state);
   await ensureTransactionConfigured(transaction, state);
@@ -413,7 +421,12 @@ function configureTransaction(
       workspaceId,
       systemAccess,
     )
-    .then(() => undefined);
+    .then(async () => {
+      const timeout = currentDatabaseLockTimeout();
+      if (timeout !== undefined) {
+        await execute.call(transaction, "SELECT set_config('lock_timeout', $1, true)", `${timeout}ms`);
+      }
+    });
 }
 
 function requiredAccess(state: TransactionScopeState): DatabaseAccess {

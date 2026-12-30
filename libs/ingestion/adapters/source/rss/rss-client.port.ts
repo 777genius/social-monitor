@@ -38,6 +38,7 @@ export type RssFeedContinuation = {
 };
 
 export type RssReadFeedOptions = {
+  readonly signal?: AbortSignal;
   readonly continuation?: RssFeedContinuation;
   readonly coverageUnknown?: true;
   readonly maxItemAgeHours?: number;

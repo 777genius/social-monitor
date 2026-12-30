@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from .canonical_search_invocation import CanonicalInvocation
+from .request_cancellation import throw_if_cancelled
 from .quoted_post import quoted_post_from_scweet_record
 from .post_lookup import execute_post_lookup
 from .canonical_search_services import CanonicalSearchServices, CanonicalSearchObserver
@@ -358,6 +359,7 @@ class ScweetDailySearchCollector(DailySearchCollectorPort):
         failed_accounts: frozenset[int] = frozenset()
 
         while True:
+            throw_if_cancelled()
             usage = self._account_usage_observer.begin_pass(
                 request,
                 search_pass,
@@ -367,6 +369,7 @@ class ScweetDailySearchCollector(DailySearchCollectorPort):
             try:
                 with run_identity:
                     try:
+                        throw_if_cancelled()
                         records = run_scweet_search_pass(
                             scweet,
                             request=request,
@@ -403,6 +406,7 @@ class ScweetDailySearchCollector(DailySearchCollectorPort):
                     failure_kind=collector_failure_kind(classified),
                     reset_at=collector_failure_reset_at(classified),
                 )
+                throw_if_cancelled()
                 can_failover, reset_at = self._can_failover_account(
                     classified,
                     estimated_cost=estimated_cost,

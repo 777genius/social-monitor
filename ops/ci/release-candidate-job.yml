@@ -84,6 +84,7 @@ production_lifecycle:
         npm run check:runtime-compose
         npm run check:production-lifecycle-runner:containment
         npm run check:production-deploy-lifecycle
+        python3 -m unittest discover -s ops/deploy/posts-only-current -p 'test_*.py'
     - name: Set up Python for X collector
       uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
       with:

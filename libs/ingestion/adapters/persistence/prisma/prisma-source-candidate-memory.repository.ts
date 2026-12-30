@@ -85,6 +85,7 @@ export class PrismaSourceCandidateMemoryRepository implements SourceCandidateMem
             tenantId: command.tenantId,
             workspaceId: command.workspaceId,
             id: { in: expired.map((record) => record.id) },
+            expiresAt: { lte: command.rememberedAt },
           },
         }),
       );

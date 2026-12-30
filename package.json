@@ -460,7 +460,7 @@
       "test-exclude": {
         ".": "7.0.2",
         "glob@^10": "14.0.7",
-        "minimatch": "11.0.10"
+        "minimatch": "11.0.31"
       }
     },
     "@jest/reporters": {
@@ -473,7 +473,7 @@
       "glob@^10": "14.0.7"
     },
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "11.0.10"
+      "minimatch": "11.0.31"
     },
     "minimatch@3": {
       "brace-expansion": "1.1.22"
