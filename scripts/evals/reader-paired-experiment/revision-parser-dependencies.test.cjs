@@ -38,7 +38,7 @@ function declaredStatus() {
 test('both immutable historical locks replay only Status using secure installed grpc', () => {
   const original = Buffer.from(historicalBytes);
   assert.equal(historical.packages[`node_modules/${name}`].version, '1.14.4');
-  assert.equal(JSON.parse(fs.readFileSync(packageFile)).version, '1.14.5');
+  assert.equal(JSON.parse(fs.readFileSync(packageFile)).version, '1.14.7');
   for (const revision of [OLD, FINAL]) {
     const dependencies = parserDependencies(lockAt(revision));
     assert.deepEqual(dependencies.load(name).status, declaredStatus());
@@ -46,7 +46,7 @@ test('both immutable historical locks replay only Status using secure installed 
     const pin = JSON.parse(lockAt(revision)).packages[`node_modules/${name}`];
     assert.equal(evidence.mode, 'bounded-pure-status');
     assert.deepEqual(evidence.historical, { version: pin.version, resolved: pin.resolved, integrity: pin.integrity });
-    assert.equal(evidence.installedVersion, '1.14.5');
+    assert.equal(evidence.installedVersion, '1.14.7');
     assert.equal(evidence.historicalLockSha256, sha(lockAt(revision)));
     assert.equal(evidence.statusSha256, sha(JSON.stringify(Object.entries(declaredStatus()).sort())));
     assert.equal(dependencies.closure[`${name}/package.json`], sha(fs.readFileSync(packageFile)));
@@ -61,7 +61,7 @@ test('exact secure lock remains exact and has a distinct deterministic identity'
   const exact = parserDependencies(JSON.stringify(current)); exact.load(name);
   const replay = parserDependencies(historicalBytes); replay.load(name);
   assert.equal(exact.closure[identityKey].mode, 'exact-pure-status');
-  assert.equal(exact.closure[identityKey].historical.version, '1.14.5');
+  assert.equal(exact.closure[identityKey].historical.version, '1.14.7');
   assert.notDeepEqual(exact.closure, replay.closure);
   assert.deepEqual(load(current).status, declaredStatus());
 });
@@ -120,7 +120,7 @@ function replaceRead(t, filename, change) {
 }
 
 test('old, future and falsely matching installed versions are refused', t => {
-  for (const version of ['1.14.4', '1.14.6', '1.15.0']) {
+  for (const version of ['1.14.4', '1.14.5', '1.14.6', '1.15.0']) {
     replaceRead(t, packageFile, bytes => Buffer.from(JSON.stringify({ ...JSON.parse(bytes), version })));
     const lock = clone(historical); lock.packages[`node_modules/${name}`].version = version;
     assert.throws(() => load(lock), /parser_dependency_version_mismatch:@grpc\/grpc-js/);
