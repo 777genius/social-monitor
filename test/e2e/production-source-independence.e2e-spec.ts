@@ -60,6 +60,42 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
     await admin.query('INSERT INTO scan_policies(id,tenant_id,workspace_id,source_binding_id,interval_seconds,freshness_seconds,retry_budget,next_run_at,updated_at) VALUES ($1,$2,$3,$4,3600,3600,0,now(),now())',
       [source.policy, tenant, workspace, source.binding]);
   }
+  // Mirror the production session-user/OID writer fence and workspace RLS
+  // in this disposable cluster; other grants do not model production ACLs.
+  await admin.query(`CREATE ROLE social_monitor_collection_v2 LOGIN NOSUPERUSER NOBYPASSRLS;
+    GRANT USAGE ON SCHEMA public TO social_monitor_collection_v2;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO social_monitor_collection_v2;
+    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO social_monitor_collection_v2;
+    CREATE FUNCTION social_monitor_fixture_source_guard() RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
+    BEGIN
+      IF TG_NARGS <> 1 OR TG_ARGV[0] !~ '^[1-9][0-9]{0,9}$'
+        OR SESSION_USER <> 'social_monitor_collection_v2'
+        OR SESSION_USER::pg_catalog.regrole::pg_catalog.oid <> TG_ARGV[0]::pg_catalog.oid THEN
+        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'fixture source writer excluded';
+      END IF;
+      IF TG_LEVEL = 'STATEMENT' THEN RETURN NULL; END IF;
+      IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+      RETURN NEW;
+    END $$;`);
+  const fixtureRole = await admin.query<{ oid: string }>("SELECT oid::text FROM pg_roles WHERE rolname='social_monitor_collection_v2'");
+  const roleOid = fixtureRole.rows[0]!.oid;
+  if (!/^[1-9][0-9]{0,9}$/.test(roleOid)) throw new Error('Invalid fixture role identity');
+  for (const table of ['source_bindings', 'source_items', 'feed_items']) {
+    await admin.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY; ALTER TABLE ${table} FORCE ROW LEVEL SECURITY;
+      CREATE POLICY fixture_workspace ON ${table} USING (
+        tenant_id = NULLIF(current_setting('social_monitor.tenant_id', true), '')::uuid AND
+        workspace_id = NULLIF(current_setting('social_monitor.workspace_id', true), '')::uuid)
+      WITH CHECK (tenant_id = NULLIF(current_setting('social_monitor.tenant_id', true), '')::uuid AND
+        workspace_id = NULLIF(current_setting('social_monitor.workspace_id', true), '')::uuid);`);
+  }
+  for (const table of ['source_items', 'feed_items']) {
+    await admin.query(`CREATE TRIGGER fixture_source_rows BEFORE INSERT OR UPDATE OR DELETE ON ${table}
+      FOR EACH ROW EXECUTE FUNCTION social_monitor_fixture_source_guard('${roleOid}');
+      CREATE TRIGGER fixture_source_truncate BEFORE TRUNCATE ON ${table}
+      FOR EACH STATEMENT EXECUTE FUNCTION social_monitor_fixture_source_guard('${roleOid}');
+      ALTER TABLE ${table} ENABLE ALWAYS TRIGGER fixture_source_rows;
+      ALTER TABLE ${table} ENABLE ALWAYS TRIGGER fixture_source_truncate;`);
+  }
   const server = new Server();
   let requests = 0, cancelled = 0;
   server.addService(XCollectorServiceService, { collectDailySearch(call: ServerUnaryCall<CollectDailySearchRequest, CollectDailySearchResponse>) {
@@ -82,7 +118,8 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
   const hnSpy = jest.spyOn(HackerNewsSourceProvider.prototype, 'scan').mockResolvedValue({ items: [{ externalId: 'synthetic-hn',
     canonicalUrl: 'https://example.test/synthetic-hn', title: 'Synthetic', body: 'Synthetic', publishedAt: now }],
     nextCursor: 'synthetic-hn-next', warnings: [] });
-  const connection = await PrismaIngestionWorkerConnection.createForProcess(url!, 'daily-runner');
+  const fixtureWorkerUrl = new URL(url!); fixtureWorkerUrl.username = 'social_monitor_collection_v2';
+  const connection = await PrismaIngestionWorkerConnection.createForProcess(fixtureWorkerUrl.toString(), 'daily-runner');
   const target = (source: typeof x | typeof hn): CleanRealDaySourceBindingTarget => ({ tenantId: tenant, workspaceId: workspace,
     interestId: interest, interestQuery: 'fixture', sourceBindingId: source.binding, scanPolicyId: source.policy,
     providerKey: source.provider, config: { mode: 'search', limit: 1 }, sourceQuery: { mode: 'search', query: 'fixture' } });
@@ -119,6 +156,21 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
       .toEqual(['failed', 'failed', 'failed', 'failed']);
     expect(scans.find((scan) => scan.providerKey === 'hacker-news')?.status).toBe('succeeded');
     expect(after.rows[0]).toEqual({ source: true, feed: true, cursor: true });
+    await expect(admin.query("UPDATE source_items SET title=title WHERE source_binding_id=$1", [hn.binding]))
+      .rejects.toMatchObject({ code: '42501' });
+    const scopedReader = new Client({ connectionString: fixtureWorkerUrl.toString() });
+    await scopedReader.connect();
+    try {
+      await scopedReader.query('BEGIN');
+      await scopedReader.query("SELECT set_config('social_monitor.tenant_id',$1,true), set_config('social_monitor.workspace_id',$2,true)",
+        [tenant, randomUUID()]);
+      const outside = await scopedReader.query<{ count: number }>('SELECT count(*)::int AS count FROM source_items');
+      expect(outside.rows[0]?.count).toBe(0);
+      await scopedReader.query("SELECT set_config('social_monitor.workspace_id',$1,true)", [workspace]);
+      const inside = await scopedReader.query<{ count: number }>('SELECT count(*)::int AS count FROM source_items');
+      expect(inside.rows[0]?.count).toBeGreaterThan(0);
+      await scopedReader.query('ROLLBACK');
+    } finally { await scopedReader.end(); }
     expect(requestsWhileHeld).toBeGreaterThan(0);
     expect(cancellationsWhileHeld).toBe(0);
     expect(persisted).toBe(true);
