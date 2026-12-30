@@ -20,7 +20,7 @@ if (process.env.SOURCE_INDEPENDENCE_TEST_REQUIRED === '1' && (!url || !root)) {
 }
 const postgresTest = url && root ? it : it.skip;
 
-postgresTest('persists a healthy source in PostgreSQL while X is stalled', async () => {
+postgresTest('isolates sources across network stalls, database locks and shared items', async () => {
   const parsed = new URL(url!);
   if (parsed.protocol !== 'postgresql:' || parsed.hostname !== '127.0.0.1' || !parsed.port ||
       ['5432', '5433'].includes(parsed.port) || parsed.password || parsed.search || parsed.hash ||
@@ -380,6 +380,60 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
       if (sharedRun) await sharedRun.catch(() => undefined);
       sharedFetch.mockRestore(); projectionSpy.mockRestore();
     }
+    // Two blocked writes from one provider must not exhaust the database
+    // pool and prevent a different provider from completing its own scan.
+    for (const lockTable of ['feed_items', 'source_items'] as const) {
+    const blockers = new Client({ connectionString: url }); await blockers.connect();
+    let releaseReddit!: () => void;
+    const redditMayFetch = new Promise<void>((resolve) => { releaseReddit = resolve; });
+    const lockSpy = jest.spyOn(RegistrySourceFetcherAdapter.prototype, 'fetch').mockImplementation(async (command) => {
+      if (command.sourceBindingId === reddit.binding) await redditMayFetch;
+      const isFirst = command.sourceBindingId === hn.binding, isSecond = command.sourceBindingId === hn2.binding;
+      return { items: [{ externalId: isFirst ? 'synthetic-hn' : isSecond ? 'shared-hn-id' : 'synthetic-reddit',
+        canonicalUrl: isFirst ? 'https://example.test/synthetic-hn' : isSecond ? 'https://example.test/shared-hn' : 'https://example.test/synthetic-reddit',
+        title: 'Synthetic pool isolation update', body: 'Synthetic', publishedAt: now }], warnings: [],
+        nextCursor: isFirst ? `pool-${lockTable}-hn-first` : isSecond ? `pool-${lockTable}-hn-second` : `pool-${lockTable}-reddit`,
+        telemetry: { targetItemCount: 1, collectedItemCount: 1, acceptedItemCount: 1, outsideWindowItemCount: 0,
+          pageCount: 1, paginationDuplicateItemCount: 0, paginationStopReason: 'target_items', rateLimitEventCount: 0,
+          newestAcceptedPublishedAt: end } };
+    });
+    let poolRun: ReturnType<typeof executeCleanRealDayProviderAcquisition> | undefined;
+    let healthyWhileLocked = false, blockedWriters = 0, blockedCursors = -1;
+    try {
+      await blockers.query('BEGIN');
+      const locks = await blockers.query(`SELECT id FROM ${lockTable} WHERE tenant_id=$1 AND canonical_url IN ('https://example.test/synthetic-hn','https://example.test/shared-hn') FOR UPDATE`, [tenant]);
+      expect(locks.rowCount).toBe(2);
+      poolRun = executeCleanRealDayProviderAcquisition({ targets: [target(hn), { ...target(hn), sourceBindingId: hn2.binding,
+        scanPolicyId: hn2.policy }, redditTargetForDeadline(reddit, target(hn))], connection,
+        durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader, requestedUtcDay: day,
+        targetWindowEndedAt: end, runStartedAt: new Date(), waitForXReadiness: false });
+      const waitUntil = Date.now() + 4000;
+      while (Date.now() < waitUntil) {
+        const active = await admin.query<{ count: number }>("SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query ILIKE $1", [`%${lockTable}%`]);
+        blockedWriters = active.rows[0]!.count;
+        if (blockedWriters >= 2) break;
+        await new Promise<void>((resolve) => setTimeout(resolve, 50));
+      }
+      releaseReddit();
+      const progressUntil = Date.now() + 5000;
+      while (Date.now() < progressUntil) {
+        const result = await admin.query<{ completed: boolean }>("SELECT EXISTS(SELECT 1 FROM cursor_checkpoints WHERE tenant_id=$1 AND cursor_payload->>'cursor'=$2) AS completed", [tenant, `pool-${lockTable}-reddit`]);
+        if (result.rows[0]!.completed) { healthyWhileLocked = true; break; }
+        await new Promise<void>((resolve) => setTimeout(resolve, 50));
+      }
+      const retained = await admin.query<{ count: number }>(
+        "SELECT count(*)::int AS count FROM cursor_checkpoints WHERE tenant_id=$1 AND cursor_payload->>'cursor' IN ($2,$3)", [tenant, `pool-${lockTable}-hn-first`, `pool-${lockTable}-hn-second`]);
+      blockedCursors = retained.rows[0]!.count;
+    } finally {
+      releaseReddit(); await blockers.query('ROLLBACK'); await blockers.end();
+      if (poolRun) await poolRun.catch(() => undefined);
+      lockSpy.mockRestore();
+    }
+    expect(blockedWriters).toBe(2);
+    expect(healthyWhileLocked).toBe(true);
+    expect(blockedCursors).toBe(0);
+    }
+
     // The newer binding may persist its source item before its feed write.
     // The older binding must fail rather than advance its cursor in that gap.
     let holdFirst!: () => void, holdSecond!: () => void, releaseFirst!: () => void, releaseSecond!: () => void;
@@ -499,7 +553,7 @@ postgresTest('persists a healthy source in PostgreSQL while X is stalled', async
     if (old.timeout === undefined) delete process.env.X_COLLECTOR_GRPC_TIMEOUT_MS; else process.env.X_COLLECTOR_GRPC_TIMEOUT_MS = old.timeout;
     jest.restoreAllMocks();
   }
-}, 40_000);
+}, 75_000);
 
 function redditTargetForDeadline(
   source: { binding: string; policy: string }, original: CleanRealDaySourceBindingTarget,
