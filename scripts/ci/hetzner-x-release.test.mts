@@ -33,6 +33,22 @@ test('X requires explicit manual owner intent and never joins an automatic cohor
   assert.match(workflow, /persist-credentials: false/u);
 });
 
+test('X accepts an absent optional username only for non-refresh intents', () => {
+  for (const action of ['activate', 'verify', 'rollback', 'recover']) {
+    const inputs = { source_sha: sha, ci_run_id: run, action };
+    assert.deepEqual(request({ ...event, inputs }, env), { sha, run, action, username: '' });
+    assert.equal(request({ ...event, inputs: { ...inputs, username: '' } }, env).username, '');
+    for (const username of ['fixture_handle', null, undefined, ' '])
+      assert.throws(() => request({ ...event, inputs: { ...inputs, username } }, env));
+    assert.throws(() => request({ ...event, inputs: { ...inputs, extra: '' } }, env));
+  }
+  const inputs = { source_sha: sha, ci_run_id: run, action: 'session-refresh' };
+  for (const candidate of [inputs, { ...inputs, username: '' }, { ...inputs, username: undefined }])
+    assert.throws(() => request({ ...event, inputs: candidate }, env));
+  assert.equal(request(event, env).username, 'fixture_handle');
+  assert.throws(() => request({ ...event, inputs: { ...event.inputs, extra: '' } }, env));
+});
+
 test('X SSH grammar admits one known command and refuses arbitrary exec and whitespace', () => {
   assert.equal(command('x-session-refresh', [sha, run, 'fixture_handle', '456']),
     `x-session-refresh ${sha} ${run} fixture_handle 456`);
