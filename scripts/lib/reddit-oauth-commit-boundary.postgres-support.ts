@@ -103,6 +103,44 @@ export async function assertOAuthCommitBoundary(admin: Pool, writerUrl: string,
       await expect(admin.query('SELECT social_monitor_oauth_receipt.register_admission($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
         [attemptId,manifestHash,part.key,plan.planSha256,scope.tenantId,scope.workspaceId,scope.interestId,scope.sourceBindingId,plan.day,plan.selectedIds.map(id=>'reddit:'+id)])).rejects.toThrow();}
   }
+  // Distinct qualified partitions exercise the real receipt path for an existing
+  // single item, then for a missing feed without registering a partition twice.
+  for(const [caseNo,ids] of [[0,[roster[0]!]], [1,[roster[0]!,roster[1]!]]] as const) {
+    if(caseNo===1){
+      await admin.query('ALTER TABLE feed_items DISABLE TRIGGER social_monitor_current_source_rows');
+      try {
+        await admin.query("DELETE FROM feed_signal_baseline_samples WHERE feed_item_id IN (SELECT f.id FROM feed_items f JOIN source_items s ON s.id=f.source_item_id WHERE s.provider_item_id=$1)",['reddit:'+roster[0]]);
+        await admin.query("DELETE FROM feed_items WHERE source_item_id IN (SELECT id FROM source_items WHERE provider_item_id=$1)",['reddit:'+roster[0]]);
+      } finally {await admin.query('ALTER TABLE feed_items ENABLE ALWAYS TRIGGER social_monitor_current_source_rows');}
+    }
+    const plan=planRedditOAuthPrepared({...input,day:'2026-12-19',selectedIds:ids});
+    const part={key:redditOAuthPartitionKey(plan.datasetSha256,scope,plan.day,plan.selectedIds),day:plan.day,
+      selectedIds:plan.selectedIds,eligibilityBatchIndexes:[0],planSha256:plan.planSha256};
+    const bytes=Buffer.from(JSON.stringify({...rawManifest,partitions:[part]}));
+    const digest=createHash('sha256').update(bytes).digest('hex');
+    const singleManifest=readRedditOAuthNativeManifest(bytes,digest,new Date('2026-12-30T00:00:00Z'));
+    const attempt=`20261227T010207Z-${String(caseNo).padStart(8,'0')}-3333-3333-3333-333333333333`;
+    expect((await admin.query('SELECT social_monitor_oauth_receipt.register_admission($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) AS status',
+      [attempt,digest,part.key,plan.planSha256,scope.tenantId,scope.workspaceId,scope.interestId,scope.sourceBindingId,plan.day,plan.selectedIds.map(id=>'reddit:'+id)])).rows[0].status).toBe('registered');
+    await admin.query(`ALTER ROLE social_monitor_collection_v2 LOGIN VALID UNTIL '${new Date(Date.now()+10*60_000).toISOString()}'`);
+    const connection=await getWriter();
+    let calls=0;
+    const guarded=caseNo===0?{ $transaction:async (...args:unknown[])=>{calls++;
+      await Reflect.apply(connection.$transaction,connection,args);throw new Error('synthetic single-item acknowledgement lost after COMMIT');
+    }} as unknown as typeof connection:connection;
+    const write=()=>writeRedditOAuthPreparedWithReceipt({plan,manifest:singleManifest,configBytes:config,attemptId:attempt,connection:guarded,
+      ids:{generate:randomUUID},clock:new FixedClock(new Date('2026-12-30T00:00:00Z'))});
+    if(caseNo===0){await expect(write()).rejects.toThrow('synthetic single-item acknowledgement lost after COMMIT');expect(calls).toBe(1);}
+    else expect(await write()).toMatchObject({selected:2,alreadyPresent:1,inserted:0,repaired:1,projected:1});
+    await closeWriter();
+    await admin.query("ALTER ROLE social_monitor_collection_v2 NOLOGIN VALID UNTIL '2000-01-01'");
+    await admin.query('SELECT social_monitor_oauth_receipt.close_admission($1)',[attempt]);
+    const receipt=(await admin.query('SELECT selected,already_present,inserted,repaired,projected,baseline FROM social_monitor_oauth_receipt.commits WHERE attempt_id=$1',[attempt])).rows[0];
+    expect(receipt).toEqual(caseNo===0?{selected:1,already_present:1,inserted:0,repaired:0,projected:0,baseline:0}:
+      {selected:2,already_present:1,inserted:0,repaired:1,projected:1,baseline:1});
+    const seal=(await admin.query('SELECT social_monitor_oauth_receipt.seal_completion($1,$2,$3,$4) AS seal',[attempt,digest,part.key,plan.planSha256])).rows[0].seal;
+    expect((await admin.query('SELECT social_monitor_oauth_receipt.verify_completion($1,$2,$3,$4,$5) AS ok',[attempt,digest,part.key,plan.planSha256,seal])).rows[0].ok).toBe(true);
+  }
   expect(await counts()).toEqual({sources:6470,feeds:6470});
   expect(await cursor()).toEqual(before);
   const reader = new Pool({ connectionString: writerUrl, max: 1 });
@@ -110,10 +148,10 @@ export async function assertOAuthCommitBoundary(admin: Pool, writerUrl: string,
   try {const client=await reader.connect(); try {
     await client.query('BEGIN');
     await client.query("SELECT set_config('social_monitor.tenant_id',$1,true),set_config('social_monitor.workspace_id',$2,true)",[scope.tenantId,scope.workspaceId]);
-    const read="SELECT count(*)::int AS n FROM source_items WHERE provider_item_id LIKE 'reddit:t3_bd%'";
-    expect((await client.query(read)).rows[0].n).toBe(6470);
+    const read="SELECT (SELECT count(*)::int FROM source_items WHERE provider_item_id LIKE 'reddit:t3_bd%') AS sources,(SELECT count(*)::int FROM feed_items WHERE canonical_url LIKE '%/comments/bd%') AS feeds";
+    expect((await client.query(read)).rows[0]).toEqual({sources:6470,feeds:6470});
     await client.query("SELECT set_config('social_monitor.workspace_id',$1,true)",['00000000-0000-7000-8000-000000000099']);
-    expect((await client.query(read)).rows[0].n).toBe(0);
+    expect((await client.query(read)).rows[0]).toEqual({sources:0,feeds:0});
     await client.query('ROLLBACK');
   } finally {client.release();}} finally {await reader.end();}
   await admin.query("ALTER ROLE social_monitor_collection_v2 NOLOGIN VALID UNTIL '2000-01-01'");
