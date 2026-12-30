@@ -218,3 +218,12 @@ provider, changed counts and missing native verification. This is partial
 attempt evidence, not proof of complete historical coverage. It is not wired
 into the native router or installer, and failed/unknown attempts still require
 separate safe terminal handling before production admission.
+
+The sandbox-rendered prior-history check now recognizes the no-write terminal
+only for historical Reddit, calls that validator, and forbids an automatic
+same-day retry even when no data was found. A full prior-history shell fixture
+covers the successful partial and no-write paths, changed counts, missing
+native verification, role closure and the same-day fence. A negative control
+that removes the no-write validator is detected. The production route still
+refuses this mode: the real cleanup does not yet publish this state, and its
+installation, lifecycle and failed-attempt recovery remain unqualified.

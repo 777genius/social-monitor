@@ -93,6 +93,7 @@ test('rendered host preclaim checks partial proof, closed role and same-day repl
   assert.ok(start >= 0 && end > start);
   const segment = preclaim.slice(start, end + endLine.length);
   const harness = `source "$1"; source "$2"; source "$3"; ${slot}\n` +
+    'reddit_candidate_load_helpers() { source ops/reddit-history-candidate/terminal-proof.sh; reddit_native_writer_verify() { printf verified; }; }; ' +
     'artifact_path() { printf "%s\\n" "$ARTIFACT"; }; posts_preclaim_refuse() { exit 75; }; ' +
     'history_role_closed() { [[ "$ROLE_OK" == yes ]]; }; remove_container() { :; }; stop_watchdog() { :; }; sync() { :; }; ' +
     'previous="$RECORD"; previous_id=20261228T120000Z-00000000-0000-4000-8000-000000000001; mode=historical-reddit; day="$DAY"; ' +

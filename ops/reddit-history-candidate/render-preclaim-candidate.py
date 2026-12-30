@@ -49,8 +49,29 @@ def protect_reddit_terminal(preclaim):
     old = '( $previous_mode == historical-hn-rss || $previous_mode == historical-reddit-x || $previous_mode == historical-x-late )'
     new = '( $previous_mode == historical-hn-rss || $previous_mode == historical-reddit-x || $previous_mode == historical-x-late || $previous_mode == historical-reddit )'
     preclaim = replace_exact(preclaim, old, new, 3)
-    anchor = '  if [[ ${previous_fields[0]} == COMPLETED_PARTIAL && ${previous_fields[4]} == collector_exit=0 ]]; then\n'
-    guard = '''  if [[ $previous_mode == historical-reddit ]]; then
+    preclaim = replace_exact(preclaim,
+        '${previous_fields[0]} != COMPLETED_VALIDATED && ${previous_fields[0]} != COMPLETED_PARTIAL',
+        '${previous_fields[0]} != COMPLETED_VALIDATED && ${previous_fields[0]} != COMPLETED_PARTIAL && ${previous_fields[0]} != COMPLETED_NO_WRITES')
+    preclaim = replace_exact(preclaim,
+        '        ${previous_fields[5]} != exit=0 || ${previous_fields[6]} != before=* ||',
+        '        ( ${previous_fields[0]} == COMPLETED_NO_WRITES && ( ${previous_fields[1]} != mode=historical-reddit || ${previous_fields[4]} != collector_exit=1 ) ) ||\n'
+        '        ${previous_fields[5]} != exit=0 || ${previous_fields[6]} != before=* ||')
+    preclaim = replace_exact(preclaim,
+        '&& ${previous_fields[0]} == COMPLETED_PARTIAL ) ) ]] || posts_preclaim_refuse 778 PRIOR_HISTORY',
+        '&& ${previous_fields[0]} == COMPLETED_PARTIAL ) ||\n'
+        '         ( $previous_mode == historical-reddit && ${previous_fields[0]} == COMPLETED_NO_WRITES ) ) ]] || posts_preclaim_refuse 778 PRIOR_HISTORY')
+    preclaim = replace_exact(preclaim,
+        '&& ${previous_fields[0]} == COMPLETED_PARTIAL ]]; then\n    previous_artifact_hash=',
+        '&& ( ${previous_fields[0]} == COMPLETED_PARTIAL || ( $previous_mode == historical-reddit && ${previous_fields[0]} == COMPLETED_NO_WRITES ) ) ]]; then\n    previous_artifact_hash=')
+    preclaim = replace_exact(preclaim,
+        '  if [[ ${previous_fields[0]} == COMPLETED_PARTIAL && ${previous_fields[4]} == collector_exit=0 ]]; then\n',
+        '  if [[ ${previous_fields[0]} == COMPLETED_NO_WRITES && $previous_mode == historical-reddit ]]; then\n'
+        '    declare -F reddit_candidate_load_helpers >/dev/null && reddit_candidate_load_helpers &&\n'
+        '      declare -F reddit_best_effort_no_write_terminal_proof >/dev/null &&\n'
+        '      reddit_best_effort_no_write_terminal_proof "$previous/state" "$previous/completion-proof" "$previous_path" "$previous_day" || posts_preclaim_refuse "$LINENO" PRIOR_HISTORY\n'
+        '  elif [[ ${previous_fields[0]} == COMPLETED_PARTIAL && ${previous_fields[4]} == collector_exit=0 ]]; then\n')
+    anchor = '  if [[ ${previous_fields[0]} == COMPLETED_NO_WRITES && $previous_mode == historical-reddit ]]; then\n'
+    guard = '''  if [[ $previous_mode == historical-reddit && ${previous_fields[0]} != COMPLETED_NO_WRITES ]]; then
     declare -F reddit_candidate_load_helpers >/dev/null && reddit_candidate_load_helpers &&
       declare -F reddit_best_effort_terminal_proof >/dev/null &&
       reddit_best_effort_terminal_proof "$previous/state" "$previous/completion-proof" "$previous_path" "$previous_day" || posts_preclaim_refuse "$LINENO" PRIOR_HISTORY
@@ -112,6 +133,9 @@ def main():
         '  historical-reddit) echo "SANDBOX_CANDIDATE_NOT_QUALIFIED" >&2; exit 78 ;;\n  historical-hn-rss)\n')
     router = replace_exact(router, 'provider_policy=/usr/local/sbin/social-monitor-posts-provider-policy.sh\n',
         reddit_helper_loader() + 'provider_policy=/usr/local/sbin/social-monitor-posts-provider-policy.sh\n')
+    router = replace_exact(router, '  if [[ $mode != current-slot ]]; then\n',
+        '  if [[ $mode == historical-reddit && $old_mode == historical-reddit && $old_day == "$day" ]]; then return 1; fi\n'
+        '  if [[ $mode != current-slot ]]; then\n')
     router = prepare_reddit_cleanup(router)
     policy = replace_exact(protect_unknown_current_execution(original['social-monitor-posts-provider-policy.sh']),
         '  if [[ $artifact_mode == historical-x-late ]]; then\n',

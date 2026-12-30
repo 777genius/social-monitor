@@ -13,7 +13,7 @@ test('full sandbox preclaim refuses an inconsistent Reddit terminal before the n
   const record = join(root, 'posts-once', id), artifactDir = join(root, artifactName);
   mkdirSync(record, { recursive: true }); mkdirSync(artifactDir);
   const artifact = join(artifactDir, 'reader-summary-clean-real-day-collection.2026-12-19.v1.json');
-  const bytes = readFileSync('ops/reddit-history-candidate/fixture-report.json');
+  let bytes = readFileSync('ops/reddit-history-candidate/fixture-report.json');
   const hash = input => createHash('sha256').update(input).digest('hex');
   writeFileSync(artifact, bytes);
   const writeState = after => {
@@ -60,7 +60,33 @@ m.OUTPUT=pathlib.Path(sys.argv[1])/'rendered'; m.main()`;
     assert.equal(check(), 75);
     writeFileSync(helper, original);
     writeState('1,1'); assert.equal(check(), 75);
-    const guard = `  if [[ $previous_mode == historical-reddit ]]; then
+    const empty = JSON.parse(bytes.toString());
+    empty.scans[0].fetched = 0; empty.scans[0].inserted = 0; empty.scans[0].projected = 0;
+    empty.targetWindow = { providerCounts: {}, newestItemAtByProvider: {} };
+    bytes = Buffer.from(JSON.stringify(empty)); writeFileSync(artifact, bytes);
+    const emptyState = `COMPLETED_NO_WRITES mode=historical-reddit date=2026-12-19 artifact=${artifactName} collector_exit=1 exit=0 before=1,1 after=1,1\n`;
+    const writeEmpty = (text) => {
+      writeFileSync(join(record, 'state'), text);
+      writeFileSync(join(record, 'completion-proof'), `sha256=${hash(text)} artifact_sha256=${hash(bytes)}\n`);
+    };
+    writeEmpty(emptyState); assert.equal(check(), 0);
+    assert.equal(check('2026-12-19'), 75);
+    assert.equal(check('2026-12-20', 'no'), 75);
+    assert.equal(check('2026-12-20', 'yes', 'no'), 75);
+    writeEmpty(emptyState.replace('mode=historical-reddit', 'mode=historical-x-late')); assert.equal(check(), 75);
+    writeEmpty(emptyState.replace('collector_exit=1', 'collector_exit=0')); assert.equal(check(), 75);
+    writeEmpty(emptyState.replace('after=1,1', 'after=2,1')); assert.equal(check(), 75);
+    const emptyGuard = `    declare -F reddit_candidate_load_helpers >/dev/null && reddit_candidate_load_helpers &&
+      declare -F reddit_best_effort_no_write_terminal_proof >/dev/null &&
+      reddit_best_effort_no_write_terminal_proof "$previous/state" "$previous/completion-proof" "$previous_path" "$previous_day" || posts_preclaim_refuse "$LINENO" PRIOR_HISTORY
+`;
+    assert.equal(preclaim.split(emptyGuard).length, 2);
+    writeFileSync(preclaimPath, preclaim.replace(emptyGuard, '    :\n'));
+    assert.equal(check(), 0, 'the regression must detect the omitted no-write proof');
+    writeFileSync(preclaimPath, preclaim);
+    bytes = readFileSync('ops/reddit-history-candidate/fixture-report.json'); writeFileSync(artifact, bytes);
+    writeState('1,1');
+    const guard = `  if [[ $previous_mode == historical-reddit && \${previous_fields[0]} != COMPLETED_NO_WRITES ]]; then
     declare -F reddit_candidate_load_helpers >/dev/null && reddit_candidate_load_helpers &&
       declare -F reddit_best_effort_terminal_proof >/dev/null &&
       reddit_best_effort_terminal_proof "$previous/state" "$previous/completion-proof" "$previous_path" "$previous_day" || posts_preclaim_refuse "$LINENO" PRIOR_HISTORY
