@@ -53,7 +53,7 @@ const sourceIsolation = (w) => w.jobs.backend_unit_shards.steps.find((step) =>
   step.name === 'Prove source isolation on native PostgreSQL 18');
 for (const [label, mutate] of [
   ['missing source isolation proof', (w) => w.jobs.backend_unit_shards.steps.splice(w.jobs.backend_unit_shards.steps.indexOf(sourceIsolation(w)), 1)],
-  ['duplicate source isolation proof', (w) => w.jobs.backend_unit_shards.steps.push(structuredClone(sourceIsolation(w)))],
+  ['duplicate source isolation proof', (w) => w.jobs.backend_unit_shards.steps.push(globalThis.structuredClone(sourceIsolation(w)))],
   ['source isolation before PG18 setup', (w) => {
     const steps = w.jobs.backend_unit_shards.steps;
     steps.splice(5, 0, steps.splice(steps.indexOf(sourceIsolation(w)), 1)[0]);
