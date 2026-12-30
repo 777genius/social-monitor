@@ -43,6 +43,7 @@ import {
   type DailyProviderCatchUpPlan,
 } from "./lib/reader-summary-daily-provider-catch-up";
 import {
+  assertKnownCollectionExecutions,
   collectionArtifactPassesBlockingValidation,
   readExactDayCollectionArtifact,
   refreshCollectionArtifactTargetWindow,
@@ -202,6 +203,7 @@ function recalculateExistingReport(): void {
   const report = JSON.parse(
     readFileSync(outputPath, "utf8"),
   ) as CleanRealDayCollectionReport;
+  assertKnownCollectionExecutions(report);
   const qualityGates = recalculateProductionBlockingPolicyGates(
     report.qualityGates,
     report.scans,
