@@ -8,6 +8,7 @@ import { defaultPostgresRuntimePoolConfig, PostgresRuntimePoolRegistry } from '@
 import { loadPrismaRuntimeClient } from '@social-monitor/platform-persistence/prisma-runtime-client';
 import { guardPostgresPoolCommitAcknowledgements } from '../../libs/platform/persistence/src/postgres-runtime-pool-commit-ack';
 import { assertNativeOAuthWriter } from './reddit-oauth-native-writer.postgres-support';
+import { assertOAuthCommitBoundary } from './reddit-oauth-commit-boundary.postgres-support';
 import { preparedFixture, preparedScope } from './reddit-oauth-prepared.spec-support';
 import { planRedditOAuthPrepared } from './reddit-oauth-prepared-plan';
 import { redditOAuthPartitionKey, type RedditOAuthNativeManifest } from './reddit-oauth-native-manifest';
@@ -181,6 +182,10 @@ testV2('native OAuth writer honors exact v2 guard in a disposable PostgreSQL clu
       JOIN source_items s ON s.id=e.item_id WHERE e.attempt_id=$1 AND e.kind='source'
       AND e.row_sha256<>encode(sha256(convert_to(to_jsonb(s)::text,'UTF8')),'hex')`,[attemptId])).rows[0].count);
     expect(await mismatches()).toBe(0);
+    await assertOAuthCommitBoundary(admin,writerUrl.toString(),async()=>{
+      lease=await registry.acquire(defaultPostgresRuntimePoolConfig(writerUrl.toString(),'ingestion-worker'),Client);
+      return lease.client as never;
+    },async()=>{await lease?.close();lease=undefined;});
 
   } finally {await lease?.close();await admin.end();}
-},20_000);
+},600_000);
