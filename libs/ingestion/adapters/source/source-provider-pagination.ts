@@ -29,6 +29,7 @@ export async function scanSourceProviderPages(
   initialPlan: SourceProviderScanPlan,
   context: SourceProviderScanContext,
 ): Promise<ScanWithTelemetryResult> {
+  context.signal?.throwIfAborted();
   const policyResult = readAdaptivePaginationPolicy({
     config: context.config,
     cursorModel: provider.capabilityProfile().cursorModel,
@@ -37,6 +38,7 @@ export async function scanSourceProviderPages(
 
   if (!policyResult.enabled) {
     const result = await provider.scan(initialPlan, context);
+    context.signal?.throwIfAborted();
     const resultWithWarning =
       policyResult.warning === undefined
         ? result
@@ -66,11 +68,13 @@ export async function scanSourceProviderPages(
   let rateLimitEventCount = 0;
 
   for (let page = 0; page < policyResult.policy.maxPages; page += 1) {
+    context.signal?.throwIfAborted();
     let result: SourceProviderScanResult;
 
     try {
       result = await provider.scan({ ...initialPlan, cursor }, context);
     } catch (error) {
+      context.signal?.throwIfAborted();
       if (page === 0) {
         throw error;
       }
@@ -111,6 +115,7 @@ export async function scanSourceProviderPages(
       };
     }
 
+    context.signal?.throwIfAborted();
     rateLimitEventCount += countRateLimitWarnings(result.warnings);
     const pageStats = accumulator.appendPage(result);
     if (result.collection !== undefined) {

@@ -70,19 +70,25 @@ export class GrpcXDailyCollectorClient implements XDailyCollectorClientPort {
     const grpcRequest = toGrpcRequest(request);
 
     return new Promise((resolve, reject) => {
-      this.client.collectDailySearch(
+      if (request.signal?.aborted) { reject(new Error('X collection aborted')); return; }
+      const callRef: { current?: { cancel(): void } } = {};
+      let finished = false;
+      const abort = () => callRef.current?.cancel();
+      callRef.current = this.client.collectDailySearch(
         grpcRequest,
         metadata,
         { deadline },
         (error, response) => {
-          if (error !== null) {
-            reject(error);
-            return;
-          }
-
+          finished = true;
+          request.signal?.removeEventListener('abort', abort);
+          if (error !== null) { reject(error); return; }
           resolve(fromGrpcResponse(response));
         },
       );
+      if (!finished) {
+        request.signal?.addEventListener('abort', abort, { once: true });
+        if (request.signal?.aborted) abort();
+      }
     });
   }
 

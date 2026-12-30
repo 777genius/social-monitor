@@ -30,6 +30,7 @@ import { readAdaptivePaginationPolicy } from '../adaptive-source-pagination';
 /** Multi-lane retrieval, pagination, dedupe and comment hydration under one provider scan. */
 export async function collectRedditScanPasses(client: RedditClientPort, params: {
   readonly accessToken: string;
+  readonly signal?: AbortSignal;
   readonly userAgent: string | undefined;
   readonly plan: SourceProviderScanPlan;
   readonly passes: readonly RedditScanPass[];
@@ -63,6 +64,7 @@ export async function collectRedditScanPasses(client: RedditClientPort, params: 
   let firstFailure: unknown;
 
   for (const pass of params.passes) {
+    params.signal?.throwIfAborted();
     const limit = pass.maxItems ?? perPassFallbackLimit;
     const minScore = pass.minScore ?? params.fallbackMinScore;
     const commentExpansion = selectedCommentExpansionForPass({
@@ -80,6 +82,7 @@ export async function collectRedditScanPasses(client: RedditClientPort, params: 
     const maxPages = paginationPolicy?.maxPages ?? 1;
 
     for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
+      params.signal?.throwIfAborted();
       let page: RedditListingPage;
 
       try {
@@ -87,6 +90,7 @@ export async function collectRedditScanPasses(client: RedditClientPort, params: 
           pass.mode === "listing"
             ? await client.listSubredditPosts({
                 accessToken: params.accessToken,
+                signal: params.signal,
                 userAgent: params.userAgent,
                 subreddit: pass.subreddit,
                 listing: pass.listing,
@@ -103,6 +107,7 @@ export async function collectRedditScanPasses(client: RedditClientPort, params: 
               })
             : await client.searchPosts({
                 accessToken: params.accessToken,
+                signal: params.signal,
                 userAgent: params.userAgent,
                 query: pass.query,
                 sort: pass.searchSort,
@@ -111,6 +116,7 @@ export async function collectRedditScanPasses(client: RedditClientPort, params: 
                 after: cursor,
               });
       } catch (error) {
+        params.signal?.throwIfAborted();
         incompleteScan = true;
         firstFailure ??= error;
         if (pageIndex === 0) {
@@ -121,6 +127,7 @@ export async function collectRedditScanPasses(client: RedditClientPort, params: 
         break;
       }
 
+      params.signal?.throwIfAborted();
       pageCount += 1;
       let pageNewItemCount = 0;
       let pageDuplicateItemCount = 0;
@@ -218,6 +225,7 @@ export async function collectRedditScanPasses(client: RedditClientPort, params: 
     }
   }
 
+  params.signal?.throwIfAborted();
   // Retry incomplete historical windows; expose partial live scans as incomplete.
   if (firstFailure !== undefined &&
       ((targetPublishedWindow !== undefined && !openWindow) || failedPasses === params.passes.length)) {
@@ -236,6 +244,7 @@ export async function collectRedditScanPasses(client: RedditClientPort, params: 
   const conversationResult = await fetchSelectedRedditCandidateComments({
     client: client,
     accessToken: params.accessToken,
+    signal: params.signal,
     userAgent: params.userAgent,
     candidates: rankedCandidates.slice(
       0,
@@ -243,6 +252,7 @@ export async function collectRedditScanPasses(client: RedditClientPort, params: 
     ),
   });
 
+  params.signal?.throwIfAborted();
   return {
     items: rankedItems,
     conversationUnits: conversationResult.conversationUnits,
