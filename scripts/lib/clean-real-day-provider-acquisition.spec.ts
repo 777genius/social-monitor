@@ -1,5 +1,6 @@
 import {
   currentDatabaseAccess,
+  currentDatabaseLockTimeout,
   type DatabaseAccess,
 } from "@social-monitor/platform-persistence";
 
@@ -7,7 +8,6 @@ import type { CleanRealDayCollectionReport } from "./clean-real-day-collection-r
 import {
   buildLiveRuntime,
   cleanRealDayFeedProjectionClient,
-  cleanRealDaySourceItemClient,
   executeCleanRealDayProviderAcquisition,
   requestedUtcDayIsClosed,
   runCleanRealDayProviderAcquisitionPlan,
@@ -460,14 +460,17 @@ describe("clean real-day provider acquisition", () => {
       tenantId: "93d91443-5598-4f2e-baa5-a85cbe30b9c4",
       workspaceId: "2b61fe09-5f67-4e34-874d-7e92210d73aa",
     };
-    let observedAccess: ReturnType<typeof currentDatabaseAccess>;
+    let observedAccess: ReturnType<typeof currentDatabaseAccess>, observedLockTimeout: number | undefined;
 
     await runCleanRealDayLiveTargetWithDatabaseAccess(scope, async () => {
       observedAccess = currentDatabaseAccess();
+      observedLockTimeout = currentDatabaseLockTimeout();
     });
 
     expect(observedAccess).toEqual({ kind: "tenant", ...scope });
+    expect(observedLockTimeout).toBe(2_000);
     expect(currentDatabaseAccess()).toBeUndefined();
+    expect(currentDatabaseLockTimeout()).toBeUndefined();
   });
 
   it("discovers targets with explicit system database access", async () => {
@@ -541,48 +544,6 @@ describe("clean real-day provider acquisition", () => {
     await expect(
       discoverSingleScopeCleanRealDayTargets(async () => targets),
     ).resolves.toBe(targets);
-  });
-
-  it("bounds source transaction locks without changing other client delegates", async () => {
-    const execute = jest.fn().mockResolvedValue(0);
-    const operation = jest.fn().mockResolvedValue("done");
-    const sourceItem = {};
-    const transaction = jest.fn(async (work: (value: unknown) => Promise<string>) => work({ $executeRawUnsafe: execute }));
-    const client = cleanRealDaySourceItemClient({ sourceItem, $transaction: transaction } as never);
-    expect(client.sourceItem).toBe(sourceItem);
-    await expect(client.$transaction(operation, { isolationLevel: "Serializable" })).resolves.toBe("done");
-    expect(execute).toHaveBeenCalledWith("SET LOCAL lock_timeout = '2000ms'");
-    expect(execute.mock.invocationCallOrder[0]).toBeLessThan(operation.mock.invocationCallOrder[0]!);
-  });
-
-  it("fails closed when a source transaction cannot set its lock deadline", async () => {
-    const operation = jest.fn().mockResolvedValue("done");
-    const transaction = jest.fn(async (work: (value: unknown) => Promise<string>) => work({}));
-    const client = cleanRealDaySourceItemClient({ $transaction: transaction } as never);
-    await expect(client.$transaction(operation, { isolationLevel: "Serializable" }))
-      .rejects.toThrow("Collection lock deadline unavailable");
-    expect(operation).not.toHaveBeenCalled();
-  });
-
-  it("sets a transaction-local feed lock deadline before projection", async () => {
-    const execute = jest.fn().mockResolvedValue(0);
-    const operation = jest.fn().mockResolvedValue("done");
-    const transaction = jest.fn(async (work: (value: unknown) => Promise<string>) => work({ $executeRawUnsafe: execute }));
-    const client = cleanRealDayFeedProjectionClient({ feedItem: {} as never,
-      feedSignalBaselineSample: {} as never, $transaction: transaction as never });
-    await expect(client.$transaction(operation, { isolationLevel: "Serializable" })).resolves.toBe("done");
-    expect(execute).toHaveBeenCalledWith("SET LOCAL lock_timeout = '2000ms'");
-    expect(execute.mock.invocationCallOrder[0]).toBeLessThan(operation.mock.invocationCallOrder[0]!);
-  });
-
-  it("fails closed if the feed transaction cannot set its lock deadline", async () => {
-    const operation = jest.fn().mockResolvedValue("done");
-    const transaction = jest.fn(async (work: (value: unknown) => Promise<string>) => work({}));
-    const client = cleanRealDayFeedProjectionClient({ feedItem: {} as never,
-      feedSignalBaselineSample: {} as never, $transaction: transaction as never });
-    await expect(client.$transaction(operation, { isolationLevel: "Serializable" }))
-      .rejects.toThrow("Collection lock deadline unavailable");
-    expect(operation).not.toHaveBeenCalled();
   });
 
   it("extends the feed projection transaction budget for 100-item writes", async () => {

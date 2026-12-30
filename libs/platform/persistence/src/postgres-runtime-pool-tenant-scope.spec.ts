@@ -3,6 +3,7 @@ import {
   runWithTenantDatabaseAccess,
 } from './database-access-context';
 import { guardRootClientDuringInteractiveTransaction } from './postgres-runtime-pool-transaction-guard';
+import { runWithDatabaseLockTimeout } from './database-lock-timeout-context';
 
 const tenantOne = '11111111-1111-4111-8111-111111111111';
 const workspaceOne = '22222222-2222-4222-8222-222222222222';
@@ -10,6 +11,68 @@ const tenantTwo = '33333333-3333-4333-8333-333333333333';
 const implicitTransactionOptions = { maxWait: 30_000, timeout: 300_000 };
 
 describe('PostgreSQL runtime tenant scope', () => {
+  it('sets the scoped lock timeout for implicit and interactive tenant transactions', async () => {
+    const fake = fakePrismaClient();
+    const client = guardRootClientDuringInteractiveTransaction(fake.client);
+    await runWithDatabaseLockTimeout(2_000, () => runWithTenantDatabaseAccess(
+      { tenantId: tenantOne, workspaceId: workspaceOne }, async () => {
+        await client.scanJob.findMany({ where: { tenantId: tenantOne, workspaceId: workspaceOne } });
+        await client.$transaction(async transaction => {
+          await transaction.feedItem.count({ where: { tenantId: tenantOne, workspaceId: workspaceOne } });
+        });
+      }));
+    expect(fake.calls).toEqual([
+      ['transaction', implicitTransactionOptions],
+      ['set_config', tenantOne, workspaceOne, 'false'],
+      ['raw', "SELECT set_config('lock_timeout', $1, true)", '2000ms'],
+      ['scanJob.findMany'],
+      ['transaction'],
+      ['set_config', tenantOne, workspaceOne, 'false'],
+      ['raw', "SELECT set_config('lock_timeout', $1, true)", '2000ms'],
+      ['feedItem.count'],
+    ]);
+  });
+
+  it('keeps the read-only transaction prologue ahead of both scoped settings', async () => {
+    const fake = fakePrismaClient();
+    const client = guardRootClientDuringInteractiveTransaction(fake.client);
+    await runWithDatabaseLockTimeout(2_000, () => runWithTenantDatabaseAccess(
+      { tenantId: tenantOne, workspaceId: workspaceOne }, () => client.$transaction(async transaction => {
+        await transaction.$executeRawUnsafe('SET TRANSACTION READ ONLY, DEFERRABLE');
+        await transaction.scanJob.findMany({ where: { tenantId: tenantOne, workspaceId: workspaceOne } });
+      })));
+    expect(fake.calls).toEqual([
+      ['transaction'], ['raw', 'SET TRANSACTION READ ONLY, DEFERRABLE'],
+      ['set_config', tenantOne, workspaceOne, 'false'],
+      ['raw', "SELECT set_config('lock_timeout', $1, true)", '2000ms'], ['scanJob.findMany'],
+    ]);
+  });
+
+  it('rejects changing the lock timeout after an interactive transaction is configured', async () => {
+    const fake = fakePrismaClient();
+    const client = guardRootClientDuringInteractiveTransaction(fake.client);
+    await runWithTenantDatabaseAccess({ tenantId: tenantOne, workspaceId: workspaceOne }, () =>
+      client.$transaction(async transaction => {
+        await transaction.scanJob.findMany({ where: { tenantId: tenantOne, workspaceId: workspaceOne } });
+        await expect(runWithDatabaseLockTimeout(2_000, () =>
+          transaction.feedItem.count({ where: { tenantId: tenantOne, workspaceId: workspaceOne } }),
+        )).rejects.toThrow('A Prisma transaction cannot change database lock timeout');
+      }));
+    expect(fake.calls.some(call => call[0] === 'feedItem.count')).toBe(false);
+  });
+
+  it('does not run a protected query if setting its scoped lock timeout fails', async () => {
+    const fake = fakePrismaClient(() => {
+      if (fake.calls.at(-1)?.[1] === "SELECT set_config('lock_timeout', $1, true)") throw new Error('lock timeout configuration failed');
+    });
+    const client = guardRootClientDuringInteractiveTransaction(fake.client);
+    await expect(runWithDatabaseLockTimeout(2_000, () => runWithTenantDatabaseAccess(
+      { tenantId: tenantOne, workspaceId: workspaceOne },
+      () => client.scanJob.findMany({ where: { tenantId: tenantOne, workspaceId: workspaceOne } }),
+    ))).rejects.toThrow('lock timeout configuration failed');
+    expect(fake.calls.some(call => call[0] === 'scanJob.findMany')).toBe(false);
+  });
+
   it('sets transaction-local scope and timeout options before an inferred tenant operation', async () => {
     const fake = fakePrismaClient();
     const client = guardRootClientDuringInteractiveTransaction(fake.client);

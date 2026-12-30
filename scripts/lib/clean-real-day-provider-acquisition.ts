@@ -23,7 +23,7 @@ import {
   type SourceRuntimeConfig,
 } from "@social-monitor/ingestion/ports";
 import { InMemoryMetricsRecorder } from "@social-monitor/platform-metrics";
-import { runWithTenantDatabaseAccess } from "@social-monitor/platform-persistence";
+import { runWithDatabaseLockTimeout, runWithTenantDatabaseAccess } from "@social-monitor/platform-persistence";
 import {
   CryptoIdGenerator,
   DomainError,
@@ -391,7 +391,7 @@ export const buildLiveRuntime = (params: {
   } : feedClient;
   const executeScan = new ExecuteScanUseCase(
     missingOnlyFetcher ?? fetcher,
-    new PrismaSourceItemRepository(cleanRealDaySourceItemClient(params.connection), params.xMissingOnly ? "insert-missing" : "update-existing"),
+    new PrismaSourceItemRepository(params.connection, params.xMissingOnly ? "insert-missing" : "update-existing"),
     new PrismaFeedProjectionAdapter(
       projectionClient,
       ids,
@@ -422,7 +422,7 @@ export const buildLiveRuntime = (params: {
 export const runCleanRealDayLiveTargetWithDatabaseAccess = <Result>(
   target: Pick<CleanRealDaySourceBindingTarget, "tenantId" | "workspaceId">,
   operation: () => Result,
-): Result => runWithTenantDatabaseAccess(target, operation);
+): Result => runWithDatabaseLockTimeout(2_000, () => runWithTenantDatabaseAccess(target, operation));
 
 export const cleanRealDayFeedProjectionClient = (
   connection: CleanRealDayFeedProjectionConnection,
@@ -430,34 +430,12 @@ export const cleanRealDayFeedProjectionClient = (
   feedItem: connection.feedItem,
   feedSignalBaselineSample: connection.feedSignalBaselineSample,
   $transaction: (operation, options) =>
-    connection.$transaction(async (rawTransaction) => {
-      const transaction = rawTransaction as unknown as FeedProjectionClient;
-      await setCollectionLockDeadline(transaction);
-      return operation(transaction);
-    }, {
+    connection.$transaction(operation, {
       ...options,
       maxWait: 30_000,
       timeout: 300_000,
     }),
 });
-
-/** Bound row-lock waits without changing the shared runtime pool budget. */
-export const cleanRealDaySourceItemClient = (connection: PrismaIngestionWorkerConnection): PrismaIngestionWorkerConnection =>
-  new Proxy(connection, {
-    get(target, property) {
-      if (property !== "$transaction") return Reflect.get(target, property, target);
-      return <T>(operation: (transaction: unknown) => Promise<T>, options: Parameters<PrismaIngestionWorkerConnection["$transaction"]>[1]) =>
-        target.$transaction(async (transaction) => {
-          await setCollectionLockDeadline(transaction as unknown as FeedProjectionClient);
-          return operation(transaction);
-        }, options);
-    },
-  });
-
-const setCollectionLockDeadline = async (transaction: Pick<FeedProjectionClient, "$executeRawUnsafe">): Promise<void> => {
-  if (transaction.$executeRawUnsafe === undefined) throw new Error("Collection lock deadline unavailable");
-  await transaction.$executeRawUnsafe("SET LOCAL lock_timeout = '2000ms'");
-};
 
 const executeLiveTargetScan = async (
   target: CleanRealDaySourceBindingTarget,

@@ -382,7 +382,7 @@ postgresTest('isolates sources across network stalls, database locks and shared 
     }
     // Two blocked writes from one provider must not exhaust the database
     // pool and prevent a different provider from completing its own scan.
-    for (const lockTable of ['feed_items', 'source_items'] as const) {
+    for (const lockTable of ['feed_items', 'source_items', 'cursor_checkpoints'] as const) {
     const blockers = new Client({ connectionString: url }); await blockers.connect();
     let releaseReddit!: () => void;
     const redditMayFetch = new Promise<void>((resolve) => { releaseReddit = resolve; });
@@ -401,7 +401,9 @@ postgresTest('isolates sources across network stalls, database locks and shared 
     let healthyWhileLocked = false, blockedWriters = 0, blockedCursors = -1;
     try {
       await blockers.query('BEGIN');
-      const locks = await blockers.query(`SELECT id FROM ${lockTable} WHERE tenant_id=$1 AND canonical_url IN ('https://example.test/synthetic-hn','https://example.test/shared-hn') FOR UPDATE`, [tenant]);
+      const locks = lockTable === 'cursor_checkpoints'
+        ? await blockers.query('SELECT id FROM cursor_checkpoints WHERE tenant_id=$1 AND source_binding_id IN ($2,$3) FOR UPDATE', [tenant, hn.binding, hn2.binding])
+        : await blockers.query(`SELECT id FROM ${lockTable} WHERE tenant_id=$1 AND canonical_url IN ('https://example.test/synthetic-hn','https://example.test/shared-hn') FOR UPDATE`, [tenant]);
       expect(locks.rowCount).toBe(2);
       poolRun = executeCleanRealDayProviderAcquisition({ targets: [target(hn), { ...target(hn), sourceBindingId: hn2.binding,
         scanPolicyId: hn2.policy }, redditTargetForDeadline(reddit, target(hn))], connection,
