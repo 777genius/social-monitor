@@ -208,3 +208,13 @@ extra triggers. PostgreSQL 18 CI is configured but not yet observed. The
 synthetic native operator still stubs this check; no production mode, installer,
 image provenance or crash recovery has been qualified. Existing route remains
 closed and an empty result still needs a safe terminal before any backfill.
+
+A separate sandbox-only no-write terminal validator now accepts a successful
+best-effort Reddit report with zero source/feed writes only when the before and
+closed-after counts are equal, the artifact and state hashes match, and the
+native exclusive-writer verifier succeeds. It also accepts an existing historical
+feed window, while rejecting a failed or unknown scan, rate limits, another
+provider, changed counts and missing native verification. This is partial
+attempt evidence, not proof of complete historical coverage. It is not wired
+into the native router or installer, and failed/unknown attempts still require
+separate safe terminal handling before production admission.

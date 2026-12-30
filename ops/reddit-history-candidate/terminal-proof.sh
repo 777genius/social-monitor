@@ -60,3 +60,26 @@ reddit_best_effort_terminal_proof() {
   artifact_hash=$(sha256sum "$artifact_path" | cut -d' ' -f1) || return 1
   [[ $(cat "$proof") == "sha256=$state_hash artifact_sha256=$artifact_hash" ]]
 }
+
+# A completed attempt with no new source or feed rows is partial evidence only.
+# It requires the native exclusive-writer fence; no zero-row receipt is inferred.
+reddit_best_effort_no_write_terminal_proof() {
+  [[ $# == 4 ]] || return 1
+  local state=$1 proof=$2 artifact_path=$3 day=$4 line artifact_name before after state_hash artifact_hash verified
+  [[ $day =~ ^2026-12-(19|2[0-6])$ ]] || return 1
+  [[ -f $state && ! -L $state && -f $proof && ! -L $proof ]] || return 1
+  (( $(wc -l < "$state") == 1 && $(wc -l < "$proof") == 1 )) || return 1
+  artifact_name=${artifact_path%/*}; artifact_name=${artifact_name##*/}
+  [[ $artifact_name =~ ^collection-reddit-${day//-/}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || return 1
+  line=$(cat "$state") || return 1
+  [[ $line =~ ^COMPLETED_NO_WRITES\ mode=historical-reddit\ date=$day\ artifact=$artifact_name\ collector_exit=1\ exit=0\ before=([0-9]{1,12}),([0-9]{1,12})\ after=([0-9]{1,12}),([0-9]{1,12})$ ]] || return 1
+  before="${BASH_REMATCH[1]},${BASH_REMATCH[2]}"; after="${BASH_REMATCH[3]},${BASH_REMATCH[4]}"
+  [[ $before == "$after" ]] || return 1
+  reddit_best_effort_no_write_artifact "$artifact_path" "$day" || return 1
+  declare -F reddit_native_writer_verify >/dev/null || return 1
+  verified=$(reddit_native_writer_verify) || return 1
+  [[ $verified == verified ]] || return 1
+  state_hash=$(sha256sum "$state" | cut -d' ' -f1) || return 1
+  artifact_hash=$(sha256sum "$artifact_path" | cut -d' ' -f1) || return 1
+  [[ $(cat "$proof") == "sha256=$state_hash artifact_sha256=$artifact_hash" ]]
+}

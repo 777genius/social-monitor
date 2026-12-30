@@ -108,3 +108,43 @@ test('rendered host preclaim checks partial proof, closed role and same-day repl
     assert.equal(check('2026-12-20', 'yes'), 75);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
+
+test('no-write proof requires an unchanged count and native fence', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'reddit-empty-terminal-'));
+  const artifactDir = join(directory, 'collection-reddit-20261219-00000000-0000-4000-8000-000000000001');
+  mkdirSync(artifactDir);
+  const path = join(artifactDir, 'reader-summary-clean-real-day-collection.2026-12-19.v1.json');
+  const state = join(directory, 'state'), proof = join(directory, 'proof');
+  const hash = value => createHash('sha256').update(value).digest('hex');
+  const original = fixture(); original.scans[0].fetched = 0; original.scans[0].inserted = 0; original.scans[0].projected = 0;
+  original.targetWindow = { providerCounts: {}, newestItemAtByProvider: {} };
+  const stateBytes = `COMPLETED_NO_WRITES mode=historical-reddit date=2026-12-19 artifact=${artifactDir.split('/').at(-1)} collector_exit=1 exit=0 before=7,8 after=7,8\n`;
+  const verify = (value, line = stateBytes, guard = true, hashOriginal = false) => {
+    const bytes = JSON.stringify(value);
+    writeFileSync(path, bytes); writeFileSync(state, line);
+    writeFileSync(proof, `sha256=${hash(line)} artifact_sha256=${hash(hashOriginal ? JSON.stringify(original) : bytes)}\n`);
+    return spawnSync('bash', ['-c', `${guard ? 'reddit_native_writer_verify() { printf verified; }; ' : 'reddit_receipt_verify() { printf verified; }; '}source "$1"; source "$2"; reddit_best_effort_no_write_terminal_proof "$3" "$4" "$5" 2026-12-19`, '_',
+      'ops/reddit-history-candidate/partial-artifact.sh', 'ops/reddit-history-candidate/terminal-proof.sh', state, proof, path]).status;
+  };
+  try {
+    assert.equal(verify(original), 0);
+    const existing = structuredClone(original); existing.scans[0].fetched = 1; existing.scans[0].skippedDuplicates = 1;
+    existing.targetWindow = fixture().targetWindow;
+    assert.equal(verify(existing), 0);
+    assert.notEqual(verify(original, stateBytes, false), 0);
+    assert.notEqual(verify(original, stateBytes.replace('after=7,8', 'after=8,8')), 0);
+    assert.notEqual(verify(original, stateBytes.replace('collector_exit=1', 'collector_exit=0')), 0);
+    for (const mutate of [
+      r => { r.scans[0].status = 'failed'; },
+      r => { r.scans[0].executionState = 'unknown'; },
+      r => { r.scans[0].inserted = 1; },
+      r => { r.scans[0].observability.rateLimitEventCount = 1; },
+      r => { r.inputs.providerKeys = ['x-twitter']; },
+      r => { r.targetWindow.providerCounts = { 'x-twitter': 1 }; },
+    ]) {
+      const altered = structuredClone(original); mutate(altered); assert.notEqual(verify(altered), 0);
+    }
+    const tampered = structuredClone(original); tampered.scans[0].fetched = 2;
+    assert.notEqual(verify(tampered, stateBytes, true, true), 0);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
