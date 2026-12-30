@@ -115,6 +115,33 @@ def prepare_reddit_cleanup(router):
   fi
 '''
     cleanup = replace_exact(cleanup, anchor, guard + anchor)
+    # Accept a no-write terminal only after native role/container closure,
+    # stable artifact bytes, exact count equality and the exclusive writer proof.
+    cleanup = replace_exact(cleanup,
+        '  role_safe=1 container_absent=1 artifact_valid=1 artifact_partial=1 slot_safe=1\n',
+        '  role_safe=1 container_absent=1 artifact_valid=1 artifact_partial=1 artifact_no_write=1 slot_safe=1\n')
+    no_write = '''  if [[ $mode == historical-reddit && $collector_quiesced -eq 1 && $collector_rc -eq 1 &&
+        $launcher_rc -eq 1 && $rc -eq 1 && $role_safe -eq 0 && $container_absent -eq 0 &&
+        $after_rc -eq 0 && $before =~ ^[0-9]+,[0-9]+$ && $after == "$before" &&
+        $artifact_hash_before =~ ^[0-9a-f]{64}$ && $artifact_hash_after == "$artifact_hash_before" ]]; then
+    reddit_candidate_load_helpers && reddit_best_effort_no_write_artifact "$path" "$day" &&
+      [[ $(reddit_native_writer_verify) == verified ]] && artifact_no_write=0
+  fi
+'''
+    cleanup = replace_exact(cleanup, anchor, no_write + anchor)
+    branch = '  elif [[ ( $mode == current-slot || ( $mode == historical-hn-rss'
+    no_write_branch = '''  elif [[ $mode == historical-reddit && $collector_quiesced -eq 1 && $collector_rc -eq 1 &&
+          $launcher_rc -eq 1 && $rc -eq 1 && $artifact_no_write -eq 0 ]]; then
+    rc=0
+    state_name=COMPLETED_NO_WRITES
+'''
+    cleanup = replace_exact(cleanup, branch, no_write_branch + branch)
+    cleanup = replace_exact(cleanup,
+        '( $state_name == COMPLETED_VALIDATED || $state_name == COMPLETED_PARTIAL )',
+        '( $state_name == COMPLETED_VALIDATED || $state_name == COMPLETED_PARTIAL || $state_name == COMPLETED_NO_WRITES )', 2)
+    cleanup = replace_exact(cleanup,
+        '&& $state_name == COMPLETED_PARTIAL ) ]]; then\n      path=$(artifact_path',
+        '&& ( $state_name == COMPLETED_PARTIAL || ( $mode == historical-reddit && $state_name == COMPLETED_NO_WRITES ) ) ) ]]; then\n      path=$(artifact_path')
     return router[:start] + cleanup + router[end:]
 
 

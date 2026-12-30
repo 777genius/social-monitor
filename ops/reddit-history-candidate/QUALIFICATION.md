@@ -227,3 +227,14 @@ native verification, role closure and the same-day fence. A negative control
 that removes the no-write validator is detected. The production route still
 refuses this mode: the real cleanup does not yet publish this state, and its
 installation, lifecycle and failed-attempt recovery remain unqualified.
+
+The sandbox cleanup renderer now also publishes `COMPLETED_NO_WRITES` after a
+successful partial report only if the collector is quiescent, the native role
+and container are closed, counts are unchanged, artifact hashes are stable and
+the exclusive-writer verifier succeeds. Its proof retains the artifact hash and
+the watchdog remains armed until publication. The cleanup fixture checks zero
+writes, changed counts, an unknown result, unavailable fence and role closure;
+a mutation removing the count check is detected. This exercises rendered shell
+with simulated host lifecycle callbacks only. The production router remains
+closed, and failed/unknown attempt reconciliation and actual installation still
+need qualification.
