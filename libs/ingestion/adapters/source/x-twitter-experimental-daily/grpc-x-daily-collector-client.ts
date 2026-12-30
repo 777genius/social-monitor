@@ -71,23 +71,39 @@ export class GrpcXDailyCollectorClient implements XDailyCollectorClientPort {
 
     return new Promise((resolve, reject) => {
       if (request.signal?.aborted) { reject(new Error('X collection aborted')); return; }
-      const callRef: { current?: { cancel(): void } } = {};
+      let call: { cancel(): void } | undefined;
       let finished = false;
-      const abort = () => callRef.current?.cancel();
-      callRef.current = this.client.collectDailySearch(
-        grpcRequest,
-        metadata,
-        { deadline },
-        (error, response) => {
+      const cancel = () => { try { call?.cancel(); } catch { /* best effort */ } };
+      const abort = () => {
+        if (finished) return;
+        finished = true;
+        request.signal?.removeEventListener('abort', abort);
+        reject(new Error('X collection aborted'));
+        cancel();
+      };
+      request.signal?.addEventListener('abort', abort, { once: true });
+      try {
+        call = this.client.collectDailySearch(
+          grpcRequest,
+          metadata,
+          { deadline },
+          (error, response) => {
+            if (finished) return;
+            finished = true;
+            request.signal?.removeEventListener('abort', abort);
+            if (error !== null) { reject(error); return; }
+            try { resolve(fromGrpcResponse(response)); } catch (failure) { reject(failure); }
+          },
+        );
+        if (request.signal?.aborted) {
+          if (finished) cancel(); else abort();
+        }
+      } catch (error) {
+        if (!finished) {
           finished = true;
           request.signal?.removeEventListener('abort', abort);
-          if (error !== null) { reject(error); return; }
-          resolve(fromGrpcResponse(response));
-        },
-      );
-      if (!finished) {
-        request.signal?.addEventListener('abort', abort, { once: true });
-        if (request.signal?.aborted) abort();
+          reject(error);
+        }
       }
     });
   }
