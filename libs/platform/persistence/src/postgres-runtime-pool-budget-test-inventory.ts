@@ -167,6 +167,8 @@ export const POSTGRES_DIRECT_CONSTRUCTION_INVENTORY = `
       scripts/lib/reader-value-postgres-fixture.ts:Pool
       scripts/lib/reader-value-postgres-fixture.ts:Pool
       scripts/lib/reader-value-postgres-fixture.ts:Pool
+      scripts/lib/reddit-historical-missing-only.postgres.spec.ts:Pool
+      scripts/lib/reddit-historical-missing-only.postgres.spec.ts:PrismaPg
       scripts/lib/social-source-private-input-database.ts:Pool
       scripts/lib/yesterday-social-replay-support.ts:Pool
       scripts/prepare-reader-summary-successor-fixture.ts:Pool

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { appendFileSync, closeSync, existsSync, fstatSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, fstatSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,7 +54,11 @@ async function fixture(root: string, id: string, mode: string): Promise<void> {
     process.on('SIGTERM', () => {});
     writeFileSync(path.join(root, `${id}.pid`), String(process.pid));
     writeFileSync(path.join(root, `${id}.identity`), processStat(process.pid).start);
-    setInterval(() => writeFileSync(path.join(root, `${id}.heartbeat`), String(Date.now())), 20);
+    setInterval(() => {
+      const heartbeat = path.join(root, `${id}.heartbeat`), temporary = `${heartbeat}.next`;
+      writeFileSync(temporary, String(Date.now()));
+      renameSync(temporary, heartbeat);
+    }, 20);
     return;
   }
   if (mode === 'tree' || mode === 'tree-setsid') {
@@ -365,9 +369,9 @@ if (process.argv[2] === '--fixture') {
       assert.equal(started(root, 'queued'), false); assert.equal(started(root, 'barrier'), false);
       const heartbeat = (id: string): string => readFileSync(path.join(root, `${id}.heartbeat`), 'utf8');
       const a = heartbeat('a-desc'), b = heartbeat('b-desc'), f = heartbeat('foreign');
+      await until(() => heartbeat('foreign') !== f);
       await delay(100);
       assert.equal(heartbeat('a-desc'), a); assert.equal(heartbeat('b-desc'), b);
-      assert.notEqual(heartbeat('foreign'), f);
       assert.ok(foreign.pid); process.kill(foreign.pid, 0);
     } finally {
       controller.abort(); if (running) await running;

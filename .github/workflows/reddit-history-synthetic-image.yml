@@ -1,0 +1,46 @@
+name: Reddit history synthetic image
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - test/reddit-history-main-integration-20261229
+      - test/reddit-history-best-effort-697-20261229
+
+permissions:
+  contents: read
+
+jobs:
+  fixture-image:
+    name: Build and verify fixture image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out exact source
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.22.3'
+      - name: Check fixture source contract
+        run: node --test ops/reddit-history-candidate/image-source-contract.test.mjs ops/reddit-history-candidate/verify-synthetic-image.test.mjs
+      - name: Set up Docker
+        uses: docker/setup-docker-action@2bf61fb9464cc67f0cbdeabed6aa0380accd1c70
+        with:
+          version: v29.8.2
+          set-host: true
+          daemon-config: '{"features":{"containerd-snapshotter":true}}'
+      - name: Test synthetic receipt attribution on PostgreSQL 18
+        run: |
+          set -euo pipefail
+          docker pull postgres:18-alpine
+          bash ops/reddit-history-candidate/sandbox-receipt-docker.sh
+      - name: Build and verify disposable fixture image
+        run: |
+          set -euo pipefail
+          docker pull node:24-bookworm-slim
+          docker image inspect node:24-bookworm-slim --format '{{.Id}}'
+          bash ops/reddit-history-candidate/build-synthetic-image.sh
+          bash ops/reddit-history-candidate/verify-synthetic-image.sh

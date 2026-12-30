@@ -39,6 +39,7 @@ export type ReaderSummaryCleanRealDayCollectionCli = Readonly<{
   outputPath: string;
   exactDateArtifact: boolean;
   xLateWindow: boolean;
+  redditHistoricalBestEffort: boolean;
   targetPublishedWindow: Readonly<{
     startInclusive: string;
     endExclusive: string;
@@ -72,6 +73,7 @@ export const readReaderSummaryCleanRealDayCollectionCli = (params: {
     collectionDateOptionOrDefault(dateOnly(params.collectionPolicyEvaluatedAt));
   const requestedProviderKeys = readProviderKeys();
   const xLateWindow = process.argv.includes("--x-late-window");
+  const redditHistoricalBestEffort = process.argv.includes("--reddit-historical-best-effort");
   const xWindowStart = readOption("--x-window-start");
   const xWindowEnd = readOption("--x-window-end");
   const explicitXWindow = xWindowStart !== undefined || xWindowEnd !== undefined;
@@ -241,6 +243,16 @@ export const readReaderSummaryCleanRealDayCollectionCli = (params: {
   )) {
     throw new Error("--x-late-window requires an explicitly scoped X-only historical update");
   }
+  if (redditHistoricalBestEffort && (
+    !/^2026-12-(19|2[0-6])$/.test(targetCollectionDate) ||
+    targetCollectionDate >= dateOnly(params.collectionPolicyEvaluatedAt) ||
+    !update || artifactOnly || recalculateExisting || providerCatchUp || xLateWindow ||
+    !allowHistoricalProviderCollection || !productionScheduledScope ||
+    exactDateArtifactDirectory === undefined || requestedProviderKeys.length !== 1 ||
+    requestedProviderKeys[0] !== 'reddit'
+  )) {
+    throw new Error('--reddit-historical-best-effort requires a scoped Reddit-only historical update');
+  }
   const targetPublishedWindow = boundedXWindow ?? {
     startInclusive: xLateWindow
       ? xLateWindowStart(targetCollectionDate)!
@@ -277,6 +289,7 @@ export const readReaderSummaryCleanRealDayCollectionCli = (params: {
             }),
     exactDateArtifact: exactDateArtifactDirectory !== undefined,
     xLateWindow,
+    redditHistoricalBestEffort,
     targetPublishedWindow,
     targetPublishedWindowConfig: {
       ...targetPublishedWindow,

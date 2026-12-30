@@ -1,0 +1,41 @@
+--- a/usr/local/sbin/social-monitor-posts-provider-policy.sh
++++ b/usr/local/sbin/social-monitor-posts-provider-policy.sh
+@@ -1,7 +1,18 @@
+ #!/usr/bin/env bash
+ # Exact-day provider artifact validation shared by run and reconciliation.
++# Unknown side effects cannot be classified as a terminal provider outage.
++known_execution_states() {
++  [[ -f $1 && ! -L $1 ]] || return 1
++  jq -e 'type == "object" and ((.scans | type) == "array") and
++    all(.scans[]; type == "object" and (has("executionState") | not))' "$1" >/dev/null 2>&1
++}
+ valid_artifact() {
+   local artifact_mode=$1 artifact_day=$2 artifact_name=$3 coverage=${4:-full} expected artifact_path
++  if [[ $artifact_mode == current-slot ]]; then
++    [[ $artifact_name =~ ^[a-z0-9-]+$ ]] || return 1
++    artifact_path="/srv/platform/projects/social-monitor/volumes/collection-artifacts/$artifact_name/reader-summary-clean-real-day-collection.$artifact_day.v1.json"
++    known_execution_states "$artifact_path" || return 1
++  fi
+   if [[ $artifact_mode == historical-x-late ]]; then
+     [[ $artifact_name =~ ^[a-z0-9-]+$ ]] || return 1
+     artifact_path="/srv/platform/projects/social-monitor/volumes/collection-artifacts/$artifact_name/reader-summary-clean-real-day-collection.$artifact_day.v1.json"
+@@ -418,6 +429,7 @@
+ partial_artifact() {
+   local path=$1 day=$2 mode=$3 expected
+   [[ -f $path && ! -L $path ]] || return 1
++  if [[ $mode == current-slot ]]; then known_execution_states "$path" || return 1; fi
+   case "$mode" in
+     historical-x-late) x_late_partial_artifact "$path" "$day" || x_full_artifact "$path" "$day" partial; return $? ;;
+     historical-reddit-x) local artifact_name; artifact_name=${path%/*}; artifact_name=${artifact_name##*/}
+@@ -582,6 +594,11 @@
+ # Recovery-only additional validation; normal admission remains unchanged.
+ valid_hn_rss_recovery() {
+   local artifact_mode=$1 artifact_day=$2 artifact_name=$3 coverage=${4:-full} expected artifact_path
++  if [[ $artifact_mode == current-slot ]]; then
++    [[ $artifact_name =~ ^[a-z0-9-]+$ ]] || return 1
++    artifact_path="/srv/platform/projects/social-monitor/volumes/collection-artifacts/$artifact_name/reader-summary-clean-real-day-collection.$artifact_day.v1.json"
++    known_execution_states "$artifact_path" || return 1
++  fi
+   [[ $coverage == full || ( ( $coverage == partial || $coverage == reconcile-x || $coverage == reconcile-hn-rss ) && $artifact_mode == current-slot ) ]] || return 1
+   [[ $artifact_name =~ ^[a-z0-9-]+$ ]] || return 1
+   artifact_path="/srv/platform/projects/social-monitor/volumes/collection-artifacts/$artifact_name/reader-summary-clean-real-day-collection.$artifact_day.v1.json"

@@ -4,6 +4,7 @@
 libs/ingestion/adapters/persistence/prisma/prisma-article-capture.postgres.spec.ts
 libs/ingestion/adapters/persistence/prisma/prisma-google-article-capture.postgres.spec.ts
 scripts/lib/x-historical-missing-only.postgres.spec.ts
+scripts/lib/reddit-historical-missing-only.postgres.spec.ts
 # Opt-in real PostgreSQL pool proof; unit mode intentionally skips this suite.
 libs/platform/persistence/src/postgres-runtime-pool-prisma-concurrency.spec.ts
 # Dedicated disposable PostgreSQL proof: scripts/check-rss-sep24-postgres.sh.

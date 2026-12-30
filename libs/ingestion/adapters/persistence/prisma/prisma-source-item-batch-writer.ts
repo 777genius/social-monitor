@@ -31,7 +31,7 @@ export async function saveSourceItemBatchWithinTransaction(params: {
   readonly transaction: PrismaIngestionClient;
   readonly command: SaveSourceItemsCommand;
   readonly githubObservedAt?: Date;
-  readonly writeMode: 'update-existing' | 'insert-only' | 'insert-missing';
+  readonly writeMode: 'update-existing' | 'insert-only' | 'insert-missing' | 'insert-missing-reddit';
   readonly archiveOnly: boolean;
 }): Promise<SaveSourceItemsResult> {
   const { transaction, command, githubObservedAt, writeMode, archiveOnly } = params;
@@ -59,7 +59,12 @@ export async function saveSourceItemBatchWithinTransaction(params: {
   for (const item of command.items) {
     const raw = item.toSnapshot();
     const retained = existingByProviderItemId.get(raw.externalId);
-    if (writeMode === 'insert-missing' && retained !== undefined) {
+    if ((writeMode === 'insert-missing' || writeMode === 'insert-missing-reddit') && retained !== undefined) {
+      if (writeMode === 'insert-missing-reddit' &&
+          (retained.sourceBindingId !== raw.sourceBindingId || retained.canonicalUrl !== raw.canonicalUrl ||
+           retained.publishedAt.getTime() !== raw.publishedAt.getTime())) {
+        throw new Error('Reddit retained source identity does not match the historical candidate');
+      }
       const persistedItem = sourceItemFromPrisma(retained);
       savedItems.push({ externalId: raw.externalId, sourceItemId: retained.id, persistedItem,
         ...(retained.sourceBindingId === raw.sourceBindingId ? {} : {

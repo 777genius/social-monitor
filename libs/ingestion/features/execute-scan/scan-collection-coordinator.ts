@@ -8,10 +8,12 @@ import type {
   SourceCandidateMemoryPort,
   SourceEngagementProjectionPort,
   SourceFetcherPort,
+  SourceFeedTransactionPort,
   SourceItemEnrichmentPort,
   SourceItemMetadataProjectionPort,
   SourceItemRepositoryPort,
 } from "../../ports";
+import { noopSourceItemEnrichment } from "../../ports/source-item-enrichment.port";
 import type { ExecuteScanCommand } from "./execute-scan.command";
 import { persistScannedSourceItems } from "./persist-scanned-source-items";
 import {
@@ -34,6 +36,7 @@ import { prepareSourceEngagementSamples } from "./source-engagement-sample-coord
 export type ScanCollectionDependencies = {
   readonly sourceFetcher: SourceFetcherPort;
   readonly sourceItems: SourceItemRepositoryPort;
+  readonly sourceFeedTransaction?: SourceFeedTransactionPort;
   readonly feedProjection: FeedProjectionPort;
   readonly scanCursors: ScanCursorRepositoryPort;
   readonly sourceItemMetadataProjection: SourceItemMetadataProjectionPort;
@@ -91,55 +94,65 @@ export async function collectAndProjectScan(
   if (candidateScreening.warning !== undefined) {
     scanWarnings.push(candidateScreening.warning);
   }
-  const { enriched, saveResult, persistedItems } = await persistScannedSourceItems({
-    scope: { tenantId: command.tenantId, workspaceId: command.workspaceId,
-      sourceBindingId: sourceBinding.sourceBindingId, providerKey: sourceBinding.providerKey },
-    repository: deps.sourceItems, enrichment: deps.sourceItemEnrichment,
-    items: sanitizedFetchedItems, screening: candidateScreening, capturedAt: ingestedAt,
-    clock: deps.clock, ids: deps.ids, lease, correlationId: command.correlationId,
-    liveArticleFetchUrls,
-  });
-  const projectionObservedAt =
-    githubTrendingSnapshotBatchObservedAt({
-      providerKey: sourceBinding.providerKey,
-      items: persistedItems.map((item) => item.toSnapshot()),
-    }) ?? ingestedAt;
-  const { sourceItemsForFullProjection, engagementSamples } =
-    prepareSourceEngagementSamples({
-      providerKey: sourceBinding.providerKey,
-      persistedItems,
-      savedItems: saveResult.items,
-      candidateScreening,
+  if (deps.sourceFeedTransaction !== undefined && deps.sourceItemEnrichment !== noopSourceItemEnrichment) {
+    throw new Error("Atomic source/feed transaction requires non-network enrichment");
+  }
+  const persistAndProject = async (ports: { readonly sourceItems: SourceItemRepositoryPort; readonly feedProjection: FeedProjectionPort }) => {
+    const { enriched, saveResult, persistedItems } = await persistScannedSourceItems({
+      scope: { tenantId: command.tenantId, workspaceId: command.workspaceId,
+        sourceBindingId: sourceBinding.sourceBindingId, providerKey: sourceBinding.providerKey },
+      repository: ports.sourceItems, enrichment: deps.sourceItemEnrichment,
+      items: sanitizedFetchedItems, screening: candidateScreening, capturedAt: ingestedAt,
+      clock: deps.clock, ids: deps.ids, lease, correlationId: command.correlationId,
+      liveArticleFetchUrls,
     });
-  const projectionResult = sourceItemsForFullProjection.length === 0
-    ? { projected: 0, projectedItems: [] }
-    : await deps.feedProjection.project({
-        tenantId: command.tenantId,
-        workspaceId: command.workspaceId,
-        interestId: sourceBinding.interestId,
-        sourceBindingId: sourceBinding.sourceBindingId,
+    const projectionObservedAt =
+      githubTrendingSnapshotBatchObservedAt({
         providerKey: sourceBinding.providerKey,
-        snapshots: {
-          interestQuerySnapshot: {
-            interestId: sourceBinding.interestId,
-            query:
-              command.interestQuerySnapshot ?? command.sourceQuery.query,
-          },
-          sourceBindingSnapshot: {
-            sourceBindingId: sourceBinding.sourceBindingId,
-            providerKey: sourceBinding.providerKey,
-            sourceQuery: {
-              mode: command.sourceQuery.mode,
-              query: command.sourceQuery.query,
+        items: persistedItems.map((item) => item.toSnapshot()),
+      }) ?? ingestedAt;
+    const { sourceItemsForFullProjection, engagementSamples } =
+      prepareSourceEngagementSamples({
+        providerKey: sourceBinding.providerKey,
+        persistedItems,
+        savedItems: saveResult.items,
+        candidateScreening,
+      });
+    const projectionResult = sourceItemsForFullProjection.length === 0
+      ? { projected: 0, projectedItems: [] }
+      : await ports.feedProjection.project({
+          tenantId: command.tenantId,
+          workspaceId: command.workspaceId,
+          interestId: sourceBinding.interestId,
+          sourceBindingId: sourceBinding.sourceBindingId,
+          providerKey: sourceBinding.providerKey,
+          snapshots: {
+            interestQuerySnapshot: {
+              interestId: sourceBinding.interestId,
+              query:
+                command.interestQuerySnapshot ?? command.sourceQuery.query,
+            },
+            sourceBindingSnapshot: {
+              sourceBindingId: sourceBinding.sourceBindingId,
+              providerKey: sourceBinding.providerKey,
+              sourceQuery: {
+                mode: command.sourceQuery.mode,
+                query: command.sourceQuery.query,
+              },
+            },
+            workspaceScopeSnapshot: {
+              tenantId: command.tenantId,
+              workspaceId: command.workspaceId,
             },
           },
-          workspaceScopeSnapshot: {
-            tenantId: command.tenantId,
-            workspaceId: command.workspaceId,
-          },
-        },
-        sourceItems: sourceItemsForFullProjection,
-      });
+          sourceItems: sourceItemsForFullProjection,
+        });
+    return { enriched, saveResult, projectionObservedAt, sourceItemsForFullProjection, engagementSamples, projectionResult };
+  };
+  const { enriched, saveResult, projectionObservedAt, sourceItemsForFullProjection, engagementSamples, projectionResult } =
+    deps.sourceFeedTransaction === undefined
+      ? await persistAndProject({ sourceItems: deps.sourceItems, feedProjection: deps.feedProjection })
+      : await deps.sourceFeedTransaction.run(persistAndProject);
   if (sourceItemsForFullProjection.length > 0 || (fetched.conversationUnits?.length ?? 0) > 0) {
     const conversationResult = await deps.conversationProjection.project({
       tenantId: command.tenantId,

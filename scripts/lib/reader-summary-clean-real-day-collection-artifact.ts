@@ -118,6 +118,7 @@ export const writeCollectionArtifactAtomically = (params: {
   readonly expectedScope?: ReaderSummaryDailyMaintenanceScope;
   readonly requireExactDatePath?: boolean;
   readonly allowPartialProviderWindow?: boolean;
+  readonly allowBestEffortReddit?: boolean;
   readonly partialProviderWindow?: XHistoricalWindow;
 }): void => {
   assertExpectedMaintenanceScope(params.expectedScope);
@@ -139,7 +140,14 @@ export const writeCollectionArtifactAtomically = (params: {
     window.startInclusive === expectedPartial.startInclusive &&
     window.endExclusive === expectedPartial.endExclusive &&
     params.report.blockingPassed === false;
-  if (!partial) assertExactDayIdentity(params.report, params.report.run.collectionDate);
+  const redditPartial = params.allowBestEffortReddit === true &&
+    params.expectedScope !== undefined && params.requireExactDatePath === true &&
+    params.report.inputs.coverage === 'BEST_EFFORT_PARTIAL' &&
+    /^2026-12-(19|2[0-6])$/.test(params.report.run.collectionDate) &&
+    params.report.inputs.providerKeys.length === 1 &&
+    params.report.inputs.providerKeys[0] === 'reddit' &&
+    params.report.blockingPassed === false;
+  if (!partial) assertExactDayIdentity(params.report, params.report.run.collectionDate, redditPartial);
   if (
     (params.expectedScope !== undefined ||
       params.requireExactDatePath === true) &&
@@ -260,15 +268,17 @@ export const refreshCollectionArtifactTargetWindow = (params: {
   return {
     ...provisional,
     qualityGates,
-    blockingPassed: allQualityGatesPassed(qualityGates),
+    blockingPassed: params.report.inputs.coverage !== 'BEST_EFFORT_PARTIAL' && allQualityGatesPassed(qualityGates),
   };
 };
 
 const assertExactDayIdentity = (
   report: CleanRealDayCollectionReport,
   collectionDate: string,
+  allowBestEffortReddit = false,
 ): void => {
   if (
+    (report.inputs.coverage === 'BEST_EFFORT_PARTIAL' && !allowBestEffortReddit) ||
     report.schemaVersion !== 1 ||
     report.artifactFormat !== "reader-summary-clean-real-day-collection-v1" ||
     report.generatedBy !==

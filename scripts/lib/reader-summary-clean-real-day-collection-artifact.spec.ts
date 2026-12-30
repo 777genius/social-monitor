@@ -24,6 +24,20 @@ import {
 import { readerSummaryDailyMaintenanceScope } from "./reader-summary-daily-maintenance-scope";
 
 describe("reader summary exact-day collection artifacts", () => {
+  it('writes Reddit partial evidence only under explicit scope and rejects it as complete-day evidence', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'reddit-partial-'));
+    const path = readerSummaryDailyCollectionArtifactPath({ directory, collectionDate: '2026-12-19' });
+    const base = report('2026-12-19');
+    const partial = { ...base, inputs: { ...base.inputs, providerKeys: ['reddit'], coverage: 'BEST_EFFORT_PARTIAL' }, blockingPassed: false } as CleanRealDayCollectionReport;
+    try {
+      expect(() => writeCollectionArtifactAtomically({ path, report: partial })).toThrow();
+      writeCollectionArtifactAtomically({ path, report: partial, allowBestEffortReddit: true,
+        requireExactDatePath: true, expectedScope: readerSummaryDailyMaintenanceScope });
+      expect(() => readExactDayCollectionArtifact({ path, collectionDate: '2026-12-19', expectedScope: readerSummaryDailyMaintenanceScope })).toThrow();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
   it("writes a durable explicit artifact for each collection date", () => {
     const directory = mkdtempSync(join(tmpdir(), "reader-summary-collection-"));
     const jul31Path = readerSummaryDailyCollectionArtifactPath({
@@ -257,6 +271,43 @@ describe("reader summary exact-day collection artifacts", () => {
   });
 });
 
+it('runs the Reddit-only candidate through the real collection control flow as partial even with passing quality gates', async () => {
+  const source = readFileSync(join(process.cwd(), 'scripts/run-reader-summary-clean-real-day-collection.ts'), 'utf8');
+  const ast = ts.createSourceFile('collection.ts', source, ts.ScriptTarget.Latest, true);
+  const functions = ast.statements.filter((n: ts.Statement) => ts.isFunctionDeclaration(n) && n.name && ['main', 'tryRunCollection'].includes(n.name.text));
+  const code = ts.transpileModule(functions.map((n: ts.Statement) => n.getText(ast)).join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText;
+  const directory = mkdtempSync(join(tmpdir(), 'reddit-candidate-flow-'));
+  const outputPath = readerSummaryDailyCollectionArtifactPath({ directory, collectionDate: '2026-12-19' });
+  const scope = { tenantId: '00000000-0000-7000-8000-000000006101', workspaceId: '00000000-0000-7000-8000-000000006102' };
+  const baseline = refreshableReport();
+  const report = { ...baseline, inputs: { ...baseline.inputs, scope, providerKeys: ['reddit'], coverage: 'BEST_EFFORT_PARTIAL',
+    targetPublishedWindow: { startInclusive: '2026-12-19T00:00:00.000Z', endExclusive: '2026-12-20T00:00:00.000Z' } },
+    run: { ...baseline.run, collectionDate: '2026-12-19' }, qualityGates: { source: true }, blockingPassed: false };
+  const target = { providerKey: 'reddit', config: {} };
+  const acquire = jest.fn(async () => [{ status: 'succeeded' }]);
+  const close = async () => undefined;
+  const context = { process: { env: {} }, console: { log() {}, warn() {} }, Date,
+    recalculateExisting: false, artifactOnly: false, update: true, xLateWindow: false, redditHistoricalBestEffort: true, exactDateArtifact: true,
+    scheduledCurrentSlot: false, targetCollectionDate: '2026-12-19', targetPublishedWindow: report.inputs.targetPublishedWindow,
+    outputPath, maintenanceScope: scope, providerCatchUp: false, requestedProviderKeys: ['reddit'], databaseUrl: 'synthetic',
+    collectionPolicyEvaluatedAt: new Date(), allowHistoricalProviderCollection: true,
+    allowUnprovenExistingRowsForExactFullCollection: false, waitForXReadiness: false,
+    loadDotenvIfPresent() {}, resolvePostgresRuntimePoolConfig: () => ({}), Pool: class { end = close; },
+    createTargetDiscoveryConnection: async () => ({ client: {}, close }), PrismaIngestionWorkerConnection: { create: async () => ({ close }) },
+    isReaderSummaryProductionHistoryScope: () => true, discoverReaderSummaryProductionHistoryTargets: async () => [target], createTenantScopedPgQuery: () => ({}),
+    readTargetWindowProof: async () => ({ providerCounts: {}, newestItemAtByProvider: {} }),
+    planDailyProviderCatchUp: () => ({ barrierMessage: null, providerKeysToCollect: ['reddit'], requiredProviderKeys: ['reddit'] }),
+    executeCleanRealDayProviderAcquisition: acquire, PrismaGitHubTrendingDurableSnapshotReader: class {}, readFreshWindowProof: async () => ({}),
+    buildReport: () => report, noRawSecretFragments: () => true, providerMeetsProductionBlockingPolicy: () => true,
+    isLocalDataSourceUnavailable: () => false, writeCollectionArtifactAtomically };
+  try {
+    const runMain = runInNewContext(`${code}\nmain`, context) as () => Promise<void>;
+    await expect(runMain()).rejects.toThrow('collection gates failed');
+    expect(acquire).toHaveBeenCalledWith(expect.objectContaining({ targets: [target], waitForXReadiness: false, redditHistoricalBestEffort: true }));
+    expect(JSON.parse(readFileSync(outputPath, 'utf8')).blockingPassed).toBe(false);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
 function report(
   collectionDate: string,
   scope: {
@@ -445,7 +496,8 @@ describe("bounded X recovery artifacts", () => {
     const match = matches[0];
     if (match === undefined) throw new Error("Final gate recomputation not found");
     const expression = match.initializer.getText(ast);
-    const evaluate = (xLateWindow: boolean, qualityGates: Record<string, boolean>): boolean => runInNewContext(expression, { xLateWindow, qualityGates });
+    const evaluate = (xLateWindow: boolean, qualityGates: Record<string, boolean>, redditHistoricalBestEffort = false): boolean => runInNewContext(expression, { xLateWindow, redditHistoricalBestEffort, qualityGates });
+    expect(evaluate(false, { source: true }, true)).toBe(false);
     expect(evaluate(false, { source: true })).toBe(true);
     expect(evaluate(false, { source: false })).toBe(false);
     expect(evaluate(true, { source: true })).toBe(false);
@@ -477,7 +529,7 @@ describe("bounded X recovery artifacts", () => {
     const close = async () => undefined;
     const acquire = jest.fn(async () => [{ status: sourcePassed ? "succeeded" : "failed" }]);
     const context = { process: { env: { SOCIAL_MONITOR_X_DEFERRED_RETRY_DEADLINE_MS: "1796070000000" } }, console: { log() {}, warn() {} }, Date,
-      recalculateExisting: false, artifactOnly: false, update: true, xLateWindow: true, exactDateArtifact: true,
+      recalculateExisting: false, artifactOnly: false, update: true, xLateWindow: true, redditHistoricalBestEffort: false, exactDateArtifact: true,
       scheduledCurrentSlot: false,
       targetCollectionDate: "2026-11-07", targetPublishedWindow: syntheticReport.inputs.targetPublishedWindow,
       outputPath, maintenanceScope: undefined, providerCatchUp: false, requestedProviderKeys: ["x-twitter"],

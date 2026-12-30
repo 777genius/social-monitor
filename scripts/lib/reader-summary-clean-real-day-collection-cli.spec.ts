@@ -223,6 +223,32 @@ const withArgs = <T>(args: readonly string[], run: () => T): T => {
   }
 };
 
+describe('bounded Reddit best-effort recovery', () => {
+  const args = ['--update', '--date', '2026-12-19', '--reddit-historical-best-effort',
+    '--production-scheduled-scope', '--exact-date-artifact-directory', '/tmp/partial-reddit',
+    '--allow-historical-provider-collection', '--providers', 'reddit'];
+  const readDecember = () => readReaderSummaryCleanRealDayCollectionCli({
+    collectionPolicyEvaluatedAt: new Date('2026-12-28T00:00:00Z'),
+    targetPublishedWindowObservedAt: new Date('2026-12-28T00:00:01Z'),
+  });
+  it('admits the exact Reddit-only day and retains its UTC window', () => {
+    const cli = withArgs(args, readDecember);
+    expect(cli.redditHistoricalBestEffort).toBe(true);
+    expect(cli.requestedProviderKeys).toEqual(['reddit']);
+    expect(cli.targetPublishedWindow).toEqual({ startInclusive: '2026-12-19T00:00:00.000Z', endExclusive: '2026-12-20T00:00:00.000Z' });
+  });
+  it.each([
+    args.map(value => value === 'reddit' ? 'reddit,x-twitter' : value),
+    args.map(value => value === '2026-12-19' ? '2026-12-18' : value),
+    args.filter(value => value !== '--production-scheduled-scope'),
+    args.filter(value => value !== '--allow-historical-provider-collection'),
+    [...args, '--provider-catch-up'],
+    [...args, '--x-late-window'],
+  ])('rejects scope widening or missing authorisation', (...input) => {
+    expect(() => withArgs(input, readDecember)).toThrow();
+  });
+});
+
 describe("bounded late X recovery", () => {
   const args = ["--update", "--date", "2026-11-07", "--x-late-window",
     "--production-scheduled-scope", "--exact-date-artifact-directory", "/tmp/partial-x",
