@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
 import { Client } from 'pg';
-import { credentials, Server, ServerCredentials, type ServerUnaryCall } from '@grpc/grpc-js';
+import { credentials, Server, ServerCredentials, status, type sendUnaryData, type ServerUnaryCall } from '@grpc/grpc-js';
 import { XCollectorServiceClient, XCollectorServiceService, type CollectDailySearchRequest,
   type CollectDailySearchResponse } from '@social-monitor/contracts/generated/grpc/x_collector/v1/x_collector';
 import { GrpcXDailyCollectorClient } from '@social-monitor/ingestion/adapters/source/x-twitter-experimental-daily/grpc-x-daily-collector-client';
@@ -97,9 +97,12 @@ postgresTest('isolates sources across network stalls, database locks and shared 
       ALTER TABLE ${table} ENABLE ALWAYS TRIGGER fixture_source_truncate;`);
   }
   const server = new Server();
-  let requests = 0, cancelled = 0;
-  server.addService(XCollectorServiceService, { collectDailySearch(call: ServerUnaryCall<CollectDailySearchRequest, CollectDailySearchResponse>) {
-    requests++; call.on('cancelled', () => { cancelled++; });
+  let requests = 0, cancelled = 0, denyX = false;
+  server.addService(XCollectorServiceService, { collectDailySearch(call: ServerUnaryCall<CollectDailySearchRequest, CollectDailySearchResponse>,
+    callback: sendUnaryData<CollectDailySearchResponse>) {
+    requests++;
+    if (denyX) { callback({ code: status.PERMISSION_DENIED, message: 'Synthetic X denial' }); return; }
+    call.on('cancelled', () => { cancelled++; });
   } });
   const port = await new Promise<number>((resolve, reject) => server.bindAsync('127.0.0.1:0', ServerCredentials.createInsecure(),
     (error, value) => error ? reject(error) : resolve(value)));
@@ -146,6 +149,35 @@ postgresTest('isolates sources across network stalls, database locks and shared 
     const cancellationDeadline = Date.now() + 1000;
     while (cancelled === 0 && Date.now() < cancellationDeadline) await new Promise<void>((resolve) => setTimeout(resolve, 25));
     expect(cancelled).toBeGreaterThan(0);
+    // An explicit X authentication denial must not prevent a fresh HN item
+    // and cursor from being persisted by the same scheduled collection.
+    denyX = true;
+    const deniedX = { provider: 'x-twitter' as const, binding: randomUUID(), policy: randomUUID() };
+    const healthyHn = { provider: 'hacker-news' as const, binding: randomUUID(), policy: randomUUID() };
+    for (const [fresh, original] of [[deniedX, x], [healthyHn, hn]] as const) {
+      const sourceCatalog = await admin.query<{ id: string }>('SELECT source_catalog_entry_id AS id FROM source_bindings WHERE id=$1', [original.binding]);
+      await admin.query('INSERT INTO source_bindings(id,tenant_id,workspace_id,interest_id,source_catalog_entry_id,capability_profile_version,status,config,updated_at) VALUES ($1,$2,$3,$4,$5,1,$6,$7,now())',
+        [fresh.binding, tenant, workspace, interest, sourceCatalog.rows[0]!.id, 'ENABLED', {}]);
+      await admin.query('INSERT INTO scan_policies(id,tenant_id,workspace_id,source_binding_id,interval_seconds,freshness_seconds,retry_budget,next_run_at,updated_at) VALUES ($1,$2,$3,$4,3600,3600,0,now(),now())',
+        [fresh.policy, tenant, workspace, fresh.binding]);
+    }
+    hnSpy.mockResolvedValue({ items: [{ externalId: 'synthetic-hn-after-denial',
+      canonicalUrl: 'https://example.test/synthetic-hn-after-denial', title: 'Synthetic', body: 'Synthetic', publishedAt: now }],
+    nextCursor: 'synthetic-hn-after-denial', warnings: [] });
+    const denied = await executeCleanRealDayProviderAcquisition({ targets: [target(deniedX), target(healthyHn)], connection,
+      durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader, requestedUtcDay: day,
+      targetWindowEndedAt: end, runStartedAt: new Date(), waitForXReadiness: false });
+    hnSpy.mockResolvedValue({ items: [{ externalId: 'synthetic-hn', canonicalUrl: 'https://example.test/synthetic-hn',
+      title: 'Synthetic', body: 'Synthetic', publishedAt: now }], nextCursor: 'synthetic-hn-next', warnings: [] });
+    expect(denied.find((scan) => scan.providerKey === 'x-twitter')).toMatchObject({ status: 'failed',
+      observability: { failureKind: 'auth_failed' } });
+    expect(denied.find((scan) => scan.providerKey === 'hacker-news')?.status).toBe('succeeded');
+    const afterDenial = await admin.query<{ source: boolean; feed: boolean; cursor: boolean; x_cursor: boolean }>(
+      "SELECT EXISTS(SELECT 1 FROM source_items WHERE source_binding_id=$1 AND provider_item_id='synthetic-hn-after-denial') AS source, "
+      + "EXISTS(SELECT 1 FROM feed_items WHERE source_binding_id=$1 AND canonical_url='https://example.test/synthetic-hn-after-denial') AS feed, "
+      + 'EXISTS(SELECT 1 FROM cursor_checkpoints WHERE source_binding_id=$1) AS cursor, '
+      + 'EXISTS(SELECT 1 FROM cursor_checkpoints WHERE source_binding_id=$2) AS x_cursor', [healthyHn.binding, deniedX.binding]);
+    expect(afterDenial.rows[0]).toEqual({ source: true, feed: true, cursor: true, x_cursor: false });
     for (const client of clients) client.close();
     server.forceShutdown(); shutdown = true;
     const after = await admin.query<{ source: boolean; feed: boolean; cursor: boolean }>(
