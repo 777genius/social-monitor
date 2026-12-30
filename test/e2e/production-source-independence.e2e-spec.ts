@@ -167,8 +167,6 @@ postgresTest('isolates sources across network stalls, database locks and shared 
     const denied = await executeCleanRealDayProviderAcquisition({ targets: [target(deniedX), target(healthyHn)], connection,
       durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader, requestedUtcDay: day,
       targetWindowEndedAt: end, runStartedAt: new Date(), waitForXReadiness: false });
-    hnSpy.mockResolvedValue({ items: [{ externalId: 'synthetic-hn', canonicalUrl: 'https://example.test/synthetic-hn',
-      title: 'Synthetic', body: 'Synthetic', publishedAt: now }], nextCursor: 'synthetic-hn-next', warnings: [] });
     expect(denied.find((scan) => scan.providerKey === 'x-twitter')).toMatchObject({ status: 'failed',
       observability: { failureKind: 'auth_failed' } });
     expect(denied.find((scan) => scan.providerKey === 'hacker-news')?.status).toBe('succeeded');
@@ -178,6 +176,25 @@ postgresTest('isolates sources across network stalls, database locks and shared 
       + 'EXISTS(SELECT 1 FROM cursor_checkpoints WHERE source_binding_id=$1) AS cursor, '
       + 'EXISTS(SELECT 1 FROM cursor_checkpoints WHERE source_binding_id=$2) AS x_cursor', [healthyHn.binding, deniedX.binding]);
     expect(afterDenial.rows[0]).toEqual({ source: true, feed: true, cursor: true, x_cursor: false });
+    // This is a second acquisition after the denial settled, not proof that a
+    // non-cooperative hung writer or the host scheduler can be isolated.
+    hnSpy.mockResolvedValue({ items: [{ externalId: 'synthetic-hn-next-run',
+      canonicalUrl: 'https://example.test/synthetic-hn-next-run', title: 'Synthetic', body: 'Synthetic', publishedAt: now }],
+    nextCursor: 'synthetic-hn-next-run-cursor', warnings: [] });
+    const nextRun = await executeCleanRealDayProviderAcquisition({ targets: [target(deniedX), target(healthyHn)], connection,
+      durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader, requestedUtcDay: day,
+      targetWindowEndedAt: end, runStartedAt: new Date(), waitForXReadiness: false });
+    expect(nextRun.find((scan) => scan.providerKey === 'x-twitter')).toMatchObject({ status: 'failed',
+      observability: { failureKind: 'auth_failed' } });
+    expect(nextRun.find((scan) => scan.providerKey === 'hacker-news')?.status).toBe('succeeded');
+    const nextEvidence = await admin.query<{ source: boolean; feed: boolean; cursor: boolean }>(
+      "SELECT EXISTS(SELECT 1 FROM source_items WHERE source_binding_id=$1 AND provider_item_id='synthetic-hn-next-run') AS source, "
+      + "EXISTS(SELECT 1 FROM feed_items WHERE source_binding_id=$1 AND canonical_url='https://example.test/synthetic-hn-next-run') AS feed, "
+      + "EXISTS(SELECT 1 FROM cursor_checkpoints WHERE source_binding_id=$1 AND cursor_payload->>'cursor'='synthetic-hn-next-run-cursor') AS cursor",
+      [healthyHn.binding]);
+    expect(nextEvidence.rows[0]).toEqual({ source: true, feed: true, cursor: true });
+    hnSpy.mockResolvedValue({ items: [{ externalId: 'synthetic-hn', canonicalUrl: 'https://example.test/synthetic-hn',
+      title: 'Synthetic', body: 'Synthetic', publishedAt: now }], nextCursor: 'synthetic-hn-next', warnings: [] });
     for (const client of clients) client.close();
     server.forceShutdown(); shutdown = true;
     const after = await admin.query<{ source: boolean; feed: boolean; cursor: boolean }>(
