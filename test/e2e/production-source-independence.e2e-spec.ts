@@ -111,7 +111,14 @@ postgresTest('isolates sources across network stalls, database locks and shared 
   process.env.X_COLLECTOR_ENABLED = '1'; process.env.X_COLLECTOR_GRPC_ADDRESS = `127.0.0.1:${port}`;
   process.env.X_COLLECTOR_GRPC_TIMEOUT_MS = '10000';
   const clients: XCollectorServiceClient[] = [];
+  let suppressGrpcCallback = false;
+  let lateCallback: ((error: Error | null, response?: unknown) => void) | undefined;
+  let suppressedCancels = 0;
   jest.spyOn(GrpcXDailyCollectorClient, 'connect').mockImplementation(({ address, clock, options }) => {
+    if (suppressGrpcCallback) return new GrpcXDailyCollectorClient({ collectDailySearch: (
+      _request: unknown, _metadata: unknown, _options: unknown,
+      callback: (error: Error | null, response?: unknown) => void,
+    ) => { lateCallback = callback; return { cancel: () => { suppressedCancels++; } }; } } as never, clock, options);
     const raw = new XCollectorServiceClient(address, credentials.createInsecure()); clients.push(raw);
     return new GrpcXDailyCollectorClient(raw, clock, options);
   });
@@ -193,6 +200,32 @@ postgresTest('isolates sources across network stalls, database locks and shared 
       + "EXISTS(SELECT 1 FROM cursor_checkpoints WHERE source_binding_id=$1 AND cursor_payload->>'cursor'='synthetic-hn-next-run-cursor') AS cursor",
       [healthyHn.binding]);
     expect(nextEvidence.rows[0]).toEqual({ source: true, feed: true, cursor: true });
+    hnSpy.mockResolvedValue({ items: [{ externalId: 'synthetic-hn', canonicalUrl: 'https://example.test/synthetic-hn',
+      title: 'Synthetic', body: 'Synthetic', publishedAt: now }], nextCursor: 'synthetic-hn-next', warnings: [] });
+    // A unary client that never calls back after cancel must not keep this scan
+    // open. A late response must not produce parent-side source/feed/cursor writes.
+    suppressGrpcCallback = true;
+    hnSpy.mockResolvedValue({ items: [{ externalId: 'synthetic-hn-after-suppressed-callback',
+      canonicalUrl: 'https://example.test/synthetic-hn-after-suppressed-callback', title: 'Synthetic', body: 'Synthetic', publishedAt: now }],
+    nextCursor: 'synthetic-hn-after-suppressed-callback', warnings: [] });
+    const suppressed = await executeCleanRealDayProviderAcquisition({ targets: [target(deniedX), target(healthyHn)], connection,
+      durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader, requestedUtcDay: day,
+      targetWindowEndedAt: end, runStartedAt: new Date(), waitForXReadiness: false, sourceFetchDeadlineMs: 100 });
+    expect(suppressed.find((scan) => scan.providerKey === 'x-twitter')).toMatchObject({ status: 'failed',
+      observability: { failureKind: 'unavailable' } });
+    expect(suppressed.find((scan) => scan.providerKey === 'hacker-news')?.status).toBe('succeeded');
+    expect(suppressedCancels).toBeGreaterThan(0);
+    expect(lateCallback).toBeDefined();
+    lateCallback!(null, { invalid: true });
+    const afterSuppressed = await admin.query<{ source: boolean; feed: boolean; cursor: boolean; x_source: boolean; x_feed: boolean; x_cursor: boolean }>(
+      "SELECT EXISTS(SELECT 1 FROM source_items WHERE source_binding_id=$1 AND provider_item_id='synthetic-hn-after-suppressed-callback') AS source, "
+      + "EXISTS(SELECT 1 FROM feed_items WHERE source_binding_id=$1 AND canonical_url='https://example.test/synthetic-hn-after-suppressed-callback') AS feed, "
+      + "EXISTS(SELECT 1 FROM cursor_checkpoints WHERE source_binding_id=$1 AND cursor_payload->>'cursor'='synthetic-hn-after-suppressed-callback') AS cursor, "
+      + 'EXISTS(SELECT 1 FROM source_items WHERE source_binding_id=$2) AS x_source, '
+      + 'EXISTS(SELECT 1 FROM feed_items WHERE source_binding_id=$2) AS x_feed, '
+      + 'EXISTS(SELECT 1 FROM cursor_checkpoints WHERE source_binding_id=$2) AS x_cursor', [healthyHn.binding, deniedX.binding]);
+    expect(afterSuppressed.rows[0]).toEqual({ source: true, feed: true, cursor: true, x_source: false, x_feed: false, x_cursor: false });
+    suppressGrpcCallback = false;
     hnSpy.mockResolvedValue({ items: [{ externalId: 'synthetic-hn', canonicalUrl: 'https://example.test/synthetic-hn',
       title: 'Synthetic', body: 'Synthetic', publishedAt: now }], nextCursor: 'synthetic-hn-next', warnings: [] });
     for (const client of clients) client.close();
