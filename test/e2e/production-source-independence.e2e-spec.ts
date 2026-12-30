@@ -343,7 +343,7 @@ postgresTest('isolates sources across network stalls, database locks and shared 
         paginationDuplicateItemCount: 0, paginationStopReason: 'target_items', rateLimitEventCount: 0, newestAcceptedPublishedAt: end } };
     });
     const originalProject = PrismaFeedProjectionAdapter.prototype.project;
-    const projectionSpy = jest.spyOn(PrismaFeedProjectionAdapter.prototype, 'project').mockImplementation(async function (command) {
+    const projectionSpy = jest.spyOn(PrismaFeedProjectionAdapter.prototype, 'project').mockImplementation(async function (this: PrismaFeedProjectionAdapter, command) {
       if (command.sourceBindingId === hn.binding) { markHeld(); await projectionRelease; }
       const projected = await originalProject.call(this, command);
       if (command.sourceBindingId === hn2.binding) markOtherProjected();
@@ -454,7 +454,7 @@ postgresTest('isolates sources across network stalls, database locks and shared 
         paginationDuplicateItemCount: 0, paginationStopReason: 'target_items', rateLimitEventCount: 0, newestAcceptedPublishedAt: end } };
     });
     let firstCall = true, secondCall = true;
-    const gapProject = jest.spyOn(PrismaFeedProjectionAdapter.prototype, 'project').mockImplementation(async function (command) {
+    const gapProject = jest.spyOn(PrismaFeedProjectionAdapter.prototype, 'project').mockImplementation(async function (this: PrismaFeedProjectionAdapter, command) {
       if (command.sourceBindingId === hn.binding && firstCall) {
         firstCall = false; holdFirst(); await firstRelease;
         try { return await originalProject.call(this, command); }
@@ -513,7 +513,7 @@ postgresTest('isolates sources across network stalls, database locks and shared 
       telemetry: { targetItemCount: 1, collectedItemCount: 1, acceptedItemCount: 1, outsideWindowItemCount: 0, pageCount: 1,
         paginationDuplicateItemCount: 0, paginationStopReason: 'target_items', rateLimitEventCount: 0, newestAcceptedPublishedAt: end } };
     });
-    const interestProject = jest.spyOn(PrismaFeedProjectionAdapter.prototype, 'project').mockImplementation(async function (command) {
+    const interestProject = jest.spyOn(PrismaFeedProjectionAdapter.prototype, 'project').mockImplementation(async function (this: PrismaFeedProjectionAdapter, command) {
       if (command.sourceBindingId === hn.binding) { holdOriginal(); await originalRelease; }
       const projected = await originalProject.call(this, command);
       if (command.sourceBindingId === hnOther.binding) otherFinished();

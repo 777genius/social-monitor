@@ -62,7 +62,7 @@ describe('PostgreSQL runtime tenant scope', () => {
   });
 
   it('does not run a protected query if setting its scoped lock timeout fails', async () => {
-    const fake = fakePrismaClient(() => {
+    const fake = fakePrismaClient(async () => {
       if (fake.calls.at(-1)?.[1] === "SELECT set_config('lock_timeout', $1, true)") throw new Error('lock timeout configuration failed');
     });
     const client = guardRootClientDuringInteractiveTransaction(fake.client);
