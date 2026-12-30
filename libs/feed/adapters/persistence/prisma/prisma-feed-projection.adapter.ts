@@ -116,12 +116,10 @@ export class PrismaFeedProjectionAdapter implements FeedProjectionPort {
                 throw new Error("Newer source observation owner is unavailable");
               }
               if (owner.interestId === command.interestId) {
-                if (existingFeedItem === null || existingFeedItem.sourceBindingId !== currentSource.sourceBindingId) {
-                  throw new Error("Newer source observation has not reached feed projection");
-                }
-                projectedItems.push({ sourceItemId: plan.snapshot.id,
-                  sourceExternalId: plan.snapshot.externalId, feedItemId: existingFeedItem.id });
-                continue;
+                // A row owned by that binding may be from an older scan. We
+                // cannot prove which source revision it contains, so do not
+                // advance this scan's cursor on the strength of its owner.
+                throw new Error("Newer source observation has not been verified in feed projection");
               }
               // Another interest owns the shared source row. If this interest
               // already projects a third binding, its relative version is

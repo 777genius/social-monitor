@@ -176,7 +176,7 @@ export class HackerNewsSourceProvider implements SourceProviderPort {
           : await runBeforeDeadline(() => this.client.searchStories(
               plan.query.query,
               plan.maxItems,
-              deadline === undefined ? searchOptions : { ...searchOptions, deadline },
+              deadline === undefined ? searchOptions : { ...searchOptions, deadline, drainOnAbort },
             ), deadline, drainOnAbort);
       const cursorTime = decodeTimeCursor(plan.cursor);
       const sourceKey =

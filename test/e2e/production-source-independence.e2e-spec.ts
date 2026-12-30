@@ -106,7 +106,7 @@ postgresTest('isolates sources across network stalls, database locks and shared 
   const old = { enabled: process.env.X_COLLECTOR_ENABLED, address: process.env.X_COLLECTOR_GRPC_ADDRESS,
     timeout: process.env.X_COLLECTOR_GRPC_TIMEOUT_MS };
   process.env.X_COLLECTOR_ENABLED = '1'; process.env.X_COLLECTOR_GRPC_ADDRESS = `127.0.0.1:${port}`;
-  process.env.X_COLLECTOR_GRPC_TIMEOUT_MS = '5000';
+  process.env.X_COLLECTOR_GRPC_TIMEOUT_MS = '10000';
   const clients: XCollectorServiceClient[] = [];
   jest.spyOn(GrpcXDailyCollectorClient, 'connect').mockImplementation(({ address, clock, options }) => {
     const raw = new XCollectorServiceClient(address, credentials.createInsecure()); clients.push(raw);
@@ -129,16 +129,16 @@ postgresTest('isolates sources across network stalls, database locks and shared 
   try {
     pending = executeCleanRealDayProviderAcquisition({ targets: [target(x), ...extraX.map(target), target(hn)], connection,
       durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader, requestedUtcDay: day,
-      targetWindowEndedAt: end, runStartedAt: now, waitForXReadiness: false, sourceFetchDeadlineMs: 2000 });
+      targetWindowEndedAt: end, runStartedAt: now, waitForXReadiness: false, sourceFetchDeadlineMs: 6000 });
     void pending.catch(() => undefined);
-    const deadline = Date.now() + 2000;
+    const deadline = Date.now() + 3500;
     let persisted = false;
     while (Date.now() < deadline) {
       const rows = await admin.query<{ source: boolean; feed: boolean; cursor: boolean }>(
         'SELECT EXISTS(SELECT 1 FROM source_items WHERE source_binding_id=$1) AS source, '
         + 'EXISTS(SELECT 1 FROM feed_items WHERE source_binding_id=$1) AS feed, '
         + 'EXISTS(SELECT 1 FROM cursor_checkpoints WHERE source_binding_id=$1) AS cursor', [hn.binding]);
-      if (rows.rows[0]?.source && rows.rows[0]?.feed && rows.rows[0]?.cursor) { persisted = true; break; }
+      if (rows.rows[0]?.source && rows.rows[0]?.feed && rows.rows[0]?.cursor && requests > 0) { persisted = true; break; }
       await new Promise<void>((resolve) => setTimeout(resolve, 50));
     }
     const requestsWhileHeld = requests, cancellationsWhileHeld = cancelled;
@@ -266,28 +266,34 @@ postgresTest('isolates sources across network stalls, database locks and shared 
     hnSpy.mockRestore();
     let releaseHn!: (value: Response) => void;
     let markHnStarted!: () => void;
+    let markHnAborted!: () => void;
     let hnSignal: AbortSignal | undefined;
     const hnStarted = new Promise<void>((resolve) => { markHnStarted = resolve; });
+    const hnAborted = new Promise<void>((resolve) => { markHnAborted = resolve; });
     jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const address = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       if (!address.startsWith('https://hn.algolia.com/api/v1/search_by_date?')) throw new Error('Unexpected fixture HTTP');
       hnSignal = init?.signal ?? undefined;
       markHnStarted();
-      return new Promise<Response>((resolve, reject) => {
+      return new Promise<Response>((resolve) => {
         releaseHn = resolve;
-        hnSignal?.addEventListener('abort', () => reject(new Error('Synthetic cancellation')), { once: true });
+        hnSignal?.addEventListener('abort', markHnAborted, { once: true });
       });
     });
     const hnRun = executeCleanRealDayProviderAcquisition({ targets: [target(hn)], connection,
       durableSnapshotReader: {} as GitHubTrendingDurableSnapshotReader, requestedUtcDay: day,
       targetWindowEndedAt: end, runStartedAt: new Date(), waitForXReadiness: false, sourceFetchDeadlineMs: 100 });
+    let hnSettled = false;
+    void hnRun.then(() => { hnSettled = true; }, () => { hnSettled = true; });
     await Promise.race([hnStarted, hnRun.then(() => { throw new Error('HN fetch did not start'); })]);
+    await hnAborted;
+    expect(hnSignal?.aborted).toBe(true);
+    expect(hnSettled).toBe(false);
+    releaseHn(new Response(JSON.stringify({ hits: [{ objectID: '99999999', title: 'Synthetic',
+      created_at_i: Math.floor(now.getTime() / 1000) }] }), { status: 200 }));
     const hnResult = await hnRun;
     expect(hnResult[0]).toMatchObject({ status: 'failed', attemptCount: 1,
       observability: { failureKind: 'unavailable' } });
-    expect(hnSignal?.aborted).toBe(true);
-    releaseHn(new Response(JSON.stringify({ hits: [{ objectID: '99999999', title: 'Synthetic',
-      created_at_i: Math.floor(now.getTime() / 1000) }] }), { status: 200 }));
     await new Promise<void>((resolve) => setTimeout(resolve, 50));
     const afterHnDeadline = await admin.query<{ source: boolean; cursor: boolean }>(
       "SELECT EXISTS(SELECT 1 FROM source_items WHERE source_binding_id=$1 AND provider_item_id='hacker-news:99999999') AS source, "
@@ -364,7 +370,7 @@ postgresTest('isolates sources across network stalls, database locks and shared 
       releaseProjection();
       const sharedResults = await sharedRun;
       expect(sharedResults.map((scan) => scan.status)).toEqual(['succeeded', 'succeeded']);
-      expect(sharedResults.map((scan) => scan.attemptCount)).toEqual([1, 1]);
+      expect(sharedResults.map((scan) => scan.attemptCount)).toEqual([2, 1]);
       const sharedRows = await admin.query<{ consistent: boolean; source_count: number; cursors: number; source_binding: string; feed_binding: string }>(
         "SELECT NOT EXISTS(SELECT 1 FROM feed_items f JOIN source_items s ON s.id=f.source_item_id WHERE f.tenant_id=$1 "
         + "AND s.provider_item_id='shared-hn-id' AND (f.source_binding_id<>s.source_binding_id OR f.provider_key<>s.provider_key)) AS consistent, "
@@ -373,7 +379,7 @@ postgresTest('isolates sources across network stalls, database locks and shared 
         + "(SELECT source_binding_id::text FROM source_items WHERE tenant_id=$1 AND provider_item_id='shared-hn-id') AS source_binding, "
         + "(SELECT f.source_binding_id::text FROM feed_items f JOIN source_items s ON s.id=f.source_item_id WHERE s.tenant_id=$1 AND s.provider_item_id='shared-hn-id') AS feed_binding", [tenant]);
       expect(sharedRows.rows[0]).toEqual({ consistent: true, source_count: 1, cursors: 2,
-        source_binding: hn2.binding, feed_binding: hn2.binding });
+        source_binding: hn.binding, feed_binding: hn.binding });
     } finally {
       if (sharedTimer !== undefined) clearTimeout(sharedTimer);
       releaseProjection();

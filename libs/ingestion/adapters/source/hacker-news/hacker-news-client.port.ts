@@ -27,6 +27,8 @@ export type HackerNewsSearchOptions = {
   readonly requireComplete?: boolean;
   /** Optional scan-wide deadline shared across historical search passes. */
   readonly deadline?: AbortSignal;
+  /** Keep live acquisition pending until an aborted HTTP operation settles. */
+  readonly drainOnAbort?: boolean;
   /** Called when a bounded live search may have omitted results. */
   readonly onIncomplete?: () => void;
 };

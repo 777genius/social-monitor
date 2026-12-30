@@ -36,6 +36,27 @@ type BaselineUpsertArgs = Parameters<
 >[0];
 
 describe("PrismaFeedProjectionAdapter", () => {
+  it("does not treat an older feed row owned by the latest binding as proof of its latest projection", async () => {
+    const prisma = new FakePrismaFeedClient(true);
+    const item = sourceItem({ title: "Older version", body: "Synthetic", authorHandle: "fixture",
+      publishedAt: firstObservedAt, ingestedAt: firstObservedAt, metadata: {} });
+    const ids = new SequenceIdGenerator(["feed-1", "sample-1", "feed-2", "sample-2"]);
+    await new PrismaFeedProjectionAdapter(prisma, ids).project({ ...projectionCommand(), sourceItems: [item] });
+    if (prisma.feedItemRecord === undefined) throw new Error("Fixture feed missing");
+    prisma.feedItemRecord = { ...prisma.feedItemRecord, sourceBindingId: "binding-other" };
+    const before = prisma.feedItemRecord;
+    const guarded: PrismaFeedClient = {
+      feedItem: prisma.feedItem,
+      feedSignalBaselineSample: prisma.feedSignalBaselineSample,
+      sourceItem: { findFirst: async () => ({ id: "source-coverage-item", sourceBindingId: "binding-other",
+        observedAt: reprojectedAt, lastObservedAt: reprojectedAt }) },
+      sourceBinding: { findFirst: async () => ({ interestId: "topic-1" }) },
+    };
+    await expect(new PrismaFeedProjectionAdapter(guarded, ids).project({ ...projectionCommand(), sourceItems: [item] }))
+      .rejects.toThrow("Newer source observation has not been verified in feed projection");
+    expect(prisma.feedItemRecord).toEqual(before);
+  });
+
   it("does not overwrite a third binding when the latest source belongs to another interest", async () => {
     const prisma = new FakePrismaFeedClient(true);
     const item = sourceItem({ title: "Synthetic", body: "Synthetic", authorHandle: "fixture",

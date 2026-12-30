@@ -184,12 +184,12 @@ export class HttpHackerNewsClient implements HackerNewsClientPort {
       if (options.from === undefined || options.to === undefined) {
         throw new Error('Hacker News historical search requires a bounded window');
       }
-      const hits = await searchCompleteHackerNewsWindow(url, options.from, options.to, (targetUrl, signal) => this.fetchJson<AlgoliaSearchResponse>(targetUrl, signal), options.deadline);
+      const hits = await searchCompleteHackerNewsWindow(url, options.from, options.to, (targetUrl, signal) => this.fetchJson<AlgoliaSearchResponse>(targetUrl, signal), options.deadline, options.drainOnAbort);
       return filterAlgoliaHits(hits, kind, normalizedQuery)
         .flatMap((hit) => normalizeAlgoliaHit(hit, kind));
     }
 
-    const response = await this.fetchJson<AlgoliaSearchResponse>(url.toString());
+    const response = await this.fetchJson<AlgoliaSearchResponse>(url.toString(), options?.deadline);
     const rawHits = response.hits ?? [];
     const filteredHits = filterAlgoliaHits(rawHits, kind, normalizedQuery);
     const items = filteredHits.slice(0, normalizedLimit).flatMap((hit) => normalizeAlgoliaHit(hit, kind));

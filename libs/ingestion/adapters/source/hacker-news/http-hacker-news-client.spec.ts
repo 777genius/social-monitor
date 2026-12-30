@@ -7,6 +7,42 @@ describe('HttpHackerNewsClient', () => {
     globalThis.fetch = originalFetch;
   });
 
+  it('forwards cancellation to a normal Algolia search', async () => {
+    const controller = new AbortController();
+    let started!: () => void;
+    const requested = new Promise<void>((resolve) => { started = resolve; });
+    globalThis.fetch = jest.fn((_url: string | URL | Request, options?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      options?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      started();
+    })) as typeof fetch;
+    const pending = new HttpHackerNewsClient().searchStories('fixture', 1, { deadline: controller.signal });
+    const rejected = expect(pending).rejects.toThrow('aborted');
+    await requested;
+    controller.abort();
+    await rejected;
+  });
+
+  it('drains an abort-ignoring HTTP request for a complete live window', async () => {
+    const controller = new AbortController();
+    let finish!: (value: Response) => void;
+    let started!: () => void;
+    const requested = new Promise<void>((resolve) => { started = resolve; });
+    globalThis.fetch = jest.fn(() => new Promise<Response>((resolve) => { finish = resolve; started(); })) as typeof fetch;
+    const pending = new HttpHackerNewsClient().searchStories('fixture', 1, {
+      from: new Date('2026-12-30T00:00:00Z'), to: new Date('2026-12-31T00:00:00Z'),
+      requireComplete: true, deadline: controller.signal, drainOnAbort: true,
+    });
+    let settled = false;
+    void pending.then(() => { settled = true; }, () => { settled = true; });
+    await requested;
+    controller.abort();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    finish(jsonResponse({ hits: [], nbHits: 0, nbPages: 0, page: 0, exhaustiveNbHits: true }));
+    await expect(pending).rejects.toThrow('duration budget exhausted');
+  });
+
   it('maps HN Firebase story score and descendants into points and comments', async () => {
     const fetchMock = jest.fn(async (url: string) => {
       if (url === 'https://hacker-news.firebaseio.com/v0/topstories.json') {

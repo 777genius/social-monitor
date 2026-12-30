@@ -61,6 +61,7 @@ export async function searchCompleteHackerNewsWindow(
   to: Date,
   fetchJson: (url: string, signal?: AbortSignal) => Promise<AlgoliaSearchResponse>,
   scanDeadline?: AbortSignal,
+  drainOnAbort = false,
 ): Promise<readonly AlgoliaHit[]> {
   const startSecond = Math.ceil(from.getTime() / 1000);
   const endSecond = Math.ceil(to.getTime() / 1000);
@@ -81,7 +82,8 @@ export async function searchCompleteHackerNewsWindow(
     }
     requests += 1;
     try {
-      const response = await awaitBeforeDeadline(fetchJson(url.toString(), deadline), deadline);
+      const request = fetchJson(url.toString(), deadline);
+      const response = await (drainOnAbort ? request : awaitBeforeDeadline(request, deadline));
       if (deadline.aborted) {
         throw new Error('Hacker News historical search incomplete: duration budget exhausted');
       }
