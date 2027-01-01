@@ -14,6 +14,9 @@ BIN = Path(os.environ.get('TEST_POSTGRES_BIN', '/opt/homebrew/opt/postgresql@17/
 spec = importlib.util.spec_from_file_location('metadata_census', HERE / 'metadata_census.py')
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+installer_spec = importlib.util.spec_from_file_location('native_baseline_installer', HERE / 'native_baseline_installer.py')
+installer = importlib.util.module_from_spec(installer_spec)
+installer_spec.loader.exec_module(installer)
 
 
 class CensusTest(unittest.TestCase):
@@ -44,7 +47,21 @@ class CensusTest(unittest.TestCase):
         cls.before = cls.census()
         if cls.before['server_major'] not in (17, 18) or (expected and cls.before['server_major'] != int(expected)):
             raise RuntimeError('PostgreSQL test major mismatch')
-        cls.psql((HERE/'receipt-candidate.sql').read_text())
+        transaction = installer.receipt_transaction((HERE/'receipt-candidate.sql').read_bytes(),
+                                                    (HERE/'metadata-census.sql').read_bytes(), cls.before, module)
+        cls.psql("ALTER ROLE unrelated_collector VALID UNTIL '2020-01-01 00:00:00+00'")
+        try:
+            try:
+                cls.psql(transaction)
+            except subprocess.CalledProcessError:
+                pass
+            else:
+                raise AssertionError('migration accepted changed catalog')
+            if cls.psql("SELECT count(*) FROM pg_roles WHERE rolname='social_monitor_oauth_receipt_owner'").strip() != '0':
+                raise AssertionError('rejected migration created receipt owner')
+        finally:
+            cls.psql("ALTER ROLE unrelated_collector VALID UNTIL '2019-01-01 00:00:00+00'")
+        cls.psql(transaction)
         cls.good = cls.census()
         cls.identity = {k:cls.before[k] for k in ('version','server_major','database','database_oid','system_identifier','session_user')}
         cls.baseline = module._digest(cls.before)

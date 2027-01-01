@@ -10,6 +10,7 @@ from pathlib import Path
 import secrets
 import stat
 import types
+import time
 
 
 def _require(condition, message):
@@ -94,6 +95,64 @@ def read_baseline(r, op, metadata_census):
     r.lock()
     r.pins()
     return result
+
+
+
+def receipt_transaction(migration_bytes, census_bytes, baseline, metadata_census):
+    """Frame the pinned migration behind a catalog CAS in the same transaction."""
+    _require(type(migration_bytes) is bytes and
+             hashlib.sha256(migration_bytes).hexdigest() == metadata_census.MIGRATION_SHA256,
+             'receipt migration pin changed')
+    _require(type(baseline) is dict and baseline.get('receipt') is None,
+             'pre-migration baseline required')
+    migration = migration_bytes.decode('utf8')
+    _require(migration.count('\nBEGIN;\n') == 1 and migration.endswith('\nCOMMIT;\n'),
+             'receipt transaction framing changed')
+    prefix, body = migration.split('\nBEGIN;\n', 1)
+    body = body[:-len('\nCOMMIT;\n')]
+    locks, guard = metadata_census.catalog_preopen_cas(census_bytes, baseline)
+    return ("BEGIN;\nSET LOCAL lock_timeout = '1s';\n"
+            + locks + '\nDO $baseline_cas$ BEGIN ' + guard + ' END $baseline_cas$;\n'
+            + prefix + '\n' + body + '\nCOMMIT;\n')
+
+
+
+def apply_receipt(r):
+    """Apply the pinned receipt migration after native closure and catalog CAS.
+
+    A transport error is uncertain; it is never interpreted as a rollback or a
+    license to retry. Dispatch remains disabled until its recovery and the
+    post-migration native admission are wired to the same durable baseline.
+    """
+    import physical_operator_epoch as op
+    import partial_recovery_closure as partial
+
+    _require(os.geteuid() == 0 and type(r) is op.FixedRoute and r.fd == 9,
+             'fixed root route with inherited fd9 required')
+    root = op.LIB
+    _require(Path(__file__).resolve() == root / 'native_baseline_installer.py',
+             'installer imported outside pinned native profile')
+    r.lock()
+    r.pins()
+    _source(r, op, root / 'native_baseline_installer.py')
+    metadata_census = _load_verified_census(r, op, root / 'metadata_census.py')
+    census_bytes = _source(r, op, root / 'metadata-census.sql')
+    migration = _source(r, op, root / 'receipt-candidate.sql')
+    retained = read_baseline(r, op, metadata_census)
+    partial.fresh(r, admission=True)
+    _require(read_baseline(r, op, metadata_census) == retained,
+             'baseline changed before receipt migration')
+    sql = receipt_transaction(migration, census_bytes, retained['census'], metadata_census)
+    r.lock()
+    r.pins()
+    r.deadline = float(time.monotonic()) + 35.0
+    _require(r.peer(sql, mutate=True) == '', 'receipt migration result uncertain')
+    r.lock()
+    r.pins()
+    _require(read_baseline(r, op, metadata_census) == retained,
+             'baseline changed after receipt migration')
+    return {'status': 'RECEIPT_COMMITTED_REQUIRES_NATIVE_ADMISSION',
+            'baseline_sha256': retained['census_sha256']}
 
 
 def install_baseline(r):

@@ -96,6 +96,17 @@ class BaselineTest(unittest.TestCase):
                 installer.read_baseline(Route(), op, metadata_census)
 
 
+    def test_receipt_transaction_rejects_unpinned_inputs(self):
+        sql = (HERE / 'receipt-candidate.sql').read_bytes()
+        census = (HERE / 'metadata-census.sql').read_bytes()
+        with self.assertRaisesRegex(ValueError, 'migration pin changed'):
+            installer.receipt_transaction(sql + b' ', census, {'receipt': None}, metadata_census)
+        with self.assertRaisesRegex(ValueError, 'pre-migration baseline'):
+            installer.receipt_transaction(sql, census, {'receipt': {}}, metadata_census)
+        with self.assertRaises(ValueError):
+            installer.receipt_transaction(sql, census + b' ', {'receipt': None}, metadata_census)
+
+
 class SourceTest(unittest.TestCase):
     def test_census_is_compiled_only_after_source_pin_matches(self):
         path = Path('/fixed/metadata_census.py')
@@ -106,6 +117,43 @@ class SourceTest(unittest.TestCase):
             installer._load_verified_census(route, op, path)
         op.PINS[path] = hashlib.sha256(raw).hexdigest()
         self.assertEqual(installer._load_verified_census(route, op, path).value, 42)
+
+
+class MigrationTest(unittest.TestCase):
+    def test_native_apply_requires_closure_before_one_peer_transaction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            events = []
+            class Route:
+                fd = 9
+                def lock(self): events.append('lock')
+                def pins(self): events.append('pins')
+                def peer(self, sql, *, mutate):
+                    events.append('peer')
+                    assert mutate and sql.startswith('BEGIN;')
+                    assert 'DO $baseline_cas$' in sql and 'CREATE ROLE social_monitor_oauth_receipt_owner' in sql
+                    return ''
+            op = SimpleNamespace(FixedRoute=Route, LIB=root)
+            partial = SimpleNamespace(fresh=lambda *a, **kw: events.append('fresh'))
+            retained = {'census': {'version': 1, 'receipt': None}, 'census_sha256': 'a' * 64}
+            sources = {'native_baseline_installer.py': b'source',
+                       'metadata-census.sql': (HERE / 'metadata-census.sql').read_bytes(),
+                       'receipt-candidate.sql': (HERE / 'receipt-candidate.sql').read_bytes()}
+            with patch.dict(sys.modules, {'physical_operator_epoch': op, 'partial_recovery_closure': partial}), \
+                 patch.object(installer, '__file__', str(root / 'native_baseline_installer.py')), \
+                 patch.object(installer.os, 'geteuid', return_value=0), \
+                 patch.object(installer, '_source', side_effect=lambda r, o, path: sources[path.name]), \
+                 patch.object(installer, '_load_verified_census', return_value=metadata_census), \
+                 patch.object(installer, 'read_baseline', return_value=retained):
+                result = installer.apply_receipt(Route())
+                self.assertEqual(result['baseline_sha256'], retained['census_sha256'])
+                self.assertEqual(events, ['lock', 'pins', 'fresh', 'lock', 'pins', 'peer', 'lock', 'pins'])
+                events.clear()
+                with patch.object(partial, 'fresh', side_effect=ValueError('closure changed')):
+                    with self.assertRaisesRegex(ValueError, 'closure changed'):
+                        installer.apply_receipt(Route())
+                self.assertNotIn('peer', events)
+
 
 
 class CaptureTest(unittest.TestCase):
