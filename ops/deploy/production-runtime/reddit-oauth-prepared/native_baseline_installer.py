@@ -1,0 +1,114 @@
+"""Fail-closed baseline installation primitive for the pinned native route.
+
+The installed caller must already hold its inherited fd9 and have loaded the
+native closure. This candidate does not install the migration or authorize LOGIN.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import secrets
+
+import metadata_census
+
+
+def _require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def _source(r, op, path):
+    _require(path in op.PINS, 'installer source is not in native pins')
+    raw = r.c.public(path, source=True, limit=op.MAX_JSON)
+    _require(hashlib.sha256(raw).hexdigest() == op.PINS[path], 'installer source pin changed')
+    return raw
+
+
+def _unique(pairs):
+    result = {}
+    for key, value in pairs:
+        _require(key not in result, 'duplicate Q field')
+        result[key] = value
+    return result
+
+
+def _publish(directory_fd, payload):
+    """Publish one complete file without replacement; a crash leaves no accepted partial file."""
+    name = 'reddit-oauth-baseline.json'
+    temporary = '.reddit-oauth-baseline-' + secrets.token_hex(16) + '.tmp'
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    fd = os.open(temporary, flags, 0o600, dir_fd=directory_fd)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temporary, name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd,
+                follow_symlinks=False)
+        os.fsync(directory_fd)
+    finally:
+        os.unlink(temporary, dir_fd=directory_fd)
+        os.fsync(directory_fd)
+
+
+def install_baseline(r):
+    """Capture the pre-migration census and publish it in native custody.
+
+    The native source registry must pin this file, metadata_census.py and the SQL
+    before this function can run. The existing route invokes it only while fd9 is
+    held; this function checks the lock and full native closure around Q. A later
+    admission integration must authenticate the retained file and its digest.
+    """
+    import physical_operator_epoch as op
+    import partial_recovery_closure as partial
+
+    _require(os.geteuid() == 0 and type(r) is op.FixedRoute and r.fd == 9,
+             'fixed root route with inherited fd9 required')
+    root = op.LIB
+    _require(Path(__file__).resolve() == root / 'native_baseline_installer.py' and
+             Path(metadata_census.__file__).resolve() == root / 'metadata_census.py',
+             'installer imported outside pinned native profile')
+    r.lock()
+    r.pins()
+    for name in ('native_baseline_installer.py', 'metadata_census.py'):
+        _source(r, op, root / name)
+    census = _source(r, op, root / 'metadata-census.sql')
+    query = r.c.public(partial.base.QUERY, limit=op.MAX_JSON)
+    combined = metadata_census.compose_coherent_query(query, census)
+    partial.fresh(r, admission=True)
+    r.lock()
+    result = r.q_peer(combined)
+    _require(r.q_owned(result), 'native Q peer ownership uncertain')
+    capture = json.loads(result.stdout.decode('utf8'), object_pairs_hook=_unique,
+                         parse_constant=lambda _: (_ for _ in ()).throw(ValueError('nonfinite Q field')))
+    _require(type(capture) is dict and 'receipt_census' in capture, 'missing census')
+    baseline = capture.pop('receipt_census')
+    native = partial.base.projection._parse_capture(op.encoded(capture))
+    partial._admission_metadata(r, native)
+    keys = {'version', 'server_major', 'database', 'database_oid', 'system_identifier',
+            'session_user', 'roles', 'memberships', 'definers', 'triggers', 'receipt'}
+    _require(type(baseline) is dict and set(baseline) == keys and baseline['version'] == 1
+             and baseline['server_major'] in metadata_census.RECEIPT_INVENTORY
+             and baseline['receipt'] is None and type(baseline['roles']) is list
+             and all(row.get('name') != metadata_census.OWNER for row in baseline['roles']),
+             'pre-migration census required')
+    partial.fresh(r, admission=True)
+    r.lock()
+    r.pins()
+    payload = op.encoded({'version': 1, 'census': baseline,
+                          'census_sha256': metadata_census._digest(baseline),
+                          'q_sha256': metadata_census.Q_QUERY_SHA256,
+                          'census_sql_sha256': metadata_census.CENSUS_SQL_SHA256,
+                          'migration_sha256': metadata_census.MIGRATION_SHA256})
+    _require(len(payload) <= op.MAX_JSON, 'baseline exceeds native bound')
+    r.c.directory(op.STATE)
+    fd = os.open(op.STATE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        _require(info.st_uid == info.st_gid == 0 and info.st_mode & 0o777 == 0o700,
+                 'baseline directory custody changed')
+        r.lock()
+        _publish(fd, payload)
+    finally:
+        os.close(fd)
+    return metadata_census._digest(baseline)
