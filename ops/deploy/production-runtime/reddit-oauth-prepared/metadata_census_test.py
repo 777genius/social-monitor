@@ -33,7 +33,8 @@ class CensusTest(unittest.TestCase):
         subprocess.run([str(BIN/'initdb'), '-D', str(cls.data), '-A', 'trust', '--no-locale'], check=True, capture_output=True)
         subprocess.run([str(BIN/'pg_ctl'), '-D', str(cls.data), '-o', f"-c listen_addresses='' -k {cls.root} -p 55498", '-l', str(cls.root/'log'), 'start'], check=True, capture_output=True)
         cls.addClassCleanup(subprocess.run, [str(BIN/'pg_ctl'), '-D', str(cls.data), 'stop', '-m', 'fast'], check=True, capture_output=True)
-        cls.psql("""CREATE ROLE social_monitor_collection_v2 NOLOGIN;
+        cls.psql("""CREATE ROLE social_monitor_collection_v2 NOLOGIN VALID UNTIL '2019-01-01 00:00:00+00';
+          CREATE ROLE unrelated_collector NOLOGIN VALID UNTIL '2019-01-01 00:00:00+00';
           CREATE TABLE public.source_items(id uuid primary key,tenant_id uuid,workspace_id uuid,provider_key text,source_binding_id uuid,provider_item_id text,published_at timestamptz);
           CREATE TABLE public.feed_items(id uuid primary key,tenant_id uuid,workspace_id uuid,provider_key text,source_binding_id uuid,interest_id uuid,source_item_id uuid,published_at timestamptz);
           CREATE TABLE public.feed_signal_baseline_samples(id uuid primary key,tenant_id uuid,workspace_id uuid,provider_key text,interest_id uuid,feed_item_id uuid);
@@ -86,6 +87,33 @@ class CensusTest(unittest.TestCase):
         result = subprocess.run([sys.executable, __file__], env=env, text=True, capture_output=True, timeout=15)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('configured TEST_POSTGRES_BIN unavailable', result.stderr)
+
+    def test_collector_expiry_change_requires_exact_closed_window(self):
+        self.psql("ALTER ROLE social_monitor_collection_v2 VALID UNTIL '2020-01-01 00:00:00+00'")
+        try:
+            after = self.census()
+            with self.assertRaises(ValueError):
+                self.verify(after)
+            collector = next(row for row in after['roles'] if row['name'] == 'social_monitor_collection_v2')
+            binding = {'oid': collector['oid'], 'valid_until': collector['valid_until'], 'observed_epoch': 1893456000}
+            result = module.verify_receipt_census(self.before, after, expected_baseline_sha256=self.baseline,
+                                                  expected_identity=self.identity, collector_binding=binding)
+            self.assertEqual(result['status'], 'CATALOG_EVIDENCE_ONLY')
+            for invalid in ({**binding, 'oid': binding['oid'] + 1},
+                            {**binding, 'valid_until': '2021-01-01 00:00:00+00'},
+                            {**binding, 'observed_epoch': 1}):
+                with self.assertRaises(ValueError):
+                    module.verify_receipt_census(self.before, after, expected_baseline_sha256=self.baseline,
+                                                  expected_identity=self.identity, collector_binding=invalid)
+            self.psql("ALTER ROLE unrelated_collector VALID UNTIL '2020-01-01 00:00:00+00'")
+            try:
+                with self.assertRaises(ValueError):
+                    module.verify_receipt_census(self.before, self.census(), expected_baseline_sha256=self.baseline,
+                                                  expected_identity=self.identity, collector_binding=binding)
+            finally:
+                self.psql("ALTER ROLE unrelated_collector VALID UNTIL '2019-01-01 00:00:00+00'")
+        finally:
+            self.psql("ALTER ROLE social_monitor_collection_v2 VALID UNTIL '2019-01-01 00:00:00+00'")
 
     def test_catalog_cas_executes_and_refuses_real_drift(self):
         self.verify(self.good)

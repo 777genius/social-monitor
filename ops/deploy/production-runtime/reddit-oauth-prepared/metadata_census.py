@@ -4,6 +4,7 @@ The caller must acquire both snapshots through a pinned, authenticated native
 connection, under the host lock. This is not a production admission path.
 """
 import copy
+import datetime
 import hashlib
 import json
 from pathlib import Path
@@ -59,7 +60,7 @@ def _indexed(rows, key):
     return result
 
 
-def verify_receipt_census(before, after, *, expected_baseline_sha256, expected_identity):
+def verify_receipt_census(before, after, *, expected_baseline_sha256, expected_identity, collector_binding=None):
     """Check exact permitted additions, retaining all pre-existing catalog evidence.
 
     expected_baseline_sha256 and expected_identity must come from the native
@@ -78,6 +79,22 @@ def verify_receipt_census(before, after, *, expected_baseline_sha256, expected_i
     _need(after['server_major'] in RECEIPT_INVENTORY and before['receipt'] is None and
           _digest(after['receipt']) == RECEIPT_INVENTORY[after['server_major']], 'receipt inventory not qualified')
     old_roles, roles = _indexed(before['roles'], 'oid'), _indexed(after['roles'], 'oid')
+    if collector_binding is not None:
+        _need(type(collector_binding) is dict and set(collector_binding) == {'oid', 'valid_until', 'observed_epoch'} and
+              type(collector_binding['oid']) is int and type(collector_binding['valid_until']) is str and
+              type(collector_binding['observed_epoch']) is int, 'collector closure binding required')
+        oid = collector_binding['oid']
+        _need(oid in old_roles and oid in roles and old_roles[oid]['name'] == 'social_monitor_collection_v2' and
+              old_roles[oid]['login'] is False and roles[oid]['login'] is False and
+              roles[oid]['valid_until'] == collector_binding['valid_until'], 'collector closure changed')
+        try:
+            expiry = datetime.datetime.fromisoformat(collector_binding['valid_until'])
+            _need(expiry.tzinfo is not None and expiry.timestamp() <= collector_binding['observed_epoch'],
+                  'collector expiry not closed')
+        except (ValueError, OverflowError, OSError):
+            raise ValueError('collector expiry not closed') from None
+        old_roles = dict(old_roles)
+        old_roles[oid] = {**old_roles[oid], 'valid_until': collector_binding['valid_until']}
     _need(all(k in roles and _digest(roles[k]) == _digest(v) for k, v in old_roles.items()), 'old role changed')
     extra = set(roles) - set(old_roles)
     _need(len(extra) == 1, 'unexpected role inventory')
@@ -113,14 +130,14 @@ def verify_receipt_census(before, after, *, expected_baseline_sha256, expected_i
             'after_sha256':_digest(after),'owner_oid':owner_oid,'capture_oid':capture_oid}
 
 
-def project_q_metadata(source, owner, before, after, *, expected_baseline_sha256, expected_identity):
+def project_q_metadata(source, owner, before, after, *, expected_baseline_sha256, expected_identity, collector_binding=None):
     """Derive only the receipt additions to independently verified Q expectations.
 
     Native admission still must authenticate the merged capture, compare both
     resulting images exactly, and run the original guard and effective checks.
     """
     evidence = verify_receipt_census(before, after, expected_baseline_sha256=expected_baseline_sha256,
-                                     expected_identity=expected_identity)
+                                     expected_identity=expected_identity, collector_binding=collector_binding)
     oid = evidence['owner_oid']
     source, owner = copy.deepcopy(source), copy.deepcopy(owner)
     role_ids = set(_indexed(before['roles'], 'oid'))

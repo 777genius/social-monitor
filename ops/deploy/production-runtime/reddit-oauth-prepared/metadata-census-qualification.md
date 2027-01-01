@@ -40,3 +40,12 @@ local SQL behaviors. Its caller must supply the verified `q_owned` result; the
 helper does not authenticate its argument. Native dispatch, lock ordering,
 production lock latency and concurrency with regular collection remain untested.
 The Linux-only native `q_peer` has not been run in this macOS fixture.
+
+The ordinary collector changes its expiration when a slot closes. An optional
+collector closure binding therefore permits only that role's expiration to
+change from the retained baseline; name, OID and all other role attributes
+remain exact. Its expiration must equal the bound value and be no later than
+the bound observation time. The caller must obtain those values from the
+existing authenticated closed-window proof and retain the existing pre-LOGIN
+expiry CAS. Omitting that binding continues to reject any such change. The
+binding is not authenticated by this standalone evidence module.
