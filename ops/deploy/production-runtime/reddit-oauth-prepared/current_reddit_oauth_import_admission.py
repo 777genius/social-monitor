@@ -45,7 +45,8 @@ def selected(value, key):
     need(len(matches) == 1, 'OAuth partition ambiguous')
     part = matches[0]
     need(type(part.get('planSha256')) is str and re.fullmatch(SHA, part['planSha256'])
-         and type(part.get('day')) is str and re.fullmatch(r'2026-12-(?:19|2[0-6])', part['day']), 'OAuth plan changed')
+         and type(part.get('day')) is str and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', part['day']), 'OAuth plan changed')
+    dt.date.fromisoformat(part['day'])
     ids = part.get('selectedIds')
     need(type(ids) is list and 1 <= len(ids) <= 100 and all(type(x) is str and re.fullmatch(r't3_[a-z0-9]{4,12}', x) for x in ids)
          and ids == sorted(set(ids)), 'OAuth identities changed')

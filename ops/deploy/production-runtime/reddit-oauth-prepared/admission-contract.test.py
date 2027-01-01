@@ -134,6 +134,26 @@ class AdmissionContract(unittest.TestCase):
             module.selected(value,'a'*64)
 
 
+    def test_manifest_day_must_be_a_closed_utc_calendar_day(self):
+        value = fixture()
+        attempt = '20261227T010203Z-11111111-1111-1111-1111-111111111111'
+        fields = {'mode':module.MODE, 'date':'2026-11-30',
+                  'artifact':f"reddit-oauth-import-20261130-{'a'*12}-{attempt.split('-',1)[1]}",
+                  'image':value['image'], 'before':'1,2', 'watchdog':'social-posts-wd-'+attempt.split('-',1)[1],
+                  'credential_deadline':'2026-12-27T01:30:00Z', 'import':'a'*64, 'plan_sha256':'b'*64,
+                  'claim_sha256':'3'*64, 'manifest_sha256':'1'*64}
+        value['manifest']['partitions'][0]['day'] = fields['date']
+        now = 1798416000  # 2026-12-28 UTC
+        module.validate_with_profile(value, fields, list(fields.items()), attempt, fields['credential_deadline'], now)
+        for day in ('2026-02-30', '2026-12-28', '2026-12-29', '20261201', '2026-1-01'):
+            with self.subTest(day=day), self.assertRaises(ValueError):
+                value['manifest']['partitions'][0]['day'] = day
+                candidate = {**fields, 'date':day, 'artifact':f"reddit-oauth-import-{day.replace('-', '')}-{'a'*12}-{attempt.split('-',1)[1]}"}
+                module.validate_with_profile(value, candidate, list(candidate.items()), attempt, candidate['credential_deadline'], now)
+        value['manifest']['partitions'][0]['day'] = '2026-11-30'
+        with self.assertRaises(ValueError):
+            module.validate_with_profile(value, {**fields, 'date':'2026-11-29'}, list(fields.items()), attempt, fields['credential_deadline'], now)
+
     def test_native_claim_and_durable_pin_are_exact(self):
         value=fixture()
         manifest_raw=json.dumps(value['manifest'],separators=(',',':')).encode()
