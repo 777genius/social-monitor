@@ -190,7 +190,7 @@ reddit_oauth_verify_completion() {
   else [[ $# == 6 && ${6:-} == --armed ]] || return 1; fi; printf verified;
 };
 sync() { if [[ ${FAIL_PROOF:-no} == yes && "$*" == *completion-proof.next* ]]; then return 1; fi; command sync "$@"; };
-state=$STATE_ROOT; reddit_oauth_manifest=$MANIFEST_PATH; reddit_oauth_manifest_sha=$MANIFEST;
+state=$STATE_ROOT; today=2026-12-30; reddit_oauth_manifest=$MANIFEST_PATH; reddit_oauth_manifest_sha=$MANIFEST;
 reddit_oauth_profile=$PROFILE_PATH; fence=/usr/bin/true;
 reddit_oauth_recover_unknown "$RECORD" "$ID"'''
             def recover(fail=False):

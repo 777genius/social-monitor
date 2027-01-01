@@ -3,6 +3,7 @@ import copy
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -113,6 +114,17 @@ class AdmissionContract(unittest.TestCase):
                 self.assertNotEqual(run(**change),0)
             (record/'watchdog-fired').symlink_to(record/'missing')
             self.assertNotEqual(run(),0)
+
+    def test_router_requires_a_real_closed_utc_day(self):
+        script = 'source "$1"; today=2026-12-28; reddit_oauth_closed_day "$2"'
+        env = {**os.environ, 'PATH':'/opt/homebrew/opt/coreutils/libexec/gnubin:' + os.environ['PATH']}
+        def check(day):
+            return subprocess.run(['bash','-c',script,'fixture',str(ROOT/'router-candidate.sh'),day],
+                                  env=env,capture_output=True).returncode
+        for day in ('2026-11-30', '2024-02-29', '2026-12-27'):
+            self.assertEqual(check(day), 0, day)
+        for day in ('2026-02-30', '2026-12-28', '2026-12-29', '20261201', '0000-01-01'):
+            self.assertNotEqual(check(day), 0, day)
 
     def test_exact_intent_and_identity(self):
         value = fixture()

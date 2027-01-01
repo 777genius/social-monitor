@@ -22,7 +22,8 @@ reddit_oauth_register_admission() {
     then .[0].selectedIds else error("partition") end' "$reddit_oauth_manifest") || return 1
   day=$(jq -er --arg key "$key" '.partitions[]|select(.key==$key)|.day' "$reddit_oauth_manifest") || return 1
   read -r tenant workspace interest binding < <(jq -er '.scope|[.tenantId,.workspaceId,.interestId,.sourceBindingId]|join(" ")' "$reddit_oauth_manifest")
-  [[ $day =~ ^2026-12-(19|2[0-6])$ && $tenant =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ &&
+  reddit_oauth_closed_day "$day" || return 1
+  [[ $tenant =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ &&
      $workspace =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ && $interest =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ &&
      $binding =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]] || return 1
   registered=$(psql_data "SELECT social_monitor_oauth_receipt.register_admission('$attempt','$manifest','$key','$plan',

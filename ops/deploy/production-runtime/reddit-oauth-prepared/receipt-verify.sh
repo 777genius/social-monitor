@@ -57,7 +57,8 @@ reddit_oauth_receipt_verify() {
     then .[0].selectedIds else error("partition") end' "$reddit_oauth_manifest") || return 1
   day=$(jq -er --arg key "$key" '.partitions[]|select(.key==$key)|.day' "$reddit_oauth_manifest") || return 1
   read -r tenant workspace interest binding < <(jq -er '.scope|[.tenantId,.workspaceId,.interestId,.sourceBindingId]|join(" ")' "$reddit_oauth_manifest")
-  [[ $day =~ ^2026-12-(19|2[0-6])$ && $tenant =~ ^[a-f0-9-]{36}$ && $workspace =~ ^[a-f0-9-]{36}$ &&
+  reddit_oauth_closed_day "$day" || return 1
+  [[ $tenant =~ ^[a-f0-9-]{36}$ && $workspace =~ ^[a-f0-9-]{36}$ &&
      $interest =~ ^[a-f0-9-]{36}$ && $binding =~ ^[a-f0-9-]{36}$ ]] || return 1
   proof_sql="WITH chosen AS (SELECT array_agg('reddit:'||v ORDER BY v COLLATE \"C\") AS ids FROM jsonb_array_elements_text('$ids'::jsonb) v)
     SELECT CASE WHEN EXISTS (SELECT 1 FROM social_monitor_oauth_receipt.admissions a

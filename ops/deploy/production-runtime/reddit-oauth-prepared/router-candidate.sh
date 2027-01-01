@@ -16,6 +16,14 @@ reddit_oauth_guard_sha=UNRENDERED_NATIVE_GUARD_SHA256
 reddit_oauth_launcher_module=/usr/local/lib/social-monitor/current-source-guard/reddit-oauth-launcher-completion.sh
 reddit_oauth_launcher_sha=ceb8080d60265d47cbe9ac1629efcf3b57ef60598671d0520f33b42e2a9bed9f
 
+# The router sets today from its UTC start timestamp. Accept only canonical,
+# real Gregorian dates that were already closed at that instant.
+reddit_oauth_closed_day() {
+  [[ $# == 1 && $1 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && $1 != 0000-* &&
+     ${today:-} =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && $1 < "$today" ]] || return 1
+  [[ $(date -u -d "$1" +%F) == "$1" ]]
+}
+
 reddit_oauth_asset() {
   [[ $# == 3 && $2 =~ ^[a-f0-9]{64}$ && -f $1 && ! -L $1 &&
      $(stat -c '%u:%g:%a:%h' "$1") == "0:0:$3:1" && $(sha256sum "$1" | cut -d' ' -f1) == "$2" ]]
@@ -45,7 +53,8 @@ reddit_oauth_import_init() {
   reddit_oauth_dataset=$(jq -er '.datasetSha256' "$reddit_oauth_manifest") || return 1
   image=$(jq -er '.image' "$reddit_oauth_profile") || return 1
   reddit_oauth_input=$(jq -er '.inputHostRoot' "$reddit_oauth_profile") || return 1
-  [[ $day =~ ^2026-12-(19|2[0-6])$ && $day < "$today" && $reddit_oauth_plan =~ ^[a-f0-9]{64}$ &&
+  reddit_oauth_closed_day "$day" || return 1
+  [[ $reddit_oauth_plan =~ ^[a-f0-9]{64}$ &&
      $reddit_oauth_dataset =~ ^[a-f0-9]{64}$ && $image =~ ^sha256:[a-f0-9]{64}$ &&
      $reddit_oauth_input =~ ^/var/lib/platform/social-monitor/reddit-oauth-inputs/[A-Za-z0-9_-]{1,96}$ &&
      -d $reddit_oauth_input && ! -L $reddit_oauth_input && $(stat -c '%u:%g:%a' "$reddit_oauth_input") == 0:0:700 &&
@@ -73,8 +82,8 @@ reddit_oauth_recovery_init() {
   [[ ${recovery_fields[2]:-} == date=* ]] || return 1
   day=${recovery_fields[2]#date=}
   [[ ${recovery_fields[0]:-} =~ ^(STARTED|FAILED_POSSIBLE_WRITES|IMPORT_COMPLETED)$ &&
-     ${recovery_fields[1]:-} == mode=import-reddit-oauth-prepared && ${recovery_fields[2]:-} == date=* &&
-     $day =~ ^2026-12-(19|2[0-6])$ && $day < "$today" ]]
+     ${recovery_fields[1]:-} == mode=import-reddit-oauth-prepared && ${recovery_fields[2]:-} == date=* ]] &&
+    reddit_oauth_closed_day "$day"
 }
 reddit_oauth_import_run() {
   "$fence" check-lock && revoke_role || exit 78
@@ -182,6 +191,7 @@ reddit_oauth_previous_valid() {
      $key =~ ^[a-f0-9]{64}$ && $plan =~ ^[a-f0-9]{64}$ && $claim =~ ^[a-f0-9]{64}$ && $manifest == "$reddit_oauth_manifest_sha" ]] || return 1
   partition=$(jq -ce --arg key "$key" '[.partitions[]|select(.key==$key)]|if length==1 then .[0] else error("partition") end' "$reddit_oauth_manifest") || return 1
   date=$(jq -er '.day' <<< "$partition") || return 1
+  reddit_oauth_closed_day "$date" || return 1
   dataset=$(jq -er '.datasetSha256' "$reddit_oauth_manifest") || return 1
   image=$(jq -er ".image" "$reddit_oauth_profile") || return 1
   [[ ${previous_fields[2]} == "date=$date" && ${previous_fields[3]} == "artifact=reddit-oauth-import-${date//-/}-${key:0:12}-${physical#*-}" &&
@@ -258,7 +268,8 @@ reddit_oauth_recover_unknown() {
     date=${fields[2]#date=}; artifact=${fields[3]#artifact=}; key=${fields[4]#import=}; plan=${fields[5]#plan_sha256=}
     claim=${fields[6]#claim_sha256=}; manifest=${fields[7]#manifest_sha256=}; watchdog="social-posts-wd-${id#*-}"
   else return 1; fi
-  [[ $date =~ ^2026-12-(19|2[0-6])$ && $key =~ ^[a-f0-9]{64}$ && $plan =~ ^[a-f0-9]{64}$ &&
+  reddit_oauth_closed_day "$date" || return 1
+  [[ $key =~ ^[a-f0-9]{64}$ && $plan =~ ^[a-f0-9]{64}$ &&
      $claim =~ ^[a-f0-9]{64}$ && $manifest == "$reddit_oauth_manifest_sha" &&
      $artifact == "reddit-oauth-import-${date//-/}-${key:0:12}-${id#*-}" ]] || return 1
   part=$(jq -ce --arg key "$key" '[.partitions[]|select(.key==$key)]|if length==1 then .[0] else error("partition") end' "$reddit_oauth_manifest") || return 1
