@@ -1,0 +1,135 @@
+"""Real local PG17 catalog regression; never uses production data or sockets."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parent
+BIN = Path(os.environ.get('TEST_PG17_BIN', '/opt/homebrew/opt/postgresql@17/bin'))
+spec = importlib.util.spec_from_file_location('metadata_census', HERE / 'metadata_census.py')
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+
+class CensusTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not (BIN / 'initdb').is_file():
+            raise unittest.SkipTest('TEST_PG17_BIN unavailable')
+        cls.tmp = tempfile.mkdtemp(prefix='TEST-oauth-census-')
+        cls.addClassCleanup(shutil.rmtree, cls.tmp)
+        cls.root = Path(cls.tmp)
+        cls.data = cls.root / 'data'
+        subprocess.run([str(BIN/'initdb'), '-D', str(cls.data), '-A', 'trust', '--no-locale'], check=True, capture_output=True)
+        subprocess.run([str(BIN/'pg_ctl'), '-D', str(cls.data), '-o', f"-c listen_addresses='' -k {cls.root} -p 55498", '-l', str(cls.root/'log'), 'start'], check=True, capture_output=True)
+        cls.addClassCleanup(subprocess.run, [str(BIN/'pg_ctl'), '-D', str(cls.data), 'stop', '-m', 'fast'], check=True, capture_output=True)
+        cls.psql("""CREATE ROLE social_monitor_collection_v2 NOLOGIN;
+          CREATE TABLE public.source_items(id uuid primary key,tenant_id uuid,workspace_id uuid,provider_key text,source_binding_id uuid,provider_item_id text,published_at timestamptz);
+          CREATE TABLE public.feed_items(id uuid primary key,tenant_id uuid,workspace_id uuid,provider_key text,source_binding_id uuid,interest_id uuid,source_item_id uuid,published_at timestamptz);
+          CREATE TABLE public.feed_signal_baseline_samples(id uuid primary key,tenant_id uuid,workspace_id uuid,provider_key text,interest_id uuid,feed_item_id uuid);
+          CREATE FUNCTION public.test_definer() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1';
+          REVOKE ALL ON FUNCTION public.test_definer() FROM PUBLIC;
+          CREATE FUNCTION public.public_definer() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 2';""")
+        cls.before = cls.census()
+        cls.psql((HERE/'receipt-candidate.sql').read_text())
+        cls.good = cls.census()
+        cls.identity = {k:cls.before[k] for k in ('version','server_major','database','database_oid','system_identifier','session_user')}
+        cls.baseline = module._digest(cls.before)
+
+    @classmethod
+    def psql(cls, sql):
+        result = subprocess.run([str(BIN/'psql'),'-X','-qAt','-v','ON_ERROR_STOP=1', '-h',str(cls.root),'-p','55498','-d','postgres'],
+                                input=sql, text=True, capture_output=True, check=True)
+        return result.stdout
+
+    @classmethod
+    def census(cls):
+        return json.loads(cls.psql((HERE/'metadata-census.sql').read_text()))
+
+    def verify(self, after):
+        return module.verify_receipt_census(self.before, after, expected_baseline_sha256=self.baseline,
+                                            expected_identity=self.identity)
+
+    def test_composition_executes_the_census_expression(self):
+        q_path = HERE.parents[3] / '.operator-input/host-source/current-postrename-observer-coherent-query-20261004.sql'
+        if not q_path.is_file():
+            self.skipTest('private pinned native query not supplied')
+        q = q_path.read_bytes()
+        census = (HERE/'metadata-census.sql').read_bytes()
+        merged = module.compose_coherent_query(q, census)
+        self.assertEqual(merged.count(b"'receipt_census'"), 1)
+        expression = merged.split(b"'receipt_census',(", 1)[1].split(b"),\n'identity'", 1)[0]
+        observed = json.loads(self.psql('SELECT (' + expression.decode() + ')::text;'))
+        self.assertEqual(observed['server_major'], 17)
+        with self.assertRaises(ValueError):
+            module.compose_coherent_query(q + b' ', census)
+        with self.assertRaises(ValueError):
+            module.compose_coherent_query(q, census + b' ')
+
+    def test_q_projection_preserves_existing_rows_and_derives_exact_receipt_delta(self):
+        roles = self.before['roles']
+        source = {'roles': [{'oid': r['oid']} for r in roles],
+                  'functions': [{'acl': [{'grantee': 0, 'privilege': 'EXECUTE'}], 'callable_by': [1]},
+                                {'acl': [], 'callable_by': [2]}]}
+        owner = {'reach': [{'oid': r['oid']} for r in roles],
+                 'function': {'execute_routes': [{'oid': r['oid']} for r in roles],
+                              'acl': [], 'callers': [3]},
+                 'tables': [{'name': name, 'triggers': []} for name in ('source_items', 'feed_items')]}
+        original = json.dumps([source, owner], sort_keys=True)
+        projected_source, projected_owner, evidence = module.project_q_metadata(
+            source, owner, self.before, self.good, expected_baseline_sha256=self.baseline,
+            expected_identity=self.identity)
+        self.assertEqual(json.dumps([source, owner], sort_keys=True), original)
+        self.assertIn(evidence['owner_oid'], projected_source['functions'][0]['callable_by'])
+        self.assertEqual(projected_source['functions'][1]['callable_by'], [2])
+        self.assertEqual(projected_owner['function']['callers'], [3])
+        self.assertEqual([len(t['triggers']) for t in projected_owner['tables']], [1, 1])
+        self.assertEqual(projected_owner['reach'][-1]['name'], module.OWNER)
+        self.psql('ALTER TABLE public.feed_items DISABLE TRIGGER social_monitor_oauth_effect')
+        try:
+            with self.assertRaises(ValueError):
+                module.project_q_metadata(source, owner, self.before, self.census(),
+                    expected_baseline_sha256=self.baseline, expected_identity=self.identity)
+        finally:
+            self.psql('ALTER TABLE public.feed_items ENABLE ALWAYS TRIGGER social_monitor_oauth_effect')
+
+    def test_exact_migration_and_native_catalog_negative_cases(self):
+        self.assertEqual(self.verify(self.good)['status'], 'CATALOG_EVIDENCE_ONLY')
+        cases = [
+            ('ALTER ROLE social_monitor_oauth_receipt_owner LOGIN',
+             'ALTER ROLE social_monitor_oauth_receipt_owner NOLOGIN'),
+            ('ALTER TABLE public.source_items DISABLE TRIGGER social_monitor_oauth_effect',
+             'ALTER TABLE public.source_items ENABLE ALWAYS TRIGGER social_monitor_oauth_effect'),
+            ('GRANT social_monitor_collection_v2 TO social_monitor_oauth_receipt_owner',
+             'REVOKE social_monitor_collection_v2 FROM social_monitor_oauth_receipt_owner'),
+            ('ALTER FUNCTION public.test_definer() SET search_path = public',
+             'ALTER FUNCTION public.test_definer() RESET search_path'),
+            ('GRANT EXECUTE ON FUNCTION public.test_definer() TO social_monitor_oauth_receipt_owner',
+             'REVOKE EXECUTE ON FUNCTION public.test_definer() FROM social_monitor_oauth_receipt_owner'),
+            ('CREATE TABLE social_monitor_oauth_receipt.unexpected (id integer)',
+             'DROP TABLE social_monitor_oauth_receipt.unexpected'),
+            ('ALTER FUNCTION social_monitor_oauth_receipt.capture() SET search_path = public',
+             'ALTER FUNCTION social_monitor_oauth_receipt.capture() SET search_path = pg_catalog'),
+        ]
+        for mutate, restore in cases:
+            with self.subTest(mutate=mutate):
+                self.psql(mutate)
+                try:
+                    with self.assertRaises(ValueError):
+                        self.verify(self.census())
+                finally:
+                    self.psql(restore)
+        self.assertEqual(self.verify(self.census())['status'], 'CATALOG_EVIDENCE_ONLY')
+        with self.assertRaises(ValueError):
+            module.verify_receipt_census(self.before, self.good, expected_baseline_sha256='0'*64,
+                                         expected_identity=self.identity)
+        with self.assertRaises(ValueError):
+            self.verify({**self.good, 'server_major': 18})
+
+
+if __name__ == '__main__':
+    unittest.main()
