@@ -182,6 +182,46 @@ testV2('native OAuth writer honors exact v2 guard in a disposable PostgreSQL clu
       JOIN source_items s ON s.id=e.item_id WHERE e.attempt_id=$1 AND e.kind='source'
       AND e.row_sha256<>encode(sha256(convert_to(to_jsonb(s)::text,'UTF8')),'hex')`,[attemptId])).rows[0].count);
     expect(await mismatches()).toBe(0);
+    // Exercise the actual host SQL formatters against the receipt written by the
+    // real writer. Only fixed host identities are rebound to this isolated DB;
+    // the shell's unqualified production seal remains disabled.
+    const guardPath=join(process.cwd(),'ops/deploy/production-runtime/reddit-oauth-prepared/native-writer-guard-candidate.sh');
+    const verifyPath=join(process.cwd(),'ops/deploy/production-runtime/reddit-oauth-prepared/receipt-verify.sh');
+    let guard=execFileSync('bash',['-c','source "$1"; reddit_oauth_native_writer_sql','fixture',guardPath],{encoding:'utf8'});
+    const catalog=(await admin.query(`SELECT (SELECT system_identifier::text FROM pg_control_system()) AS system_id,
+      (SELECT oid FROM pg_database WHERE datname=current_database()) AS database_oid,
+      'public.source_items'::regclass::oid AS source_oid,'public.feed_items'::regclass::oid AS feed_oid,
+      encode(sha256(convert_to(pg_get_functiondef('public.social_monitor_current_source_guard()'::regprocedure),'UTF8')),'hex') AS guard_sha`)).rows[0];
+    const swaps:Array<[string,string]>=[
+      ["'34363338383300'","'"+Buffer.from(String(oid)+'\0').toString('hex')+"'"],
+      ["'social_monitor'","'reddit_oauth_test'"],["'7688442011877063482'","'"+catalog.system_id+"'"],
+      ['oid=21368','oid='+catalog.database_oid],['oid=21812','oid='+catalog.source_oid],['oid=21999','oid='+catalog.feed_oid],
+      ['463883',String(oid)],["'7df095fe0eb11f4a07c47ee51856b2880caa55ec681b5c4d1cc4622fdbbb5142'","'"+catalog.guard_sha+"'"],
+      ['00000000-0000-7000-8000-000000006101',preparedScope.tenantId],
+      ['00000000-0000-7000-8000-000000006102',preparedScope.workspaceId],
+      ['00000000-0000-7000-8000-000000006105',preparedScope.interestId],
+      ['00000000-0000-7000-8000-000000006113',preparedScope.sourceBindingId],
+    ];
+    for(const [from,to] of swaps){expect(guard).toContain(from);guard=guard.split(from).join(to);}
+    const verifier=await readFile(verifyPath,'utf8');
+    const proofTemplate=verifier.match(/proof_sql="([\s\S]*?)"\n  guard_sql=/)?.[1];
+    if(!proofTemplate)throw new Error('Native receipt proof template missing');
+    const fields:Record<string,string>={ids:JSON.stringify(plan.selectedIds),attempt:attemptId,key:partition.key,
+      plan:plan.planSha256,manifest:'a'.repeat(64),day:plan.day,tenant:preparedScope.tenantId,
+      workspace:preparedScope.workspaceId,interest:preparedScope.interestId,binding:preparedScope.sourceBindingId};
+    const proof=proofTemplate.replace(/\\"/g,'"').replace(/\$(ids|attempt|key|plan|manifest|day|tenant|workspace|interest|binding)\b/g,
+      (_match,name:string)=>fields[name]);
+    const format=(name:string,...values:string[])=>execFileSync('bash',['-c',`source "$1"; ${name} "${values.map((_,i)=>'$'+(i+2)).join('" "')}"`,
+      'fixture',verifyPath,...values],{encoding:'utf8'});
+    const sealSql=format('reddit_oauth_atomic_seal_sql',guard,proof,attemptId,partition.key,plan.planSha256,'a'.repeat(64));
+    await admin.query(sealSql);
+    const sealed=(await admin.query('SELECT seal_sha256 FROM social_monitor_oauth_receipt.completions WHERE attempt_id=$1',[attemptId])).rows[0]?.seal_sha256;
+    expect(sealed).toMatch(/^[a-f0-9]{64}$/);
+    const verifySql=format('reddit_oauth_atomic_verify_sql',guard,attemptId,partition.key,plan.planSha256,'a'.repeat(64),sealed);
+    await expect(admin.query(verifySql)).resolves.toBeDefined();
+    await admin.query('ALTER ROLE social_monitor_oauth_receipt_owner LOGIN');
+    try {await expect(admin.query(verifySql)).rejects.toThrow();}
+    finally {await admin.query('ALTER ROLE social_monitor_oauth_receipt_owner NOLOGIN');}
     await assertOAuthCommitBoundary(admin,writerUrl.toString(),async()=>{
       lease=await registry.acquire(defaultPostgresRuntimePoolConfig(writerUrl.toString(),'ingestion-worker'),Client);
       return lease.client as never;
