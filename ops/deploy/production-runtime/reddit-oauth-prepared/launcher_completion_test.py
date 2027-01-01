@@ -224,17 +224,25 @@ reddit_oauth_recover_unknown "$RECORD" "$ID"'''
             self.assertEqual(armed.returncode, 0, armed.stderr)
             self.assertTrue((record/'watchdog-stopped').is_file())
             self.assertEqual((record/'close-calls').read_text().count('called'), 2)
-            status_script = script.replace('reddit_oauth_recover_unknown "$RECORD" "$ID"',
+            status_fence = root/'status-fence'
+            status_fence.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$STATUS_FENCE_LOG"\ncase "$1" in check-lock) exit 0 ;; admit|history-role-closed) printf "social_monitor_collection_v2\\n" ;; *) exit 1 ;; esac\n')
+            status_fence.chmod(0o700)
+            status_script = script.replace('fence=/usr/bin/true;', 'fence="$STATUS_FENCE";').replace('reddit_oauth_recover_unknown "$RECORD" "$ID"',
                                            'reddit_oauth_key="$KEY"; reddit_oauth_plan="$PLAN"; reddit_oauth_partition_status')
             status_env = {**os.environ, 'PATH': '/opt/homebrew/opt/coreutils/libexec/gnubin:' + os.environ['PATH'],
                           'RECORD':str(record), 'ID':ID, 'MANIFEST':MANIFEST, 'STATE_ROOT':str(root),
-                          'MANIFEST_PATH':str(manifest), 'PROFILE_PATH':str(profile), 'KEY':KEY, 'PLAN':PLAN}
+                          'MANIFEST_PATH':str(manifest), 'PROFILE_PATH':str(profile), 'KEY':KEY, 'PLAN':PLAN,
+                          'STATUS_FENCE':str(status_fence), 'STATUS_FENCE_LOG':str(root/'status-fence.log')}
             def status():
                 return subprocess.run(['bash','-c',status_script,'_',str(HELPER),str(fixture_router)],
                                       env=status_env,capture_output=True,text=True,timeout=15)
             observed = status()
             self.assertEqual((observed.returncode, observed.stdout), (0, 'COMPLETED\n'), observed.stderr)
             self.assertEqual((record/'close-calls').read_text().count('called'), 2)
+            observed_commands = (root/'status-fence.log').read_text().splitlines()
+            self.assertIn('admit', observed_commands)
+            self.assertIn('history-role-closed', observed_commands)
+            self.assertTrue(set(observed_commands) <= {'check-lock', 'admit', 'history-role-closed'})
             (record/'refuse-verification').touch()
             observed = status()
             self.assertEqual((observed.returncode, observed.stdout), (75, 'UNKNOWN\n'))

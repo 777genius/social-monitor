@@ -229,8 +229,14 @@ reddit_oauth_previous_valid() {
 reddit_oauth_partition_status() (
   local ledger="$state/reddit-oauth-qualified-journals" native attempt line record
   local -a claim_fields previous_fields
+  # The normal role_closed may reconcile by changing a role. Status uses the
+  # native history-only check after full admission and never invokes that path.
+  role_closed() {
+    [[ $# == 1 && $("$fence" history-role-closed "$1") == social_monitor_collection_v2 ]]
+  }
   if [[ $# == 0 && $reddit_oauth_key =~ ^[a-f0-9]{64}$ && $reddit_oauth_plan =~ ^[a-f0-9]{64}$ ]] &&
-     "$fence" check-lock && reddit_oauth_modules_load &&
+     "$fence" check-lock && [[ $("$fence" admit) == social_monitor_collection_v2 ]] &&
+     reddit_oauth_modules_load &&
      [[ -d $ledger && ! -L $ledger && $(stat -c '%u:%g:%a' "$ledger") == 0:0:700 ]]; then
     native="$ledger/$reddit_oauth_key.native-claim"
     if [[ -f $native && ! -L $native && $(stat -c '%u:%g:%a:%h' "$native") == 0:0:600:1 &&
