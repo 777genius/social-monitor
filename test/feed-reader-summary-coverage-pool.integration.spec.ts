@@ -211,7 +211,7 @@ function assertScopes(count: number): void {
   }
 }
 
-if (require.main === module) {
+if (typeof describe !== 'function') {
   void verify().catch((error: unknown) => {
     process.stderr.write(`${String(error)}\n`);
     process.exitCode = 1;
