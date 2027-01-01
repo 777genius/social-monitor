@@ -14,6 +14,24 @@ reddit_oauth_parse_transaction_output() {
   esac
   printf '%s\n' "$result"
 }
+# Before a durable completion proof the timer must remain armed, with no queued
+# or running service and no fired marker. Stopping it is a later launcher step.
+reddit_oauth_watchdog_armed_quiet() {
+  [[ $# == 2 && $1 =~ ^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ &&
+     $2 == "$state/posts-once/$1" && -d $2 && ! -L $2 &&
+     ! -e $2/watchdog-fired && ! -L $2/watchdog-fired ]] || return 1
+  local unit="social-posts-wd-${1#*-}" timer_state timer_sub service_state service_sub timer_job service_job
+  timer_state=$(systemctl show -p ActiveState --value "$unit.timer") || return 1
+  timer_sub=$(systemctl show -p SubState --value "$unit.timer") || return 1
+  service_state=$(systemctl show -p ActiveState --value "$unit.service") || return 1
+  service_sub=$(systemctl show -p SubState --value "$unit.service") || return 1
+  timer_job=$(systemctl show -p Job --value "$unit.timer") || return 1
+  service_job=$(systemctl show -p Job --value "$unit.service") || return 1
+  [[ $timer_state == active && $timer_sub == waiting &&
+     $service_state == inactive && $service_sub == dead &&
+     ( -z $timer_job || $timer_job == 0 ) && ( -z $service_job || $service_job == 0 ) &&
+     ! -e $2/watchdog-fired && ! -L $2/watchdog-fired ]]
+}
 reddit_oauth_receipt_verify() {
   return 1 # Global-lock candidate is not qualified; preserve UNKNOWN.
   [[ $# == 5 && $5 == --seal ]] || return 1
@@ -24,7 +42,7 @@ reddit_oauth_receipt_verify() {
      $(stat -c '%u:%g:%a:%h' "$reddit_oauth_manifest") == 0:0:600:1 &&
      $(sha256sum "$reddit_oauth_manifest" | cut -d' ' -f1) == "$manifest" ]] || return 1
   "$fence" check-lock && role_closed "$attempt" && container_absent "social-posts-${attempt,,}" &&
-    watchdog_inactive "social-posts-wd-${attempt#*-}" && [[ $(reddit_oauth_native_writer_verify) == verified ]] || return 1
+    reddit_oauth_watchdog_armed_quiet "$attempt" "$state/posts-once/$attempt" && [[ $(reddit_oauth_native_writer_verify) == verified ]] || return 1
   ids=$(jq -ce --arg key "$key" --arg plan "$plan" '[.partitions[]|select(.key==$key and .planSha256==$plan)]|
     if length==1 and (.[0].selectedIds|length>=1 and length<=100 and all(.[];test("^t3_[a-z0-9]{4,12}$")))
     then .[0].selectedIds else error("partition") end' "$reddit_oauth_manifest") || return 1

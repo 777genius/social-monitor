@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import types
 import unittest
 
@@ -58,6 +59,36 @@ class AdmissionContract(unittest.TestCase):
         for function in ('reddit_oauth_receipt_verify','reddit_oauth_verify_completion'):
             result=subprocess.run(['bash','-c','source "$1"; '+function,'fixture',str(ROOT/'receipt-verify.sh')],capture_output=True,timeout=5)
             self.assertNotEqual(result.returncode,0)
+
+    def test_preproof_watchdog_remains_armed_and_quiet(self):
+        attempt='20261227T010203Z-11111111-1111-1111-1111-111111111111'
+        with tempfile.TemporaryDirectory() as tmp:
+            record=Path(tmp)/'posts-once'/attempt
+            record.mkdir(parents=True)
+            script = r"""
+              source "$1"
+              state=$2; expected_timer=$3; expected_sub=$4; expected_service=$5; expected_timer_job=$6; expected_service_job=$7; attempt=$8
+              systemctl() {
+                case "$*" in
+                  *ActiveState*timer) printf '%s\n' "$expected_timer" ;;
+                  *SubState*timer) printf '%s\n' "$expected_sub" ;;
+                  *ActiveState*service) printf '%s\n' "$expected_service" ;;
+                  *SubState*service) printf '%s\n' dead ;;
+                  *Job*timer) printf '%s\n' "$expected_timer_job" ;;
+                  *Job*service) printf '%s\n' "$expected_service_job" ;;
+                  *) return 1 ;;
+                esac
+              }
+              reddit_oauth_watchdog_armed_quiet "$attempt" "$state/posts-once/$attempt"
+            """
+            def run(timer='active',sub='waiting',service='inactive',timer_job='0',service_job='0'):
+                return subprocess.run(['bash','-c',script,'fixture',str(ROOT/'receipt-verify.sh'),tmp,
+                                       timer,sub,service,timer_job,service_job,attempt],capture_output=True).returncode
+            self.assertEqual(run(),0)
+            for change in ({'timer':'inactive'}, {'sub':'running'}, {'service':'active'}, {'service_job':'5'}):
+                self.assertNotEqual(run(**change),0)
+            (record/'watchdog-fired').symlink_to(record/'missing')
+            self.assertNotEqual(run(),0)
 
     def test_exact_intent_and_identity(self):
         value = fixture()
