@@ -41,9 +41,10 @@ def _unique(pairs):
     return result
 
 
-def _publish(directory_fd, payload):
+def _publish(directory_fd, payload, *, name='reddit-oauth-baseline.json'):
     """Publish one complete file without replacement; a crash leaves no accepted partial file."""
-    name = 'reddit-oauth-baseline.json'
+    _require(name in {'reddit-oauth-baseline.json', 'reddit-oauth-baseline-pin.candidate.json'},
+             'unexpected baseline output name')
     temporary = '.reddit-oauth-baseline-' + secrets.token_hex(16) + '.tmp'
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
     fd = os.open(temporary, flags, 0o600, dir_fd=directory_fd)
@@ -234,4 +235,19 @@ def install_baseline(r):
     retained = read_baseline(r, op, metadata_census, expected_baseline_sha256=metadata_census._digest(baseline))
     _require(retained['census_sha256'] == metadata_census._digest(baseline),
              'published baseline does not match capture')
+    # Phase one records the candidate digest while the authenticated Q result
+    # and fd9 are still held. It has no admission authority until a later
+    # reviewed source cascade pins the independently copied bytes.
+    pin = op.encoded({'version': 1, 'census_sha256': retained['census_sha256']})
+    r.lock()
+    r.pins()
+    r.c.directory(op.STATE)
+    fd = os.open(op.STATE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        _require(info.st_uid == info.st_gid == 0 and info.st_mode & 0o777 == 0o700,
+                 'pin candidate directory custody changed')
+        _publish(fd, pin, name='reddit-oauth-baseline-pin.candidate.json')
+    finally:
+        os.close(fd)
     return retained['census_sha256']

@@ -32,6 +32,18 @@ class PublishTest(unittest.TestCase):
             finally:
                 os.close(fd)
 
+    def test_candidate_pin_is_durable_and_not_replaced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                installer._publish(fd, b'pin', name='reddit-oauth-baseline-pin.candidate.json')
+                with self.assertRaises(FileExistsError):
+                    installer._publish(fd, b'changed', name='reddit-oauth-baseline-pin.candidate.json')
+                self.assertEqual((Path(directory) / 'reddit-oauth-baseline-pin.candidate.json').read_bytes(), b'pin')
+                self.assertEqual(os.listdir(directory), ['reddit-oauth-baseline-pin.candidate.json'])
+            finally:
+                os.close(fd)
+
     def test_existing_symlink_is_not_followed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -203,9 +215,13 @@ class CaptureTest(unittest.TestCase):
                 projection=SimpleNamespace(_parse_capture=lambda _: {})),
                 fresh=lambda *_args, **_kwargs: events.append('fresh'),
                 _admission_metadata=lambda *_: events.append('metadata'))
-            def publish(_, payload):
-                events.append('publish')
-                self.assertEqual(json.loads(payload)['census'], baseline)
+            def publish(_, payload, *, name='reddit-oauth-baseline.json'):
+                if name == 'reddit-oauth-baseline-pin.candidate.json':
+                    events.append('publish_pin')
+                    self.assertEqual(json.loads(payload), {'version':1, 'census_sha256':metadata_census._digest(baseline)})
+                else:
+                    events.append('publish')
+                    self.assertEqual(json.loads(payload)['census'], baseline)
             with patch.dict(sys.modules, {'physical_operator_epoch': op, 'partial_recovery_closure': partial}), \
                  patch.object(installer, '__file__', str(root / names[0])), \
                  patch.object(installer, '_load_verified_census', return_value=metadata_census), \
@@ -216,7 +232,7 @@ class CaptureTest(unittest.TestCase):
                  patch.object(installer, 'read_baseline', side_effect=lambda *_, **kwargs: {'census_sha256': metadata_census._digest(baseline)}):
                 installer.install_baseline(r)
                 self.assertEqual(events, ['lock', 'pins', 'fresh', 'lock', 'q', 'metadata',
-                                          'fresh', 'lock', 'pins', 'lock', 'publish'])
+                                          'fresh', 'lock', 'pins', 'lock', 'publish', 'lock', 'pins', 'publish_pin'])
                 events.clear()
                 r.owned = False
                 with self.assertRaisesRegex(ValueError, 'ownership uncertain'):
