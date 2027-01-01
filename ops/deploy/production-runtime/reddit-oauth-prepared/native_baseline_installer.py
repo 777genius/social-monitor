@@ -76,7 +76,7 @@ def _parse_baseline(raw, op, metadata_census):
     return value
 
 
-def read_baseline(r, op, metadata_census):
+def read_baseline(r, op, metadata_census, *, expected_baseline_sha256):
     """Read the root-custodied baseline under the original inherited fd9."""
     _require(os.geteuid() == 0 and type(r) is op.FixedRoute and r.fd == 9,
              'fixed root route with inherited fd9 required')
@@ -92,10 +92,25 @@ def read_baseline(r, op, metadata_census):
     raw = r.c.public(path, limit=op.MAX_JSON)
     _require(identity == r.c.identity(path.lstat()), 'baseline file changed during read')
     result = _parse_baseline(raw, op, metadata_census)
+    _require(type(expected_baseline_sha256) is str and len(expected_baseline_sha256) == 64
+             and result['census_sha256'] == expected_baseline_sha256, 'independent baseline pin changed')
     r.lock()
     r.pins()
     return result
 
+
+
+
+def read_baseline_pin(r, op):
+    """Read the independently pinned capture digest from native source custody."""
+    raw = _source(r, op, op.LIB / 'reddit-oauth-baseline-pin.json')
+    pin = json.loads(raw.decode('utf8'), object_pairs_hook=_unique,
+                     parse_constant=lambda _: (_ for _ in ()).throw(ValueError('nonfinite pin field')))
+    _require(type(pin) is dict and set(pin) == {'version', 'census_sha256'} and pin['version'] == 1
+             and type(pin['census_sha256']) is str and len(pin['census_sha256']) == 64
+             and all(c in '0123456789abcdef' for c in pin['census_sha256'])
+             and op.encoded(pin) == raw, 'independent baseline pin malformed')
+    return pin['census_sha256']
 
 
 def receipt_transaction(migration_bytes, census_bytes, baseline, metadata_census):
@@ -138,9 +153,10 @@ def apply_receipt(r):
     metadata_census = _load_verified_census(r, op, root / 'metadata_census.py')
     census_bytes = _source(r, op, root / 'metadata-census.sql')
     migration = _source(r, op, root / 'receipt-candidate.sql')
-    retained = read_baseline(r, op, metadata_census)
+    baseline_pin = read_baseline_pin(r, op)
+    retained = read_baseline(r, op, metadata_census, expected_baseline_sha256=baseline_pin)
     partial.fresh(r, admission=True)
-    _require(read_baseline(r, op, metadata_census) == retained,
+    _require(read_baseline(r, op, metadata_census, expected_baseline_sha256=baseline_pin) == retained,
              'baseline changed before receipt migration')
     sql = receipt_transaction(migration, census_bytes, retained['census'], metadata_census)
     r.lock()
@@ -150,7 +166,7 @@ def apply_receipt(r):
     partial.fresh(r, admission=True)
     r.lock()
     r.pins()
-    _require(read_baseline(r, op, metadata_census) == retained,
+    _require(read_baseline(r, op, metadata_census, expected_baseline_sha256=baseline_pin) == retained,
              'baseline changed after receipt migration')
     return {'status': 'RECEIPT_COMMITTED_NATIVE_CLOSED',
             'baseline_sha256': retained['census_sha256']}
@@ -215,7 +231,7 @@ def install_baseline(r):
         _publish(fd, payload)
     finally:
         os.close(fd)
-    retained = read_baseline(r, op, metadata_census)
+    retained = read_baseline(r, op, metadata_census, expected_baseline_sha256=metadata_census._digest(baseline))
     _require(retained['census_sha256'] == metadata_census._digest(baseline),
              'published baseline does not match capture')
     return retained['census_sha256']
