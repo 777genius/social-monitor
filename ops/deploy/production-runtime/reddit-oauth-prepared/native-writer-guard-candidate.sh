@@ -77,8 +77,7 @@ WITH guard AS (
  AND (SELECT count(*)=1 FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
    WHERE n.nspname='public' AND c.relname='feed_signal_baseline_samples' AND NOT t.tgisinternal)
  AND (SELECT CASE current_setting('server_version_num')::int / 10000
-   WHEN 17 THEN tables_sha='1675c8b5735ffe7d80d63a94d0cf311a416cefaf02c10b84e2d7d30bdd3dd480'
-   WHEN 18 THEN tables_sha='4626530c88f93a7b11b28eb97c53d066b06947e788a83b18cc54e28fdeac139d'
+   WHEN 18 THEN tables_sha='c560f2d3a5bbb964a49e08c49bcc75fec2f4c17509cecb553131090aebebae89'
    ELSE false END AND functions_sha='b3d9e1b4ec6dd9b4fd9e20d8c16afd2efa03e46bcb3ab783e788b6fa6cd973f9'
    AND schema_sha='6c5d43bd6bf15bd97c5feb2028bb07a41bc1a548fac42688ccbec5d75a37ba09' FROM receipt_inventory)
  AND (SELECT count(*)=1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_roles o ON o.oid=c.relowner
