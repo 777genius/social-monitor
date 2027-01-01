@@ -477,6 +477,24 @@ describe("XTwitterSourceProvider", () => {
     });
   });
 
+  it("does not turn a cancelled multi-query scan into a partial success", async () => {
+    const controller = new AbortController();
+    const base = new RecordingCollector();
+    let calls = 0;
+    const collector: XDailyCollectorClientPort = { collectDailySearch: async (request) => {
+      calls++;
+      if (calls === 1) return base.collectDailySearch(request);
+      controller.abort();
+      throw errorWithCode(status.UNAVAILABLE);
+    } };
+    const provider = new XTwitterSourceProvider(collector, { now: () => new Date("2026-06-27T00:00:00.000Z") });
+    const context = { tenantId: tenantId("tenant-1"), workspaceId: workspaceId("workspace-1"),
+      sourceBindingId: "binding-1", scanJobId: "scan-1", correlationId: "corr-1", signal: controller.signal,
+      config: { searchQueries: ["mcp server", "cursor ai"] } };
+    await expect(provider.scan(provider.planScan({ mode: "search", query: "ai agents" }, context), context)).rejects.toThrow();
+    expect(calls).toBe(2);
+  });
+
   it("classifies gRPC status codes into source provider failures", () => {
     const provider = new XTwitterSourceProvider(new RecordingCollector(), {
       now: () => new Date("2026-06-27T00:00:00.000Z"),

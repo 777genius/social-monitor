@@ -95,6 +95,7 @@ export class GitHubTrendingPageSourceProvider implements SourceProviderPort {
     plan: SourceProviderScanPlan,
     context: SourceProviderScanContext,
   ): Promise<SourceProviderScanResult> {
+    context.signal?.throwIfAborted();
     const scanJobId = context.scanJobId.trim();
     if (scanJobId.length === 0) {
       throw new Error("GitHub Trending scan identity must be non-empty");
@@ -111,19 +112,25 @@ export class GitHubTrendingPageSourceProvider implements SourceProviderPort {
       dailyWindow,
       "fetchStartedAt",
     );
-    const repositories = (
-      await Promise.all(
-        config.languages.map((language) =>
-          this.client.listTrendingRepositories({
+    const responses = await Promise.allSettled(
+      config.languages.map((language) =>
+        Promise.resolve().then(() => {
+          context.signal?.throwIfAborted();
+          return this.client.listTrendingRepositories({
             window: config.window,
             language,
             spokenLanguage: config.spokenLanguage,
             limit: config.maxItemsPerLanguage,
             userAgent: config.userAgent,
-          }),
-        ),
-      )
-    ).flat();
+            signal: context.signal,
+          });
+        }),
+      ),
+    );
+    context.signal?.throwIfAborted();
+    const failed = responses.find((result) => result.status === "rejected");
+    if (failed?.status === "rejected") throw failed.reason;
+    const repositories = responses.flatMap((result) => result.status === "fulfilled" ? result.value : []);
     const checkedAt = this.clock.now();
     assertGitHubTrendingSnapshotTimeInWindow(
       checkedAt,

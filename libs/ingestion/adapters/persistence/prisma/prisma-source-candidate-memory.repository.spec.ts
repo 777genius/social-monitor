@@ -153,6 +153,27 @@ describe("PrismaSourceCandidateMemoryRepository", () => {
     });
   });
 
+  it("does not purge another source's memory refreshed after expiry was selected", async () => {
+    const fake = new FakeCandidateMemoryClient();
+    const repository = new PrismaSourceCandidateMemoryRepository(fake.client(), {
+      generate: () => "00000000-0000-7000-8000-000000000905",
+    });
+    const otherScope = { ...memoryScope(), sourceBindingId: "00000000-0000-7000-8000-000000000099" };
+    await repository.remember({
+      ...otherScope, rememberedAt: new Date("2026-07-11T00:00:00.000Z"),
+      candidates: [{ externalId: "other-source-item", fingerprint: "old", contentFingerprint: "old",
+        decision: "processed", reasonCode: "already_processed", expiresAt: new Date("2026-07-11T01:00:00.000Z") }],
+    });
+    fake.beforeDelete = () => {
+      fake.records[0] = { ...fake.records[0]!, fingerprint: "renewed", contentFingerprint: "renewed",
+        expiresAt: new Date("2026-07-11T10:00:00.000Z") };
+    };
+    await repository.remember({ ...memoryScope(), rememberedAt: new Date("2026-07-11T02:00:00.000Z"), candidates: [] });
+    await expect(repository.screen({ ...otherScope, screenedAt: new Date("2026-07-11T02:00:00.000Z"),
+      candidates: [{ externalId: "other-source-item", fingerprint: "renewed", contentFingerprint: "renewed" }],
+    })).resolves.toMatchObject({ suppressedExternalIds: ["other-source-item"] });
+  });
+
   it("purges expired replay memory before recording new decisions", async () => {
     const fake = new FakeCandidateMemoryClient();
     const repository = new PrismaSourceCandidateMemoryRepository(

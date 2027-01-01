@@ -6,14 +6,15 @@ const { boundedZod } = require('./revision-zod-dependency.cjs');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 // Eval-only proof for the standard gRPC Status code enum (including its reverse
 // mapping), not semver or runtime compatibility. These are the ONLY admitted
-// lock artifacts; the installed implementation must be the secure 1.14.5 bytes.
+// lock artifacts; the installed implementation must be the secure 1.14.7 bytes.
 // No historical package-byte equality is asserted or historical lock rewritten.
 const grpcIntegrities = new Map([
   ['1.14.4', 'sha512-k9Dj3DV/itK9D06Y8f190Qgop7/Ui+D0njFV3LHMPwPT75DpXLQohE9Wmz0QElrJnzsjB7KPWiKJbOl7IPDArQ=='],
   ['1.14.5', 'sha512-7VZM+SVdEcUUqSQeNI3zM8Qs/BhQKZndPo2h5VkYkAM8Iz0wJIa8mKV5ekQGqG8UUsnkQ0NMxIxwkIHYvj0qOw=='],
+  ['1.14.7', 'sha512-W4W/fcBMGRVtG6dW2c7cw2mnpS3hvbBd+oQXjh2iYFTZDk1JJmcNqkM5KSaPubQpamlUUurrlb7G1s9NJeERmQ=='],
 ]);
 const grpcBytes = {
-  'package.json': '901cce55ec87cd1e633f2fa4a4b1d41131cc35d6a76ab328c92a1d76b117e2b8',
+  'package.json': '425331076f9212318ca9582c75cd45c6c1efbe3baa66b97691e3cecb80f59afa',
   'build/src/constants.js': '24e18395d722626f978df87d9b3e24174cca482bd5369ce89cd414b7aa27971c',
 };
 const statusNames = [
@@ -34,7 +35,7 @@ function parserDependencies(lockBytes) {
       const historical = lock.packages[`node_modules/${name}`];
       const packageFile = require.resolve(`${name}/package.json`);
       const packageBytes = fs.readFileSync(packageFile), metadata = JSON.parse(packageBytes);
-      if (!grpcIntegrities.has(historical?.version) || metadata.version !== '1.14.5') {
+      if (!grpcIntegrities.has(historical?.version) || metadata.version !== '1.14.7') {
         throw Error(`parser_dependency_version_mismatch:${name}`);
       }
       if (historical.integrity !== grpcIntegrities.get(historical.version) ||

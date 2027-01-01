@@ -52,3 +52,5 @@ Built with **Flutter/Dart, NestJS/TypeScript, PostgreSQL, RabbitMQ and Redis**.
 ## License
 
 Apache 2.0 for original project material. See [LICENSE](LICENSE) and [NOTICE](NOTICE); third-party components retain their own terms.
+
+[Open Source Alternative](https://opensourcealternative.dev/)

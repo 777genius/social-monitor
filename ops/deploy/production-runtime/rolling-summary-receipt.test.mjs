@@ -467,6 +467,27 @@ try {
     "1",
   );
   run("validate-receipt", degradedReceiptPath, runId, date);
+  const unknownCollection = JSON.parse(readFileSync(collectionPath, "utf8"));
+  const unknownScan = unknownCollection.scans.find((scan) => scan.providerKey === "reddit");
+  unknownScan.executionState = "unknown";
+  const unknownPath = join(directory, "unknown-collection.json");
+  const unknownReceiptPath = join(directory, "unknown-receipt.json");
+  writeFileSync(unknownPath, JSON.stringify(unknownCollection));
+  run("validate-collection-result", unknownPath, date, "1");
+  run("write-receipt", unknownReceiptPath, evidencePath, frontendPath, unknownPath,
+    runId, date, "2026-08-15T12:15:00.000Z", "1");
+  run("validate-receipt", unknownReceiptPath, runId, date);
+  const unknownReceipt = JSON.parse(readFileSync(unknownReceiptPath, "utf8"));
+  assert.equal(unknownReceipt.collection.providers.find((item) => item.providerKey === "reddit").executionState, "unknown");
+  unknownReceipt.collection.finalDayQualityGatePassed = true;
+  unknownReceipt.collection.commandExitCode = 0;
+  writeFileSync(invalidReceiptPath, JSON.stringify(unknownReceipt));
+  runFailure("validate-receipt", invalidReceiptPath, runId, date);
+  const falselyPassing = JSON.parse(JSON.stringify(passingCollection));
+  falselyPassing.scans[2].status = "failed";
+  falselyPassing.scans[2].executionState = "unknown";
+  writeFileSync(unknownPath, JSON.stringify(falselyPassing));
+  runFailure("validate-collection", unknownPath, date);
   runFailure(
     "write-receipt",
     join(directory, "contradictory-receipt.json"),

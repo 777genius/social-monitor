@@ -36,6 +36,7 @@ export type SourceProviderScanContext = {
   readonly sourceBindingId: string;
   readonly scanJobId: string;
   readonly correlationId: string;
+  readonly signal?: AbortSignal;
   readonly config?: SourceRuntimeConfig;
 };
 

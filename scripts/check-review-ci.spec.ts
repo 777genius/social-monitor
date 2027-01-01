@@ -137,7 +137,7 @@ const checkLifecycleInventory = (scripts: Record<string, string>): string[] => r
 );
 
 describe("quality gate lifecycle and Telegram native inventory", () => {
-  const expectedQualityCommand = "node scripts/check-code-quality.mjs && npm run check:production-lifecycle-runner && npm run check:telegram-channel-native && npm run check:collection-outage-lifecycle";
+  const expectedQualityCommand = "node scripts/check-code-quality.mjs && npm run check:production-lifecycle-runner && npm run check:telegram-channel-native && npm run check:collection-outage-lifecycle && npm run check:provider-initialization-isolation";
   it("accepts the complete quality command and existing lifecycle contracts", () => {
     expect(packageScripts["check:code-quality"]).toBe(expectedQualityCommand);
     expect(checkLifecycleInventory(packageScripts)).toEqual([]);
@@ -159,10 +159,39 @@ describe("quality gate lifecycle and Telegram native inventory", () => {
     "npm run check:production-lifecycle-runner",
     "npm run check:telegram-channel-native",
     "npm run check:collection-outage-lifecycle",
+    "npm run check:provider-initialization-isolation",
   ])("rejects omission of mandatory quality command %s", (omitted) => {
     const command = expectedQualityCommand.split(" && ").filter((part) => part !== omitted).join(" && ");
     expect(checkLifecycleInventory({ ...packageScripts, "check:code-quality": command }))
-      .toEqual([expect.stringContaining("mandatory native containment and Telegram native checks")]);
+      .toContainEqual(expect.stringContaining("mandatory native containment and Telegram native checks"));
+  });
+  it.each([
+    "test/e2e/support/provider-initialization-test-env.spec.ts",
+    "scripts/lib/clean-real-day-provider-initialization.spec.ts",
+    "scripts/lib/clean-real-day-unknown-execution.spec.ts",
+    "scripts/lib/provider-collection-observability.spec.ts",
+    "libs/ingestion/interfaces/source/source-provider-registry.providers.spec.ts",
+    "libs/ingestion/adapters/source/circuit-breaker-source-fetcher.adapter.spec.ts",
+    "test/e2e/provider-initialization-isolation.e2e-spec.ts",
+    "test/e2e/provider-nest-initialization.e2e-spec.ts",
+    "test/e2e/provider-circuit-isolation.e2e-spec.ts",
+  ])("rejects missing provider isolation test %s", (testPath) => {
+    const command = packageScripts["check:provider-initialization-isolation"].replace(` ${testPath}`, "");
+    expect(checkLifecycleInventory({ ...packageScripts, "check:provider-initialization-isolation": command }))
+      .toEqual([expect.stringContaining("provider initialization unit and E2E checks")]);
+  });
+  it.each([0, 1])("rejects provider test command %i without a clean environment", (index) => {
+    const commands = packageScripts["check:provider-initialization-isolation"].split(" && ");
+    commands[index] = commands[index].replace(" --clean-env", "");
+    expect(checkLifecycleInventory({ ...packageScripts, "check:provider-initialization-isolation": commands.join(" && ") }))
+      .toEqual([expect.stringContaining("provider initialization unit and E2E checks")]);
+  });
+  it("requires provider isolation even if both lifecycle entries are missing", () => {
+    const scripts = { ...packageScripts };
+    delete scripts["check:production-deploy-lifecycle"];
+    delete scripts["check:production-deploy-lifecycle:serial"];
+    scripts["check:code-quality"] = scripts["check:code-quality"].replace(" && npm run check:provider-initialization-isolation", "");
+    expect(checkLifecycleInventory(scripts)).toContainEqual(expect.stringContaining("run provider initialization isolation"));
   });
   it("rejects replacing the reader-posts readiness test while preserving command count", () => {
     const serial = packageScripts["check:production-deploy-lifecycle:serial"].replace(

@@ -9,6 +9,7 @@ export type XDailyCollectorRequest = {
   readonly sourceBindingId: string;
   readonly scanJobId: string;
   readonly correlationId: string;
+  readonly signal?: AbortSignal;
   readonly query: string;
   readonly language?: string;
   readonly windowHours: number;
