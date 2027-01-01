@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import stat
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -43,6 +44,56 @@ class PublishTest(unittest.TestCase):
                 self.assertEqual((root / 'target').read_bytes(), b'unchanged')
             finally:
                 os.close(fd)
+
+
+class BaselineTest(unittest.TestCase):
+    def test_canonical_baseline_and_pins_are_required(self):
+        op = SimpleNamespace(encoded=lambda obj: (json.dumps(obj, sort_keys=True, separators=(',', ':')) + '\n').encode())
+        census = {'version': 1, 'receipt': None}
+        body = {'version': 1, 'census': census, 'census_sha256': metadata_census._digest(census),
+                'q_sha256': metadata_census.Q_QUERY_SHA256,
+                'census_sql_sha256': metadata_census.CENSUS_SQL_SHA256,
+                'migration_sha256': metadata_census.MIGRATION_SHA256}
+        raw = op.encoded(body)
+        self.assertEqual(installer._parse_baseline(raw, op, metadata_census), body)
+        with self.assertRaisesRegex(ValueError, 'canonical'):
+            installer._parse_baseline(raw + b' ', op, metadata_census)
+        for field in ('q_sha256', 'census_sql_sha256', 'migration_sha256', 'census_sha256'):
+            altered = dict(body, **{field: '0' * 64})
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'pin changed'):
+                installer._parse_baseline(op.encoded(altered), op, metadata_census)
+        with self.assertRaisesRegex(ValueError, 'duplicate'):
+            installer._parse_baseline(b'{"version":1,"version":1}', op, metadata_census)
+
+
+    def test_native_reader_checks_custody_and_rejects_rebinding(self):
+        op = SimpleNamespace(STATE=Path('/fixed'), MAX_JSON=10000,
+                             encoded=lambda obj: (json.dumps(obj, sort_keys=True, separators=(',', ':')) + '\n').encode())
+        baseline = {'version': 1, 'receipt': None}
+        body = {'version': 1, 'census': baseline, 'census_sha256': metadata_census._digest(baseline),
+                'q_sha256': metadata_census.Q_QUERY_SHA256,
+                'census_sql_sha256': metadata_census.CENSUS_SQL_SHA256,
+                'migration_sha256': metadata_census.MIGRATION_SHA256}
+        events = []
+        class Route:
+            fd = 9
+            c = SimpleNamespace(directory=lambda _: events.append('directory'),
+                                public=lambda *a, **kw: op.encoded(body), identity=lambda info: info.marker)
+            def lock(self): events.append('lock')
+            def pins(self): events.append('pins')
+        op.FixedRoute = Route
+        good = SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_uid=0, st_gid=0, st_nlink=1, marker=1)
+        changed = SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_uid=0, st_gid=0, st_nlink=1, marker=2)
+        with patch.object(installer.os, 'geteuid', return_value=0), patch.object(Path, 'lstat', return_value=good):
+            self.assertEqual(installer.read_baseline(Route(), op, metadata_census), body)
+            self.assertEqual(events, ['lock', 'pins', 'directory', 'lock', 'pins'])
+        with patch.object(installer.os, 'geteuid', return_value=0), patch.object(Path, 'lstat', side_effect=[good, changed]):
+            with self.assertRaisesRegex(ValueError, 'changed during read'):
+                installer.read_baseline(Route(), op, metadata_census)
+        symlink = SimpleNamespace(st_mode=stat.S_IFLNK | 0o777, st_uid=0, st_gid=0, st_nlink=1, marker=1)
+        with patch.object(installer.os, 'geteuid', return_value=0), patch.object(Path, 'lstat', return_value=symlink):
+            with self.assertRaisesRegex(ValueError, 'custody changed'):
+                installer.read_baseline(Route(), op, metadata_census)
 
 
 class SourceTest(unittest.TestCase):
@@ -94,7 +145,8 @@ class CaptureTest(unittest.TestCase):
                  patch.object(metadata_census, 'compose_coherent_query', return_value=b'query'), \
                  patch.object(installer.os, 'geteuid', return_value=0), \
                  patch.object(installer.os, 'fstat', return_value=SimpleNamespace(st_uid=0, st_gid=0, st_mode=0o700)), \
-                 patch.object(installer, '_publish', side_effect=publish):
+                 patch.object(installer, '_publish', side_effect=publish), \
+                 patch.object(installer, 'read_baseline', side_effect=lambda *_: {'census_sha256': metadata_census._digest(baseline)}):
                 installer.install_baseline(r)
                 self.assertEqual(events, ['lock', 'pins', 'fresh', 'lock', 'q', 'metadata',
                                           'fresh', 'lock', 'pins', 'lock', 'publish'])

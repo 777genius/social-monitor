@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import stat
 import types
 
 
@@ -56,6 +57,43 @@ def _publish(directory_fd, payload):
     finally:
         os.unlink(temporary, dir_fd=directory_fd)
         os.fsync(directory_fd)
+
+
+
+def _parse_baseline(raw, op, metadata_census):
+    value = json.loads(raw.decode('utf8'), object_pairs_hook=_unique,
+                       parse_constant=lambda _: (_ for _ in ()).throw(ValueError('nonfinite baseline field')))
+    keys = {'version', 'census', 'census_sha256', 'q_sha256', 'census_sql_sha256', 'migration_sha256'}
+    _require(type(value) is dict and set(value) == keys and value['version'] == 1
+             and type(value['census']) is dict and op.encoded(value) == raw,
+             'baseline schema/canonical bytes changed')
+    _require(value['q_sha256'] == metadata_census.Q_QUERY_SHA256
+             and value['census_sql_sha256'] == metadata_census.CENSUS_SQL_SHA256
+             and value['migration_sha256'] == metadata_census.MIGRATION_SHA256
+             and value['census_sha256'] == metadata_census._digest(value['census']),
+             'baseline source or census pin changed')
+    return value
+
+
+def read_baseline(r, op, metadata_census):
+    """Read the root-custodied baseline under the original inherited fd9."""
+    _require(os.geteuid() == 0 and type(r) is op.FixedRoute and r.fd == 9,
+             'fixed root route with inherited fd9 required')
+    r.lock()
+    r.pins()
+    r.c.directory(op.STATE)
+    path = op.STATE / 'reddit-oauth-baseline.json'
+    before = path.lstat()
+    _require(stat.S_ISREG(before.st_mode) and before.st_uid == before.st_gid == 0
+             and stat.S_IMODE(before.st_mode) == 0o600 and before.st_nlink == 1,
+             'baseline file custody changed')
+    identity = r.c.identity(before)
+    raw = r.c.public(path, limit=op.MAX_JSON)
+    _require(identity == r.c.identity(path.lstat()), 'baseline file changed during read')
+    result = _parse_baseline(raw, op, metadata_census)
+    r.lock()
+    r.pins()
+    return result
 
 
 def install_baseline(r):
@@ -117,4 +155,7 @@ def install_baseline(r):
         _publish(fd, payload)
     finally:
         os.close(fd)
-    return metadata_census._digest(baseline)
+    retained = read_baseline(r, op, metadata_census)
+    _require(retained['census_sha256'] == metadata_census._digest(baseline),
+             'published baseline does not match capture')
+    return retained['census_sha256']
