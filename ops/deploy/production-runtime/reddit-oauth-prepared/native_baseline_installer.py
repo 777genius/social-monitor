@@ -421,9 +421,9 @@ def receipt_transaction(migration_bytes, census_bytes, baseline, metadata_census
 def apply_receipt(r):
     """Apply the pinned receipt migration after native closure and catalog CAS.
 
-    A transport error is uncertain; it is never interpreted as a rollback or a
-    license to retry. Dispatch remains disabled until its recovery and the
-    post-migration native admission are wired to the same durable baseline.
+    A transport error is uncertain; a later invocation accepts only an exact
+    migrated census authenticated by the pinned native admission, without
+    replaying the transaction. Unqualified native dispatch remains closed.
     """
     import physical_operator_epoch as op
     import partial_recovery_closure as partial
@@ -444,12 +444,24 @@ def apply_receipt(r):
     partial.fresh(r, admission=True)
     _require(read_baseline(r, op, metadata_census, expected_baseline_sha256=baseline_pin) == retained,
              'baseline changed before receipt migration')
+    census = getattr(r, '_reddit_oauth_census', None)
+    _require(type(census) is dict and 'receipt' in census, 'native receipt census unavailable')
+    if census['receipt'] is not None:
+        # fresh() already authenticated the exact migrated census against the
+        # pinned baseline. A lost COMMIT acknowledgement never causes a replay.
+        r.lock()
+        r.pins()
+        return {'status': 'RECEIPT_COMMITTED_NATIVE_CLOSED',
+                'baseline_sha256': retained['census_sha256']}
     sql = receipt_transaction(migration, census_bytes, retained['census'], metadata_census)
     r.lock()
     r.pins()
     r.deadline = float(time.monotonic()) + 35.0
     _require(r.peer(sql, mutate=True) == '', 'receipt migration result uncertain')
     partial.fresh(r, admission=True)
+    census = getattr(r, '_reddit_oauth_census', None)
+    _require(type(census) is dict and census.get('receipt') is not None,
+             'committed receipt not proven by native census')
     r.lock()
     r.pins()
     _require(read_baseline(r, op, metadata_census, expected_baseline_sha256=baseline_pin) == retained,

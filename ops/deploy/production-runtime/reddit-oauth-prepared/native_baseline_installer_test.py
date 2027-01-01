@@ -338,15 +338,20 @@ class MigrationTest(unittest.TestCase):
             events = []
             class Route:
                 fd = 9
+                def __init__(self): self.migrated = False
                 def lock(self): events.append('lock')
                 def pins(self): events.append('pins')
                 def peer(self, sql, *, mutate):
                     events.append('peer')
+                    self.migrated = True
                     assert mutate and sql.startswith('BEGIN;')
                     assert 'DO $baseline_cas$' in sql and 'CREATE ROLE social_monitor_oauth_receipt_owner' in sql
                     return ''
             op = SimpleNamespace(FixedRoute=Route, LIB=root)
-            partial = SimpleNamespace(fresh=lambda *a, **kw: events.append('fresh'))
+            def fresh(route, **kwargs):
+                events.append('fresh')
+                route._reddit_oauth_census = {'receipt': {} if route.migrated else None}
+            partial = SimpleNamespace(fresh=fresh)
             retained = {'census': {'version': 1, 'receipt': None}, 'census_sha256': 'a' * 64}
             sources = {'native_baseline_installer.py': b'source',
                        'metadata-census.sql': (HERE / 'metadata-census.sql').read_bytes(),
@@ -361,6 +366,23 @@ class MigrationTest(unittest.TestCase):
                 result = installer.apply_receipt(Route())
                 self.assertEqual(result['baseline_sha256'], retained['census_sha256'])
                 self.assertEqual(events, ['lock', 'pins', 'fresh', 'lock', 'pins', 'peer', 'fresh', 'lock', 'pins'])
+                events.clear()
+                already_committed = Route(); already_committed.migrated = True
+                result = installer.apply_receipt(already_committed)
+                self.assertEqual(result['status'], 'RECEIPT_COMMITTED_NATIVE_CLOSED')
+                self.assertNotIn('peer', events)
+                events.clear()
+                interrupted = Route()
+                def lost_reply(*args, **kwargs):
+                    interrupted.migrated = True
+                    events.append('peer')
+                    raise ValueError('transport uncertain')
+                with patch.object(interrupted, 'peer', side_effect=lost_reply):
+                    with self.assertRaisesRegex(ValueError, 'transport uncertain'):
+                        installer.apply_receipt(interrupted)
+                events.clear()
+                self.assertEqual(installer.apply_receipt(interrupted)['status'], 'RECEIPT_COMMITTED_NATIVE_CLOSED')
+                self.assertNotIn('peer', events)
                 events.clear()
                 with patch.object(partial, 'fresh', side_effect=ValueError('closure changed')):
                     with self.assertRaisesRegex(ValueError, 'closure changed'):
