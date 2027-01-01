@@ -209,18 +209,31 @@ END \$rows\$;
 SQL
 }
 
+# Recovery with a durable proof may validate while the watchdog is still armed;
+# ordinary history admission continues to require it stopped and quiescent.
+reddit_oauth_completion_watchdog_ready() {
+  [[ $# == 2 ]] || return 1
+  case "$2" in
+    --armed) reddit_oauth_watchdog_armed_quiet "$1" "$state/posts-once/$1" ;;
+    '') watchdog_inactive "social-posts-wd-${1#*-}" ;;
+    *) return 1 ;;
+  esac
+}
+
 # Verifies immutable metadata, not mutable source/feed/baseline rows.
 reddit_oauth_verify_completion() {
   return 1 # Prior verification remains blocked until narrow custody is proven.
-  [[ $# == 5 && $1 =~ ^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ &&
+  [[ ( $# == 5 || ( $# == 6 && ${6:-} == --armed ) ) && $1 =~ ^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ &&
      $2 =~ ^[a-f0-9]{64}$ && $3 =~ ^[a-f0-9]{64}$ && $4 =~ ^[a-f0-9]{64}$ && $5 =~ ^[a-f0-9]{64}$ ]] || return 1
+  local watchdog_mode=${6:-} result guard_sql atomic_sql parsed
   "$fence" check-lock && role_closed "$1" && container_absent "social-posts-${1,,}" &&
-    watchdog_inactive "social-posts-wd-${1#*-}" && [[ $(reddit_oauth_native_writer_verify) == verified ]] || return 1
-  local result guard_sql atomic_sql
+    reddit_oauth_completion_watchdog_ready "$1" "$watchdog_mode" && [[ $(reddit_oauth_native_writer_verify) == verified ]] || return 1
   guard_sql=$(reddit_oauth_native_writer_sql) || return 1
   atomic_sql=$(reddit_oauth_atomic_verify_sql "$guard_sql" "$1" "$2" "$3" "$4" "$5") || return 1
-  result=$(psql_data "$atomic_sql") || return 1
-  reddit_oauth_parse_transaction_output "$result" verify
+  result=$(psql_data "$atomic_sql") && parsed=$(reddit_oauth_parse_transaction_output "$result" verify) || return 1
+  "$fence" check-lock && role_closed "$1" && container_absent "social-posts-${1,,}" &&
+    reddit_oauth_completion_watchdog_ready "$1" "$watchdog_mode" || return 1
+  printf '%s\n' "$parsed"
 }
 reddit_oauth_atomic_verify_sql() {
   [[ $# == 6 && -n $1 && $2 =~ ^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ &&

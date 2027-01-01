@@ -181,11 +181,14 @@ class LauncherTest(unittest.TestCase):
             fixture_router.write_text(original.replace(guard, '[[ $# == 2 ]] || return 1'))
             script = STAT_FIXTURE + '''source "$1"; source "$2";
 reddit_oauth_modules_load() { :; }; revoke_role() { :; }; remove_container() { :; };
-role_closed() { :; }; container_absent() { :; }; watchdog_inactive() { :; };
+role_closed() { :; }; container_absent() { :; }; watchdog_inactive() { [[ -f $RECORD/watchdog-stopped ]]; };
 stop_watchdog() { [[ -f $RECORD/completion-proof ]] || return 1; : > "$RECORD/watchdog-stopped"; };
 psql_data() { printf '%s\\n' called >> "$RECORD/close-calls"; printf closed; };
 reddit_oauth_native_writer_verify() { printf verified; }; reddit_oauth_receipt_verify() { [[ ${5:-} == --existing ]] || return 1; printf '%064d' 0; };
-reddit_oauth_verify_completion() { printf verified; };
+reddit_oauth_verify_completion() {
+  if [[ -f $RECORD/watchdog-stopped ]]; then [[ $# == 5 ]] || return 1;
+  else [[ $# == 6 && ${6:-} == --armed ]] || return 1; fi; printf verified;
+};
 sync() { if [[ ${FAIL_PROOF:-no} == yes && "$*" == *completion-proof.next* ]]; then return 1; fi; command sync "$@"; };
 state=$STATE_ROOT; reddit_oauth_manifest=$MANIFEST_PATH; reddit_oauth_manifest_sha=$MANIFEST;
 reddit_oauth_profile=$PROFILE_PATH; fence=/usr/bin/true;
@@ -215,6 +218,11 @@ reddit_oauth_recover_unknown "$RECORD" "$ID"'''
             self.assertEqual(recover().returncode, 0)
             self.assertEqual((record/'close-calls').read_text().count('called'), 2,
                              'existing proof must not repeat receipt closure')
+            (record/'watchdog-stopped').unlink()
+            armed = recover()
+            self.assertEqual(armed.returncode, 0, armed.stderr)
+            self.assertTrue((record/'watchdog-stopped').is_file())
+            self.assertEqual((record/'close-calls').read_text().count('called'), 2)
             (record/'watchdog-stopped').unlink()
             finished.write_text('tampered\n')
             self.assertNotEqual(recover().returncode, 0)

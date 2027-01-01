@@ -171,7 +171,7 @@ reddit_oauth_import_cleanup() {
 }
 
 reddit_oauth_previous_valid() {
-  [[ $# == 2 && ${#previous_fields[@]} == 8 && ${previous_fields[0]} == IMPORT_COMPLETED &&
+  [[ ( $# == 2 || ( $# == 3 && ${3:-} == --armed ) ) && ${#previous_fields[@]} == 8 && ${previous_fields[0]} == IMPORT_COMPLETED &&
      ${previous_fields[1]} == mode=import-reddit-oauth-prepared && ${previous_fields[2]} == date=* &&
      ${previous_fields[3]} == artifact=* && ${previous_fields[4]} == import=* && ${previous_fields[5]} == plan_sha256=* &&
      ${previous_fields[6]} == claim_sha256=* && ${previous_fields[7]} == manifest_sha256=* ]] || return 1
@@ -207,8 +207,10 @@ reddit_oauth_previous_valid() {
   proof_line=$(cat "$record_path/completion-proof") || return 1
   [[ $proof_line =~ ^v1\ kind=(WRITES)\ sha256=$state_sha\ claim_sha256=$claim\ manifest_sha256=$manifest\ launcher_sha256=$launcher_sha\ seal_sha256=([a-f0-9]{64})$ ]] || return 1
   kind=${BASH_REMATCH[1]}; seal=${BASH_REMATCH[2]}
+  local -a watchdog_mode=()
+  [[ $# == 2 ]] || watchdog_mode=(--armed)
   [[ $kind == WRITES && $(reddit_oauth_native_writer_verify) == verified ]] &&
-    [[ $(reddit_oauth_verify_completion "$physical" "$key" "$plan" "$manifest" "$seal") == verified ]]
+    [[ $(reddit_oauth_verify_completion "$physical" "$key" "$plan" "$manifest" "$seal" "${watchdog_mode[@]}") == verified ]]
 }
 
 # Close an active admission once; an already-closed admission is observed
@@ -279,9 +281,14 @@ reddit_oauth_recover_unknown() {
     [[ ! -e $record_path/watchdog-fired && ! -L $record_path/watchdog-fired ]] || return 1
   if [[ $status == IMPORT_COMPLETED && -e $record_path/completion-proof ]]; then
     read -r -a previous_fields <<< "$line"
-    reddit_oauth_previous_valid "$record_path" "$id" || return 1
+    if watchdog_inactive "$watchdog"; then
+      reddit_oauth_previous_valid "$record_path" "$id" || return 1
+    else
+      reddit_oauth_previous_valid "$record_path" "$id" --armed || return 1
+    fi
     proof=$(cat "$record_path/completion-proof") || return 1
     reddit_oauth_stop_after_proof "$record_path" "$id" "$watchdog" "$proof" || return 1
+    reddit_oauth_previous_valid "$record_path" "$id" || return 1
     printf 'recovered\n'
     return 0
   fi
