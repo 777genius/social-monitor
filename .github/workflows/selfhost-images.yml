@@ -1,73 +1,49 @@
-name: Self-host images
+# Temporary read-only audit of a single previously built image; no builds or publication.
+name: Temporary Reddit image source audit
 on:
-  push:
-    branches: [codex/docker-one-command]
   workflow_dispatch:
-    inputs:
-      publish:
-        description: Publish the tested immutable preview release
-        type: boolean
-        default: false
 permissions:
   contents: read
-concurrency:
-  group: selfhost-images-${{ github.ref }}
-  cancel-in-progress: false
+  actions: read
 jobs:
-  images:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {runner: ubuntu-24.04, arch: amd64}
-          - {runner: ubuntu-24.04-arm, arch: arm64}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
-      - name: Build precompiled images
-        env:
-          ARCH: ${{ matrix.arch }}
-        run: |
-          set -euo pipefail
-          docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            -t ghcr.io/777genius/social-monitor-backend:selfhost-preview-20261018 .
-          docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            -f ops/quickstart/frontend.Dockerfile \
-            -t ghcr.io/777genius/social-monitor-web:selfhost-preview-20261018 .
-          mkdir -p images
-          for component in backend web; do
-            docker save "ghcr.io/777genius/social-monitor-$component:selfhost-preview-20261018" | gzip -1 > "images/$component-$ARCH.tar.gz"
-          done
-          cd images
-          sha256sum *.tar.gz > "SHA256SUMS-$ARCH"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: selfhost-images-${{ matrix.arch }}
-          path: images/*
-          retention-days: 7
-          if-no-files-found: error
-  publish:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
-    permissions:
-      contents: write
-    needs: images
+  audit:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+      - name: Check out audit code
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
-          pattern: selfhost-images-*
-          path: images
-          merge-multiple: true
-      - name: Publish immutable preview artifacts
+          ref: ${{ github.sha }}
+          path: audit
+          persist-credentials: false
+      - name: Check out exact source
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: 0b34e5b9d0deee87368082b1d8ce1e4bcb770e85
+          path: source
+          persist-credentials: false
+      - name: Verify original run and artifact identity
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cat images/SHA256SUMS-* > images/SHA256SUMS
-          tag=selfhost-preview-20261018
-          printf 'Precompiled Docker images for commit `%s`. Local single-owner preview.\n' "$GITHUB_SHA" > notes.txt
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --prerelease --title "Self-host preview ${GITHUB_SHA:0:12}" --notes-file notes.txt \
-            images/backend-*.tar.gz images/web-*.tar.gz images/SHA256SUMS
+          run=$(gh api repos/777genius/social-monitor/actions/runs/53134828517)
+          jq -e '.head_sha == "0b34e5b9d0deee87368082b1d8ce1e4bcb770e85" and .status == "completed" and .conclusion == "success"' <<< "$run" >/dev/null
+          artifacts=$(gh api repos/777genius/social-monitor/actions/runs/53134828517/artifacts)
+          jq -e '[.artifacts[] | select(.id == 18399433258 and .name == "selfhost-images-amd64" and .expired == false and .digest == "sha256:974e8f19b3c6548317ed1c088d4725f64a6a8d65be72060b3069b8b8a8ec32dd")] | length == 1' <<< "$artifacts" >/dev/null
+          test "$(git -C source rev-parse HEAD)" = 0b34e5b9d0deee87368082b1d8ce1e4bcb770e85
+      - name: Download exact existing artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: selfhost-images-amd64
+          path: image
+          run-id: 53134828517
+          github-token: ${{ github.token }}
+      - name: Audit image and report hashes
+        env:
+          SOURCE_ROOT: ${{ github.workspace }}/source
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' f2ad2e70e953681610523c214e1eaa7f84193a56cd16c164c19ae713f6b24579 image/backend-amd64.tar.gz | sha256sum -c -
+          python3 audit/scripts/ci/temporary-reddit-image-audit.py < image/backend-amd64.tar.gz | tee "$RUNNER_TEMP/image-audit.txt"
+          cat "$RUNNER_TEMP/image-audit.txt" >> "$GITHUB_STEP_SUMMARY"
