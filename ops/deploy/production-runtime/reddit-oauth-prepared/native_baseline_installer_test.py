@@ -149,6 +149,140 @@ class SourceTest(unittest.TestCase):
         self.assertEqual(installer._load_verified_census(route, op, path).value, 42)
 
 
+class PinPublicationTest(unittest.TestCase):
+    def test_interrupted_pin_publication_recovers_or_refuses_foreign_bytes(self):
+        real_fstat, real_stat = os.fstat, os.stat
+        def root_info(info):
+            names=('st_dev','st_ino','st_mode','st_nlink','st_size','st_mtime_ns','st_ctime_ns')
+            return SimpleNamespace(**{name:getattr(info,name) for name in names},st_uid=0,st_gid=0)
+        def checked_fstat(fd): return root_info(real_fstat(fd))
+        def checked_stat(*args,**kwargs): return root_info(real_stat(*args,**kwargs))
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);target=root/'reddit-oauth-baseline-pin.json';pending=root/'.reddit-oauth-baseline-pin.pending'
+            route=SimpleNamespace(c=SimpleNamespace(public=lambda path, **kwargs:path.read_bytes()))
+            with patch.object(installer.os,'fstat',side_effect=checked_fstat), patch.object(installer.os,'stat',side_effect=checked_stat):
+                installer._publish_fixed_pin(route,target,b'expected')
+                self.assertEqual(target.read_bytes(),b'expected')
+                installer._publish_fixed_pin(route,target,b'expected')
+                target.unlink()
+                pending.write_bytes(b'exp');pending.chmod(0o600)
+                installer._publish_fixed_pin(route,target,b'expected')
+                self.assertFalse(pending.exists())
+                target.unlink();pending.write_bytes(b'expected');pending.chmod(0o600);os.link(pending,target)
+                installer._publish_fixed_pin(route,target,b'expected')
+                self.assertFalse(pending.exists());self.assertEqual(target.stat().st_nlink,1)
+                target.unlink();pending.write_bytes(b'foreign');pending.chmod(0o600)
+                with self.assertRaisesRegex(ValueError,'unrelated pending pin'):
+                    installer._publish_fixed_pin(route,target,b'expected')
+                self.assertFalse(target.exists());self.assertEqual(pending.read_bytes(),b'foreign')
+
+
+
+class PinTransitionTest(unittest.TestCase):
+    def test_uncertain_q_cannot_publish_pin_or_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory).resolve()
+            encode=lambda obj:(json.dumps(obj,sort_keys=True,separators=(',',':'))+'\n').encode()
+            pin=encode({'version':1,'census_sha256':'a'*64})
+            class Route:
+                fd=9
+                c=SimpleNamespace(public=lambda path,**kwargs:pin if path.name.endswith('.json') else b'query')
+                def lock(self): pass
+                def pins(self): pass
+                def q_peer(self, query): return SimpleNamespace(stdout=b'{}')
+                def q_owned(self, result): return False
+            op=SimpleNamespace(FixedRoute=Route,LIB=root,STATE=root,MAX_JSON=10000,encoded=encode)
+            partial=SimpleNamespace(base=SimpleNamespace(QUERY=root/'query'),
+                                    fresh=lambda *a,**k:(None,None,{},None))
+            metadata=SimpleNamespace(compose_coherent_query=lambda *args:b'query')
+            with patch.dict(sys.modules,{'physical_operator_epoch':op,'partial_recovery_closure':partial}), \
+                 patch.object(installer,'__file__',str(root/'native_baseline_installer.py')), \
+                 patch.object(installer.os,'geteuid',return_value=0), \
+                 patch.object(installer,'_source',return_value=b'query'), \
+                 patch.object(installer,'_load_verified_census',return_value=metadata), \
+                 patch.object(installer,'read_baseline',return_value={'census':{},'census_sha256':'a'*64}), \
+                 patch.object(installer,'_publish_fixed_pin') as publish, patch.object(installer,'_replace_fixed') as replace:
+                with self.assertRaisesRegex(ValueError,'Q peer ownership uncertain'):
+                    installer.publish_pin_transition(Route())
+                publish.assert_not_called();replace.assert_not_called()
+
+    def test_each_durable_publication_state_can_resume(self):
+        real_fstat, real_stat = os.fstat, os.stat
+        def root_info(info):
+            names=('st_dev','st_ino','st_mode','st_nlink','st_size','st_mtime_ns','st_ctime_ns')
+            return SimpleNamespace(**{name:getattr(info,name) for name in names},st_uid=0,st_gid=0)
+        def checked_fstat(fd): return root_info(real_fstat(fd))
+        def checked_stat(*args,**kwargs): return root_info(real_stat(*args,**kwargs))
+        def require(condition, message):
+            if not condition:
+                raise ValueError(message)
+        encode=lambda obj:(json.dumps(obj,sort_keys=True,separators=(',',':'))+'\n').encode()
+        op=SimpleNamespace(encoded=encode)
+        pin=encode({'version':1,'census_sha256':'a'*64})
+        physical=b'PINS = {\n}\n';old_sha=hashlib.sha256(physical).hexdigest()
+        stage=("SOURCES = {'physical_operator_epoch': '"+old_sha+"'}\n"
+               "def read(path, before, raw, pin):\n        safe_source(before, bytes(raw), pin)\n").encode()
+        for interrupted_after in range(4):
+            with self.subTest(interrupted_after=interrupted_after), tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);lib=root/'lib';sbin=root/'sbin';lib.mkdir();sbin.mkdir()
+                stage_path=sbin/'stage.py';physical_path=lib/'physical_operator_epoch.py';pin_path=lib/'reddit-oauth-baseline-pin.json'
+                stage_path.write_bytes(stage);stage_path.chmod(0o755)
+                physical_path.write_bytes(physical);physical_path.chmod(0o600)
+                route=SimpleNamespace(c=SimpleNamespace(public=lambda path,**kwargs:path.read_bytes()))
+                def compatible():
+                    env={'LIB':lib,'hashlib':hashlib,'need':require,
+                         'safe_source':lambda before,raw,pin:require(hashlib.sha256(raw).hexdigest()==pin,'pin changed')}
+                    exec(compile(stage_path.read_bytes(),'<stage>','exec'),env)
+                    env['read'](physical_path,None,physical_path.read_bytes(),old_sha)
+                def resume(stop_after=None):
+                    done=0
+                    old,new,transition=installer.render_pin_transition(physical_path.read_bytes(),stage_path.read_bytes(),pin,op)
+                    steps=((lambda:installer._publish_fixed_pin(route,pin_path,pin)),
+                           (lambda:installer._replace_fixed(route,stage_path,stage,transition) if stage_path.read_bytes()!=transition else None),
+                           (lambda:installer._replace_fixed(route,physical_path,old,new) if physical_path.read_bytes()!=new else None))
+                    for step in steps:
+                        if stop_after is not None and done==stop_after: return
+                        step();done+=1;compatible()
+                with patch.object(installer.os,'fstat',side_effect=checked_fstat),patch.object(installer.os,'stat',side_effect=checked_stat):
+                    compatible();resume(interrupted_after);compatible();resume();compatible()
+                    self.assertTrue(pin_path.exists());self.assertNotEqual(physical_path.read_bytes(),physical)
+
+    def test_exact_two_image_transition_and_resume(self):
+        encode=lambda obj:(json.dumps(obj,sort_keys=True,separators=(',',':'))+'\n').encode()
+        op=SimpleNamespace(encoded=encode)
+        physical=b'PINS = {\n}\n'
+        old_sha=hashlib.sha256(physical).hexdigest()
+        stage=("SOURCES = {'physical_operator_epoch': '"+old_sha+"'}\n"
+               "def read(path, before, raw, pin):\n        safe_source(before, bytes(raw), pin)\n").encode()
+        pin=encode({'version':1,'census_sha256':'a'*64})
+        old,new,transition=installer.render_pin_transition(physical,stage,pin,op)
+        self.assertEqual(old,physical)
+        self.assertIn(hashlib.sha256(pin).hexdigest().encode(),new)
+        self.assertIn(hashlib.sha256(new).hexdigest().encode(),transition)
+        def require(condition, message):
+            if not condition:
+                raise ValueError(message)
+        environment = {'LIB':Path('/fixed'), 'hashlib':hashlib, 'need':require,
+                       'safe_source':lambda before, raw, pin:require(hashlib.sha256(raw).hexdigest()==pin, 'pin changed')}
+        exec(compile(transition, '<transition>', 'exec'), environment)
+        target=Path('/fixed/physical_operator_epoch.py')
+        environment['read'](target, None, old, old_sha)
+        environment['read'](target, None, new, old_sha)
+        with self.assertRaises(ValueError):
+            environment['read'](target, None, new+b' ', old_sha)
+        with self.assertRaises(ValueError):
+            environment['read'](Path('/fixed/other.py'), None, new, old_sha)
+        self.assertEqual(installer.render_pin_transition(old,transition,pin,op),(old,new,transition))
+        self.assertEqual(installer.render_pin_transition(new,transition,pin,op),(old,new,transition))
+        with self.assertRaisesRegex(ValueError, 'predecessor changed'):
+            installer.render_pin_transition(physical+b' ',stage,pin,op)
+        with self.assertRaisesRegex(ValueError, 'installed pin differs'):
+            installer.render_pin_transition(new,transition,encode({'version':1,'census_sha256':'b'*64}),op)
+        with self.assertRaises(ValueError):
+            installer.render_pin_transition(physical,stage,encode({'version':True,'census_sha256':'a'*64}),op)
+
+
+
 class MigrationTest(unittest.TestCase):
     def test_native_apply_requires_closure_before_one_peer_transaction(self):
         with tempfile.TemporaryDirectory() as directory:
