@@ -47,3 +47,28 @@ jobs:
           printf '%s  %s\n' f2ad2e70e953681610523c214e1eaa7f84193a56cd16c164c19ae713f6b24579 image/backend-amd64.tar.gz | sha256sum -c -
           python3 audit/scripts/ci/temporary-reddit-image-audit.py < image/backend-amd64.tar.gz | tee "$RUNNER_TEMP/image-audit.txt"
           cat "$RUNNER_TEMP/image-audit.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify prepared CLI refuses absent native claim offline
+        run: |
+          set -euo pipefail
+          docker load --input image/backend-amd64.tar.gz >/dev/null
+          image=sha256:a2df8a9072c9bd4ae888e0132e82045fedaf0e66e7c2b34b57a900ff1b1ef92e
+          test "$(docker image inspect --format '{{.Id}}' "$image")" = "$image"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = 0b34e5b9d0deee87368082b1d8ce1e4bcb770e85
+          name=reddit-claim-refusal-53134828517
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          set +e
+          timeout --signal=TERM --kill-after=3s 30s docker run --name "$name" --rm \
+            --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --pids-limit 64 --user 0:0 --entrypoint node "$image" \
+            /app/dist/scripts/import-reddit-oauth-prepared.js --native-write \
+            aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+            bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb \
+            20261227T010203Z-11111111-1111-1111-1111-111111111111 \
+            cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc \
+            > "$RUNNER_TEMP/cli.stdout" 2> "$RUNNER_TEMP/cli.stderr"
+          rc=$?
+          set -e
+          test "$rc" -eq 1
+          test ! -s "$RUNNER_TEMP/cli.stdout"
+          test "$(cat "$RUNNER_TEMP/cli.stderr")" = 'OAuth prepared native verification refused; preserve claim and UNKNOWN'
+          echo 'PASS exact prepared CLI refuses missing native claim offline'
