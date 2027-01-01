@@ -58,8 +58,8 @@ export function projectScopedBackendWorkflow(workflow) {
   }
 
   const shards = jobs.backend_unit_shards;
-  if (!shards || !Array.isArray(shards.steps) || shards.steps.length !== 11) {
-    fail("six-shard wrapper must contain a scope receipt and ten full-tier steps");
+  if (!shards || !Array.isArray(shards.steps) || shards.steps.length !== 12) {
+    fail("six-shard wrapper must contain a scope receipt and eleven full-tier steps");
   } else {
     const receipt = shards.steps[0];
     if (!exact(receipt, {
@@ -75,8 +75,15 @@ export function projectScopedBackendWorkflow(workflow) {
       env: { SOURCE_INDEPENDENCE_PG_BIN: "/usr/lib/postgresql/18/bin" },
       run: "python3 scripts/run-source-independence-postgres.py",
     })) fail("source isolation must run exactly once on full-tier shard 1 using native PG18");
+    const receiptCatalog = shards.steps[7];
+    if (!exact(receiptCatalog, {
+      name: "Verify Reddit receipt catalog on native PostgreSQL 18",
+      if: FULL_STEP + " && matrix.shard == 1",
+      env: { TEST_POSTGRES_BIN: "/usr/lib/postgresql/18/bin", TEST_POSTGRES_MAJOR: "18" },
+      run: "python3 ops/deploy/production-runtime/reddit-oauth-prepared/metadata_census_test.py",
+    })) fail("receipt catalog must run exactly once on full-tier shard 1 using native PG18");
     for (const [index, step] of shards.steps.entries()) {
-      if (index !== 0 && index !== 6 && step.if !== FULL_STEP)
+      if (index !== 0 && index !== 6 && index !== 7 && step.if !== FULL_STEP)
         fail("all original Jest/PG18/artifact steps must be full-only");
     }
     const p = projected.jobs.backend_unit_shards;

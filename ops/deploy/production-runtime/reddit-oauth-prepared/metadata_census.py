@@ -8,9 +8,12 @@ import hashlib
 import json
 from pathlib import Path
 
-# The PG17 pin was produced from receipt-candidate.sql in a disposable cluster.
-# PG18 deliberately has no pin until independently qualified.
-RECEIPT_INVENTORY = {17: '1e634f663923c78a9ff78618fb17667b7041954d16214bda11bd67ff4c3609b8'}
+# Pins derive from the exact migration in separate disposable clusters; a pin
+# is catalog evidence only, not qualification of admission or installation.
+RECEIPT_INVENTORY = {
+    17: '1e634f663923c78a9ff78618fb17667b7041954d16214bda11bd67ff4c3609b8',
+    18: '9a470c93e6c10636cbc9ccc6dc9e64a56b8a3e36415033ed5da0d84ca6da563d',
+}
 OWNER = 'social_monitor_oauth_receipt_owner'
 SCHEMA = 'social_monitor_oauth_receipt'
 CENSUS_SQL_SHA256 = 'a4013cad3fb75453658c6cd8543c3b52271cf410d4cc4829412e498531379575'

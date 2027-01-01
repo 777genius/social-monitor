@@ -303,6 +303,13 @@ jobs:
           SOURCE_INDEPENDENCE_PG_BIN: /usr/lib/postgresql/18/bin
         run: python3 scripts/run-source-independence-postgres.py
 
+      - name: Verify Reddit receipt catalog on native PostgreSQL 18
+        if: needs.security_contracts.outputs.tier == 'full' && matrix.shard == 1
+        env:
+          TEST_POSTGRES_BIN: /usr/lib/postgresql/18/bin
+          TEST_POSTGRES_MAJOR: '18'
+        run: python3 ops/deploy/production-runtime/reddit-oauth-prepared/metadata_census_test.py
+
       - name: List the complete unit inventory before sharding
         if: needs.security_contracts.outputs.tier == 'full'
         run: |
