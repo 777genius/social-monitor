@@ -30,6 +30,40 @@ ALLOWED = {
     Path('/etc/systemd/system/social-monitor-telegram-channel.timer'): 0o644,
 }
 
+# Independent fixed profile; it never includes the Telegram service or timer.
+REDDIT_ALLOWED = {
+    LIB / 'current_profile_admission.py': 0o600,
+    LIB / 'physical_operator_epoch.py': 0o644,
+    LIB / 'partial_recovery_closure.py': 0o600,
+    LIB / 'current_admission_sources.py': 0o600,
+    LIB / 'physical_operator_epoch_types.py': 0o600,
+    LIB / 'native_baseline_installer.py': 0o600,
+    LIB / 'current_reddit_oauth_import_admission.py': 0o600,
+    LIB / 'metadata_census.py': 0o600,
+    LIB / 'metadata-census.sql': 0o644,
+    LIB / 'receipt-candidate.sql': 0o644,
+    LIB / 'reddit-oauth-router.sh': 0o644,
+    LIB / 'reddit-oauth-claim.sh': 0o644,
+    LIB / 'reddit-oauth-registrar.sh': 0o644,
+    LIB / 'reddit-oauth-prepared-entrypoint.sh': 0o644,
+    LIB / 'reddit-oauth-receipt-verify.sh': 0o644,
+    LIB / 'reddit-oauth-native-writer-guard.sh': 0o644,
+    LIB / 'reddit-oauth-launcher-completion.sh': 0o644,
+    LIB / 'reddit-oauth-bundle-install.py': 0o600,
+    LIB / 'reddit-oauth-bundle-recover.sh': 0o644,
+    Path('/usr/local/sbin/social-monitor-posts-once'): 0o755,
+    Path('/usr/local/sbin/social-monitor-posts-generation-fence'): 0o755,
+    Path('/usr/local/sbin/social-monitor-posts-history-preclaim.sh'): 0o644,
+    Path('/usr/local/sbin/social-monitor-posts-current-authority-stage'): 0o755,
+}
+PROFILE = 'telegram'
+# No Reddit installation until the early recovery hook has been qualified.
+REDDIT_BOOTSTRAP_QUALIFIED = False
+
+
+def bundle_prefix():
+    return 'reddit-oauth-install-' if PROFILE == 'reddit' else 'telegram-admission-install-'
+
 
 def need(value, reason):
     if not value:
@@ -153,7 +187,7 @@ def rollback_cascade(files, before, prefix):
 
 def recover_cascade(backup):
     """Under fd9, accept only an exact prefix of the recorded publication."""
-    need(backup.parent == STATE and re.fullmatch(r'telegram-admission-install-[0-9a-f-]{36}', backup.name),
+    need(backup.parent == STATE and re.fullmatch(re.escape(bundle_prefix()) + r'[0-9a-f-]{36}', backup.name),
          'invalid recovery backup path')
     info = backup.lstat()
     need(stat.S_ISDIR(info.st_mode) and info.st_uid == info.st_gid == 0
@@ -193,24 +227,36 @@ def recover_cascade(backup):
         if valid:
             candidates.append(count)
     need(candidates, 'unknown or non-prefix recovery cascade')
-    telegram_units_quiet()
+    if PROFILE == 'telegram':
+        telegram_units_quiet()
     rollback_cascade(files, before, max(candidates))
     for staged in pending:
         staged.unlink()
         sync_dir(staged.parent)
     admission()
-    subprocess.run(['systemctl', 'daemon-reload'], check=True, timeout=30)
-    telegram_units_quiet()
-    print(json.dumps({'status': 'restored_timer_disabled', 'backup': str(backup), 'files': len(files)}))
+    recovered_pending = backup / '.RECOVERED.pending'
+    write_new(recovered_pending, (digest(raw) + '\n').encode(), 0o600)
+    os.replace(recovered_pending, backup / 'RECOVERED')
+    sync_dir(backup)
+    if PROFILE == 'telegram':
+        subprocess.run(['systemctl', 'daemon-reload'], check=True, timeout=30)
+        telegram_units_quiet()
+    print(json.dumps({'status': 'restored_timer_disabled' if PROFILE == 'telegram' else 'restored_reddit',
+                      'backup': str(backup), 'files': len(files)}))
     return 0
 
 
 def main():
+    global ALLOWED, PROFILE
     need(os.geteuid() == 0 and Path('/etc/machine-id').read_text().strip() == MACHINE,
          'fixed production root required')
-    recovering = len(sys.argv) == 3 and sys.argv[1] == '--recover'
-    need(recovering or len(sys.argv) == 2, 'expected reviewed bundle path or --recover backup')
-    bundle_path = Path(sys.argv[2] if recovering else sys.argv[1])
+    reddit = len(sys.argv) == 3 and sys.argv[1] in ('--reddit', '--recover-reddit')
+    if reddit:
+        PROFILE, ALLOWED = 'reddit', REDDIT_ALLOWED
+    recovering = len(sys.argv) == 3 and sys.argv[1] in ('--recover', '--recover-reddit')
+    need(reddit or recovering or len(sys.argv) == 2, 'expected fixed bundle or recovery path')
+    need(not reddit or recovering or REDDIT_BOOTSTRAP_QUALIFIED, 'Reddit early recovery not qualified')
+    bundle_path = Path(sys.argv[2] if reddit or recovering else sys.argv[1])
     raw = None if recovering else existing(bundle_path, 0o600)
     files = None if recovering else parse_bundle(raw)
     # The fd number is part of the unchanged native fence contract.
@@ -231,7 +277,8 @@ def main():
     if recovering:
         return recover_cascade(bundle_path)
     admission()  # Native owner/yield/source/closed-role checks before any mutation.
-    telegram_units_quiet()
+    if PROFILE == 'telegram':
+        telegram_units_quiet()
     for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(signum, interrupted)
     old = {}
@@ -245,15 +292,16 @@ def main():
             before = existing(path, ALLOWED[path])
             need(digest(before) == item['beforeSha256'], 'retained source changed: ' + str(path))
             old[path] = before
-    if os.path.lexists(TG):
-        info = TG.lstat()
-        need(stat.S_ISDIR(info.st_mode) and info.st_uid == info.st_gid == 0
-             and stat.S_IMODE(info.st_mode) == 0o700, 'unsafe Telegram source directory')
-    else:
-        parent_safe(TG)
-        TG.mkdir(mode=0o700)
-        sync_dir(TG.parent)
-    backup = STATE / ('telegram-admission-install-' + str(uuid.uuid4()))
+    if PROFILE == 'telegram':
+        if os.path.lexists(TG):
+            info = TG.lstat()
+            need(stat.S_ISDIR(info.st_mode) and info.st_uid == info.st_gid == 0
+                 and stat.S_IMODE(info.st_mode) == 0o700, 'unsafe Telegram source directory')
+        else:
+            parent_safe(TG)
+            TG.mkdir(mode=0o700)
+            sync_dir(TG.parent)
+    backup = STATE / (bundle_prefix() + str(uuid.uuid4()))
     backup.mkdir(mode=0o700)
     sync_dir(STATE)
     write_new(backup / 'bundle.json', raw, 0o600)
@@ -278,8 +326,9 @@ def main():
         for path, (item, _) in files.items():
             need(digest(existing(path, item['mode'])) == item['afterSha256'], 'installed cascade changed')
         admission()  # Verify the complete resulting cascade under the same lock.
-        subprocess.run(['systemctl', 'daemon-reload'], check=True, timeout=30)
-        telegram_units_quiet()
+        if PROFILE == 'telegram':
+            subprocess.run(['systemctl', 'daemon-reload'], check=True, timeout=30)
+            telegram_units_quiet()
     except BaseException:
         for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             signal.signal(signum, signal.SIG_IGN)
@@ -296,7 +345,8 @@ def main():
             need((not os.path.lexists(path)) if before is None else existing(path, ALLOWED[path]) == before,
                  'ROLLBACK UNCERTAIN: ' + str(path))
         admission()
-        subprocess.run(['systemctl', 'daemon-reload'], check=True, timeout=30)
+        if PROFILE == 'telegram':
+            subprocess.run(['systemctl', 'daemon-reload'], check=True, timeout=30)
         raise
     finally:
         for pending in staged.values():
@@ -306,7 +356,8 @@ def main():
     write_new(committed_pending, (digest(raw) + '\n').encode(), 0o600)
     os.replace(committed_pending, backup / 'COMMITTED')
     sync_dir(backup)
-    print(json.dumps({'status': 'installed_timer_disabled', 'backup': str(backup), 'files': len(files)}))
+    print(json.dumps({'status': 'installed_timer_disabled' if PROFILE == 'telegram' else 'installed_reddit_closed',
+                      'backup': str(backup), 'files': len(files)}))
     return 0
 
 
