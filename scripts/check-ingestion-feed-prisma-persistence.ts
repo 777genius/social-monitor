@@ -179,6 +179,7 @@ async function main(): Promise<void> {
     tenantId: tenant,
     workspaceId: workspace,
     sourceBindingId,
+    providerKey: "fake-source",
     cursor: "cursor-1",
     committedAt: clock.now(),
   });
@@ -186,6 +187,7 @@ async function main(): Promise<void> {
     tenantId: tenant,
     workspaceId: workspace,
     sourceBindingId,
+    providerKey: "fake-source",
   });
   assert(
     cursor?.cursor === "cursor-1",
@@ -492,6 +494,9 @@ class SequenceIdGenerator implements IdGenerator {
 class FakePrismaIngestionFeedClient
   implements PrismaIngestionClient, PrismaFeedClient
 {
+  readonly $queryRaw: PrismaIngestionClient['$queryRaw'] = async () => {
+    throw new Error('Raw SQL is not supported by this persistence fixture');
+  };
   private readonly sourceItems = new Map<string, PrismaSourceItemRecord>();
   private readonly cursors = new Map<string, PrismaCursorCheckpointRecord>();
   private readonly feedItems = new Map<string, PrismaFeedItemRecord>();
@@ -541,7 +546,7 @@ class FakePrismaIngestionFeedClient
 
   readonly cursorCheckpoint: PrismaIngestionClient["cursorCheckpoint"] = {
     upsert: async (args) => {
-      const key = `${args.where.tenantId_sourceBindingId.tenantId}:${args.where.tenantId_sourceBindingId.sourceBindingId}`;
+      const key = JSON.stringify(args.where.tenantId_sourceBindingId_providerKey);
       const existing = this.cursors.get(key);
       const record: PrismaCursorCheckpointRecord = {
         id: existing?.id ?? args.create.id,
@@ -549,6 +554,7 @@ class FakePrismaIngestionFeedClient
         workspaceId: existing?.workspaceId ?? args.create.workspaceId,
         sourceBindingId:
           existing?.sourceBindingId ?? args.create.sourceBindingId,
+        providerKey: existing?.providerKey ?? args.create.providerKey,
         cursorPayload:
           existing === undefined
             ? args.create.cursorPayload
@@ -564,7 +570,8 @@ class FakePrismaIngestionFeedClient
         (record) =>
           record.tenantId === args.where.tenantId &&
           record.workspaceId === args.where.workspaceId &&
-          record.sourceBindingId === args.where.sourceBindingId,
+          record.sourceBindingId === args.where.sourceBindingId &&
+          record.providerKey === args.where.providerKey,
       ) ?? null,
   };
 

@@ -88,7 +88,7 @@ const run = async (): Promise<void> => {
     }
     await scan('telegram-second');
     await scan('telegram-third');
-    const cursor = await scanCursors.findBySourceBinding({ tenantId: tenant, workspaceId: workspace, sourceBindingId: 'telegram-binding-smoke' });
+    const cursor = await scanCursors.findBySourceBinding({ tenantId: tenant, workspaceId: workspace, sourceBindingId: 'telegram-binding-smoke', providerKey: 'telegram' });
     if (readTelegramCursor(cursor?.cursor, 'example_channel', 'live').lastId !== 5 || state().userState !== 'content_current') {
       throw new Error('Backfill must persist its completed watermark and clear degraded status');
     }

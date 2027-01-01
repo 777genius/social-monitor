@@ -67,6 +67,7 @@ export type PrismaSourceCandidateMemoryClient = {
         readonly tenantId: string;
         readonly workspaceId: string;
         readonly id: { readonly in: readonly string[] };
+        readonly expiresAt: { readonly lte: Date };
       };
     }): Promise<{ readonly count: number }>;
     findMany(args: {
@@ -136,6 +137,7 @@ export type PrismaSourceCandidateMemoryClient = {
 };
 
 export type PrismaIngestionClient = {
+  $queryRaw<T>(query: TemplateStringsArray, ...values: unknown[]): Promise<T>;
   readonly sourceItem: {
     findMany?(args: {
       readonly where: {
@@ -195,9 +197,10 @@ export type PrismaIngestionClient = {
   readonly cursorCheckpoint: {
     upsert(args: {
       readonly where: {
-        readonly tenantId_sourceBindingId: {
+        readonly tenantId_sourceBindingId_providerKey: {
           readonly tenantId: string;
           readonly sourceBindingId: string;
+          readonly providerKey: string;
         };
       };
       readonly update: {
@@ -208,6 +211,7 @@ export type PrismaIngestionClient = {
         readonly tenantId: string;
         readonly workspaceId: string;
         readonly sourceBindingId: string;
+        readonly providerKey: string;
         readonly cursorPayload: Readonly<Record<string, unknown>>;
       };
     }): Promise<PrismaCursorCheckpointRecord>;
@@ -216,6 +220,7 @@ export type PrismaIngestionClient = {
         readonly tenantId: string;
         readonly workspaceId: string;
         readonly sourceBindingId: string;
+        readonly providerKey: string;
       };
     }): Promise<PrismaCursorCheckpointRecord | null>;
   };

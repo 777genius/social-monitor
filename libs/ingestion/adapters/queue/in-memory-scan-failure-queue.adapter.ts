@@ -14,6 +14,7 @@ type RetryEntry = {
   readonly command: RetryScanCommand;
   claimVersion?: number;
   claimedUntil?: number;
+  lastClaimVersion?: number;
 };
 
 export class InMemoryScanFailureQueueAdapter
@@ -21,6 +22,7 @@ export class InMemoryScanFailureQueueAdapter
 {
   private readonly retryCommands: RetryEntry[] = [];
   private readonly deadLetters: FailedScanCommand[] = [];
+  private readonly laneLastClaim = new Map<string, number>();
   private nextClaimVersion = 0;
 
   constructor(private readonly metrics: MetricsRecorderPort) {}
@@ -72,11 +74,25 @@ export class InMemoryScanFailureQueueAdapter
     params: Parameters<ScanRetryQueuePort['claimRetries']>[0],
   ): Promise<readonly ScanRetryDelivery[]> {
     assertValidScanRetryClaim(params);
-    return this.retryCommands.filter((entry) =>
+    const laneLastClaim = this.laneLastClaim;
+    const pending = this.retryCommands.filter((entry) =>
       entry.claimedUntil === undefined || entry.claimedUntil <= params.now.getTime(),
-    ).slice(0, params.limit).map((entry) => {
+    ).sort((left, right) => (left.lastClaimVersion ?? 0) - (right.lastClaimVersion ?? 0));
+    const positions = new Map<RetryEntry, number>(), laneCounts = new Map<string, number>();
+    for (const entry of pending) {
+      const key = sourceLane(entry.command), position = (laneCounts.get(key) ?? 0) + 1;
+      laneCounts.set(key, position); positions.set(entry, position);
+    }
+    const eligible = pending.sort((left, right) => positions.get(left)! - positions.get(right)! ||
+      (laneLastClaim.get(sourceLane(left.command)) ?? 0) -
+      (laneLastClaim.get(sourceLane(right.command)) ?? 0) ||
+      (left.lastClaimVersion ?? 0) - (right.lastClaimVersion ?? 0))
+      .slice(0, params.limit);
+    return eligible.map((entry) => {
       const version = ++this.nextClaimVersion;
+      laneLastClaim.set(sourceLane(entry.command), version);
       entry.claimVersion = version;
+      entry.lastClaimVersion = version;
       entry.claimedUntil = params.now.getTime() + params.visibilityTimeoutSeconds * 1000;
       const owns = () => this.retryCommands.includes(entry) && entry.claimVersion === version;
       const settle = async (requeue: boolean, deadLetter: boolean) => {
@@ -126,6 +142,9 @@ export class InMemoryScanFailureQueueAdapter
       .slice(0, params.limit);
   }
 }
+
+const sourceLane = (command: RetryScanCommand): string =>
+  JSON.stringify([command.tenantId.toLowerCase(), command.workspaceId.toLowerCase(), command.sourceBindingId.toLowerCase()]);
 
 const sameFailure = (left: FailedScanCommand, right: FailedScanCommand): boolean =>
   left.tenantId === right.tenantId && left.workspaceId === right.workspaceId &&

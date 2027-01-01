@@ -21,3 +21,5 @@ export * from "./source-provider-registry.port";
 export * from "./source-readiness-profile.port";
 export * from "./source-item-repository.port";
 export * from "./x-promotion-authority-registry.port";
+export * from "./source-observation-inbox.port";
+export * from "./staged-cursor-protector.port";

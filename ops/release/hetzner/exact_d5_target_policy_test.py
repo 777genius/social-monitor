@@ -55,7 +55,7 @@ class FixtureTests(unittest.TestCase):
 
     def test_partial_real_source_migration_fixture_is_rejected(self):
         source = Path(__file__).resolve().parents[3] / 'prisma/migrations'
-        files = sorted(source.glob('*/migration.sql'))
+        files = sorted(p for p in source.glob('*/migration.sql') if p.parent.name <= policy.SUFFIX[-1]['name'])
         self.assertEqual(len(files), 117)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -66,6 +66,10 @@ class FixtureTests(unittest.TestCase):
             with patch.object(fixtures, '__file__', str(root / 'ops/release/hetzner/fixture.py')):
                 with self.assertRaisesRegex(AssertionError, 'requires 117 real migrations; found 116'):
                     migrations()
+
+    def test_later_migrations_do_not_change_historical_target(self):
+        self.assertEqual(len(migrations()), 117)
+        self.assertEqual(migrations()[-4:], policy.SUFFIX)
 
 
 class InventoryTests(unittest.TestCase):

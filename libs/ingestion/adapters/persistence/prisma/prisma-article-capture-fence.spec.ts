@@ -36,6 +36,14 @@ describe('article capture SQL fencing contract', () => {
     expect(query).not.toHaveBeenCalled();
   });
 
+  it('rejects a removed durable admission before locking or modifying the source item', async () => {
+    const guarded = { ...lease, sourceAdmissionId: 'admission', retainOnFailure: true as const };
+    const query = jest.fn().mockResolvedValueOnce([{ expires_at: lease.expiresAt }]).mockResolvedValueOnce([]);
+    await expect(lockArticleCapture({ $queryRaw: query } as unknown as PrismaIngestionClient, scope, guarded, 'external')).resolves.toBeNull();
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(query.mock.calls[1]![0].join('?')).toContain('source_scan_admissions');
+  });
+
   it('rechecks exact scope, fence and DB expiry in the write instead of trusting a preceding read', async () => {
     const query = jest.fn().mockResolvedValue([]);
     const result = await writeArticleCapture({ $queryRaw: query } as unknown as ArticleCaptureTransaction,

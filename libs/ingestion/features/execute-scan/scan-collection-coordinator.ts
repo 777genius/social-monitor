@@ -1,5 +1,5 @@
 import { DomainError, type Clock, type IdGenerator } from "@social-monitor/shared-kernel";
-import { githubTrendingSnapshotBatchObservedAt, type SourceBinding } from "../../domain";
+import { githubTrendingSnapshotBatchObservedAt, sourceProjectionContextDigest, type SourceBinding } from "../../domain";
 import type {
   ConversationProjectionPort,
   FeedProjectionPort,
@@ -11,8 +11,11 @@ import type {
   SourceItemEnrichmentPort,
   SourceItemMetadataProjectionPort,
   SourceItemRepositoryPort,
+  SourceObservationInboxPort,
 } from "../../ports";
 import type { ExecuteScanCommand } from "./execute-scan.command";
+import { stageSourceObservations } from './stage-source-observations';
+import { summarizeStagedFetch } from './staged-fetch-evidence';
 import { persistScannedSourceItems } from "./persist-scanned-source-items";
 import {
   sanitizeAndPrepareLiveArticleFetchUrls,
@@ -33,6 +36,8 @@ import { prepareSourceEngagementSamples } from "./source-engagement-sample-coord
  */
 export type ScanCollectionDependencies = {
   readonly sourceFetcher: SourceFetcherPort;
+  /** Experimental capture only; it does not authorize cursor or feed completion. */
+  readonly observationInbox?: SourceObservationInboxPort;
   readonly sourceItems: SourceItemRepositoryPort;
   readonly feedProjection: FeedProjectionPort;
   readonly scanCursors: ScanCursorRepositoryPort;
@@ -55,6 +60,8 @@ export async function collectAndProjectScan(
     tenantId: command.tenantId,
     workspaceId: command.workspaceId,
     sourceBindingId: sourceBinding.sourceBindingId,
+    providerKey: sourceBinding.providerKey,
+    scan: { scanJobId: lease.scanJobId, admissionId: lease.sourceAdmissionId },
   });
   const fetched = await deps.sourceFetcher.fetch({
     tenantId: command.tenantId,
@@ -69,6 +76,20 @@ export async function collectAndProjectScan(
   const scanWarnings = [...sanitizeSourceWarnings(fetched.warnings)];
 
   const ingestedAt = deps.clock.now();
+  if (deps.observationInbox !== undefined) {
+    await stageSourceObservations(deps.observationInbox, {
+      tenantId: command.tenantId, workspaceId: command.workspaceId,
+      sourceBindingId: sourceBinding.sourceBindingId, scanJobId: command.scanJobId,
+      providerKey: sourceBinding.providerKey, observedAt: ingestedAt, items: fetched.items,
+      projectionContextDigest: sourceProjectionContextDigest({ tenantId: command.tenantId, workspaceId: command.workspaceId,
+        sourceBindingId: sourceBinding.sourceBindingId, providerKey: sourceBinding.providerKey, interestId: sourceBinding.interestId,
+        interestQuery: command.interestQuerySnapshot ?? command.sourceQuery.query,
+        sourceQueryMode: command.sourceQuery.mode, sourceQuery: command.sourceQuery.query }),
+      fetchEvidence: summarizeStagedFetch(fetched, existingCursor?.cursor !== undefined),
+      cursorWindow: { ...(existingCursor?.cursor === undefined ? {} : { baseCursor: existingCursor.cursor }),
+        ...(fetched.nextCursor === undefined ? {} : { nextCursor: fetched.nextCursor }) },
+    });
+  }
   const { sanitizedFetchedItems, liveArticleFetchUrls } =
     sanitizeAndPrepareLiveArticleFetchUrls(
       sourceBinding.providerKey,
@@ -139,6 +160,7 @@ export async function collectAndProjectScan(
           },
         },
         sourceItems: sourceItemsForFullProjection,
+        scan: { scanJobId: lease.scanJobId, admissionId: lease.sourceAdmissionId },
       });
   if (sourceItemsForFullProjection.length > 0 || (fetched.conversationUnits?.length ?? 0) > 0) {
     const conversationResult = await deps.conversationProjection.project({
@@ -148,6 +170,7 @@ export async function collectAndProjectScan(
       sourceBindingId: sourceBinding.sourceBindingId,
       providerKey: sourceBinding.providerKey,
       observedAt: projectionObservedAt,
+      scan: { scanJobId: lease.scanJobId, admissionId: lease.sourceAdmissionId },
       conversationUnits: (fetched.conversationUnits ?? []).map(
         sanitizeFetchedConversationUnit,
       ),
@@ -186,6 +209,7 @@ export async function collectAndProjectScan(
       workspaceId: command.workspaceId,
       sourceBindingId: sourceBinding.sourceBindingId,
       scanJobId: command.scanJobId,
+      scan: { scanJobId: lease.scanJobId, admissionId: lease.sourceAdmissionId },
       providerKey: sourceBinding.providerKey,
       observedAt: projectionObservedAt,
       samples: engagementSamples,
@@ -195,8 +219,10 @@ export async function collectAndProjectScan(
       tenantId: command.tenantId,
       workspaceId: command.workspaceId,
       sourceBindingId: sourceBinding.sourceBindingId,
+      providerKey: sourceBinding.providerKey,
       cursor: fetched.nextCursor,
       committedAt: deps.clock.now(),
+      scan: { scanJobId: lease.scanJobId, admissionId: lease.sourceAdmissionId },
     });
   }
   const candidateMemoryWriteWarning =

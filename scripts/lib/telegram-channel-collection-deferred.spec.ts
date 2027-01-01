@@ -25,7 +25,7 @@ const setup = async (options: { fetchReturns?: boolean; failReport?: boolean; ch
   const ids: IdGenerator = { generate: () => `synthetic-${++sequence}` };
   const clock = new FixedClock(now);
   const scanCursors = new InMemoryScanCursorRepository();
-  const cursorScope = { ...telegramCollectionScope, sourceBindingId: target.sourceBindingId };
+  const cursorScope = { ...telegramCollectionScope, sourceBindingId: target.sourceBindingId, providerKey: 'telegram' };
   if (!options.emptyCursor) await scanCursors.save({ ...cursorScope, cursor: initialCursor, committedAt: now });
   const scanJobs = new InMemoryScanJobRepository();
   const scanAttempts = new InMemoryScanAttemptRepository();

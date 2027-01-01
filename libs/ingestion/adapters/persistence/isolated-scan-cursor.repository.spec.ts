@@ -6,6 +6,7 @@ const scope = () => ({
   tenantId: tenantId("tenant-a"),
   workspaceId: workspaceId("workspace-a"),
   sourceBindingId: "binding-a",
+  providerKey: "provider-a",
 });
 
 describe("IsolatedScanCursorRepository", () => {
@@ -21,6 +22,7 @@ describe("IsolatedScanCursorRepository", () => {
     { tenantId: tenantId("tenant-b") },
     { workspaceId: workspaceId("workspace-b") },
     { sourceBindingId: "binding-b" },
+    { providerKey: "provider-b" },
   ])("rejects reads and writes outside its scope: %p", async (change) => {
     const cursor = new IsolatedScanCursorRepository(scope());
     await cursor.save({ ...scope(), cursor: "etag-a", committedAt: new Date("2026-09-01T00:00:00Z") });
@@ -35,6 +37,7 @@ describe("IsolatedScanCursorRepository", () => {
     { workspaceId: " " as ReturnType<typeof workspaceId> },
     { sourceBindingId: "" },
     { sourceBindingId: " binding-a " },
+    { providerKey: "" },
     { tenantId: 17 as unknown as ReturnType<typeof tenantId> },
   ])("rejects an invalid constructor scope: %p", (change) => {
     expect(() => new IsolatedScanCursorRepository({ ...scope(), ...change })).toThrow("valid scope");

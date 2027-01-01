@@ -6,7 +6,7 @@ import type { GitHubTrendingDurableSnapshotReader } from
   "./github-trending-durable-snapshot-reuse";
 import { executeCleanRealDayProviderAcquisition, type CleanRealDaySourceBindingTarget } from
   "./clean-real-day-provider-acquisition";
-import { AcquisitionDatabaseFixture } from "./clean-real-day-engagement.spec-support";
+import { AcquisitionDatabaseFixture, syntheticCursorGeneration } from "./clean-real-day-engagement.spec-support";
 
 describe("live acquisition durable engagement composition", () => {
   let db: AcquisitionDatabaseFixture;
@@ -27,7 +27,7 @@ describe("live acquisition durable engagement composition", () => {
           title: "A relevant AI research result", body: "Sandbox source evidence.",
           publishedAt: new Date("2026-09-04T11:00:00.000Z"),
           metadata: { kind: "reddit_post", providerScore: score, subreddit: "sandbox" },
-        }],
+        }], nextCursor: "synthetic-next-cursor",
       }));
   });
   afterEach(() => {
@@ -46,6 +46,10 @@ describe("live acquisition durable engagement composition", () => {
     const results = await run();
     expect(db.rows("scanAttempt").map((row) => row.failureReason).filter(Boolean)).toEqual([]);
     expect(results[0]?.status).toBe("succeeded");
+    expect(db.rows("sourceScanAdmission")).toEqual([]);
+    expect(db.rows("cursorCheckpoint")).toEqual([expect.objectContaining({
+      sourceBindingId: target.sourceBindingId, providerKey: "reddit", cursorPayload: { cursor: "synthetic-next-cursor" },
+    })]);
     const source = db.rows("sourceItem")[0]!;
     expect(db.rows("sourceItemEngagementSnapshot")).toEqual([
       expect.objectContaining({
@@ -91,9 +95,20 @@ describe("live acquisition durable engagement composition", () => {
     db.failSnapshots = true;
     const results = await run();
     expect(results[0]?.status).toBe("failed");
+    expect(db.rows("sourceScanAdmission")).toEqual([expect.objectContaining({
+      sourceBindingId: target.sourceBindingId, providerKey: "reddit",
+    })]);
     expect(db.rows("sourceItemEngagementSnapshot")).toEqual([]);
     expect(db.rows("sourceItemEngagementObservation")).toEqual([]);
     expect(db.rows("scanAttempt").every((row) => row.status === "FAILED")).toBe(true);
+  });
+
+  it("fails closed when a cursor key belongs to another workspace", async () => {
+    await db.tables.cursorCheckpoint!.create({ data: { id: "synthetic-existing-cursor", tenantId: target.tenantId,
+      workspaceId: "66666666-6666-4666-8666-666666666666", sourceBindingId: target.sourceBindingId,
+      providerKey: "reddit", ...syntheticCursorGeneration, cursorPayload: { cursor: "untouched" } } });
+    expect((await run())[0]?.status).toBe("failed");
+    expect(db.rows("cursorCheckpoint")).toEqual([expect.objectContaining({ cursorPayload: { cursor: "untouched" } })]);
   });
 });
 

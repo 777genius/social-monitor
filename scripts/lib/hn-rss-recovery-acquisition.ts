@@ -274,7 +274,7 @@ async function executeRecoveryAcquisitionWithPermit(input: RecoveryAcquisitionIn
   }, input);
   const sourceQuery = recoverySourceQuery(input.providerKey, input.binding.config);
   const ids = new CryptoIdGenerator();
-  const scope = { tenantId: tenantId(canonicalTenantId), workspaceId: workspaceId(canonicalWorkspaceId), sourceBindingId: canonicalSourceBindingId };
+  const scope = { tenantId: tenantId(canonicalTenantId), workspaceId: workspaceId(canonicalWorkspaceId), sourceBindingId: canonicalSourceBindingId, providerKey: input.providerKey };
   const reporter = new ProductionCollectionScanJobReporter(new PrismaScanJobRepository(input.connection), ids, clock);
   reporter.beginReservedAttempt(input.scanJobId, { ...scope, scanPolicyId: input.binding.scanPolicyId });
   const execution = composeCollectionScanExecution(input.connection, ids, clock, {

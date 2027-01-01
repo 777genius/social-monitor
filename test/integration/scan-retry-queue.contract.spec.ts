@@ -5,7 +5,7 @@ import { PrismaScanFailureQueueAdapter } from '@social-monitor/ingestion/adapter
 import type { PrismaScanFailureQueueEntryRecord } from '@social-monitor/ingestion/adapters/persistence/prisma/prisma-ingestion-records';
 import type { RetryScanCommand, ScanRetryQueuePort, ScanFailureInspectionPort, ScanFailureQueuePort } from '@social-monitor/ingestion/ports';
 
-import { createScanFailureQueueFixture } from '../../scripts/support/scan-failure-queue-fixture';
+import { createScanFailureQueueFixture, createScanRetryClaimFixture } from '../../scripts/support/scan-failure-queue-fixture';
 
 const scope = {
   tenantId: tenantId('00000000-0000-7000-8000-000000000101'),
@@ -19,17 +19,23 @@ const command: RetryScanCommand = {
   attemptNumber: 1, nextAttemptNumber: 2, retryBudget: 3, failureReason: 'Provider unavailable',
 };
 type Queue = ScanRetryQueuePort & ScanFailureInspectionPort & ScanFailureQueuePort;
+const fixtureTimes = new WeakMap<Queue, { now: Date }>();
 const factories: Record<string, () => Queue> = {
   'in-memory': () => new InMemoryScanFailureQueueAdapter(new InMemoryMetricsRecorder()),
   prisma: () => {
     const records: PrismaScanFailureQueueEntryRecord[] = [];
     const scanFailureQueueEntry = createScanFailureQueueFixture(records, new FixedClock(new Date(0)));
-    return new PrismaScanFailureQueueAdapter({ scanFailureQueueEntry }, new InMemoryMetricsRecorder(), new CryptoIdGenerator());
+    const time = { now: new Date(0) };
+    const queue = new PrismaScanFailureQueueAdapter({ scanFailureQueueEntry, $queryRaw: createScanRetryClaimFixture(records, time) }, new InMemoryMetricsRecorder(), new CryptoIdGenerator());
+    fixtureTimes.set(queue, time);
+    return queue;
   },
 };
-const claim = (queue: ScanRetryQueuePort, milliseconds = 0) => queue.claimRetries({
-  now: new Date(milliseconds), limit: 5, visibilityTimeoutSeconds: 300,
-});
+const claim = (queue: Queue, milliseconds = 0, limit = 5) => {
+  const time = fixtureTimes.get(queue);
+  if (time !== undefined) time.now = new Date(milliseconds);
+  return queue.claimRetries({ now: new Date(milliseconds), limit, visibilityTimeoutSeconds: 300 });
+};
 
 describe.each(Object.entries(factories))('%s acknowledged scan retry contract', (_, create) => {
   it('keeps a claimed row durable and unavailable until acknowledged', async () => {
@@ -40,6 +46,56 @@ describe.each(Object.entries(factories))('%s acknowledged scan retry contract', 
     expect(await claim(queue, 1000)).toHaveLength(0);
     await deliveries[0]!.ack();
     expect(await claim(queue, 300_001)).toHaveLength(0);
+  });
+
+  it('lets another source run after an older retry is repeatedly returned', async () => {
+    const queue = create();
+    const healthy = { ...command, scanJobId: '00000000-0000-7000-8000-000000000104',
+      sourceBindingId: 'binding-independent' };
+    const olderSibling = { ...command, scanJobId: '00000000-0000-7000-8000-000000000105' };
+    await queue.enqueueRetry(command);
+    await queue.enqueueRetry(olderSibling);
+    const blocked = (await claim(queue, 0, 1))[0]!;
+    await blocked.nack({ requeue: true });
+    await queue.enqueueRetry(healthy);
+    const next = (await claim(queue, 1000, 1))[0]!;
+    expect(next.command).toEqual(healthy);
+    await blocked.ack(); // The returned stale claim cannot acknowledge its successor.
+    await next.ack();
+    const remaining = await claim(queue, 2000, 2);
+    expect(remaining.map((entry) => entry.command.scanJobId).sort())
+      .toEqual([command.scanJobId, olderSibling.scanJobId].sort());
+    await Promise.all(remaining.map((entry) => entry.ack()));
+    expect(await claim(queue, 3000, 1)).toEqual([]);
+  });
+
+  it('shares one claimed batch across sources even when one has an older backlog', async () => {
+    const queue = create();
+    const second = { ...command, scanJobId: '00000000-0000-7000-8000-000000000105' };
+    const healthy = { ...command, scanJobId: '00000000-0000-7000-8000-000000000106',
+      sourceBindingId: 'binding-independent' };
+    await queue.enqueueRetry(command); await queue.enqueueRetry(second); await queue.enqueueRetry(healthy);
+    const selected = await claim(queue, 0, 2);
+    expect(selected.map((entry) => entry.command.sourceBindingId).sort())
+      .toEqual(['binding-independent', 'binding-sandbox']);
+    await Promise.all(selected.map((entry) => entry.ack()));
+    const rest = await claim(queue, 1000, 2);
+    expect(rest).toHaveLength(1);
+    await rest[0]!.ack();
+  });
+
+  it('keeps a source turn after its claimed delivery is acknowledged', async () => {
+    const queue = create();
+    const sibling = { ...command, scanJobId: '00000000-0000-7000-8000-000000000107' };
+    const healthy = { ...command, scanJobId: '00000000-0000-7000-8000-000000000108',
+      sourceBindingId: 'binding-independent' };
+    await queue.enqueueRetry(command); await queue.enqueueRetry(sibling);
+    const first = (await claim(queue, 0, 1))[0]!;
+    expect(first.command.scanJobId).toBe(command.scanJobId);
+    await first.ack();
+    await queue.enqueueRetry(healthy);
+    const second = (await claim(queue, 1000, 1))[0]!;
+    expect(second.command.scanJobId).toBe(healthy.scanJobId);
   });
 
   it('releases work on shutdown and preserves explicit dead letters', async () => {

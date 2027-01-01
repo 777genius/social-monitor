@@ -120,6 +120,10 @@ class XCollectorError(Exception):
     """Base class for collector errors mapped to gRPC status codes."""
 
 
+class XCollectorCancelledError(XCollectorError):
+    pass
+
+
 class XCollectorInvalidRequestError(XCollectorError):
     pass
 

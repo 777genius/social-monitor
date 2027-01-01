@@ -277,7 +277,7 @@ it("native disposable PG18 proves finite ACL, durable reservation and the full f
         VALUES($1,$2,$3,$4,$5,$6,'rss',$1::uuid::text,'synthetic:'||$5::uuid::text,'synthetic','synthetic',$7,$8,$8)`, [feed, day.tenantId, day.workspaceId, interest, source, binding, start, observed]);
     }
     const asOf = new Date();
-    const inventory = await captureFirstPublicationInventory({ client, ...pg18FixtureScope,
+    let inventory = await captureFirstPublicationInventory({ client, ...pg18FixtureScope,
       startedAt: start, endedAt: end, generatedAt: asOf });
     expect(inventory.datasetManifest.dataset.feedRowCount).toBe(422);
     expect(inventory.coverage).toBe("UNPROVEN");
@@ -295,6 +295,12 @@ it("native disposable PG18 proves finite ACL, durable reservation and the full f
     await f.admin.query("UPDATE source_bindings SET deleted_at=clock_timestamp() WHERE id=$1", [binding]);
     await expect(readFirstPublicationObservationScope(client, inventory.datasetManifest)).rejects.toThrow("canonical join");
     await f.admin.query("UPDATE source_bindings SET deleted_at=NULL WHERE id=$1", [binding]);
+    // Restoring a binding rotates its authority generation; an old snapshot
+    // must not silently become current again after that intervening change.
+    expect(await readFirstPublicationObservationScope(client, inventory.datasetManifest)).not.toBe(inventory.observationScopeSha256);
+    await expect(makeGuard()).rejects.toThrow("First publication observation scope changed");
+    inventory = await captureFirstPublicationInventory({ client, ...pg18FixtureScope,
+      startedAt: start, endedAt: end, generatedAt: asOf });
     const guard = await makeGuard();
     await runWithTenantDatabaseAccess(day, () => client.$transaction(async (tx) => {
       await guard.assertCurrentForPublicationTransaction(tx);

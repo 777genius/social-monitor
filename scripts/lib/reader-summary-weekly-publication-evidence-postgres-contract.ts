@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
+import type { VerifiedGitHubScanFixture } from "./reader-summary-weekly-publication-fixture-scan-seed";
 import { canonicalizeReaderSummaryWeeklyJson } from "../../libs/summary/domain/value-objects/reader-summary-weekly-canonical-json";
 import {
   deriveReaderSummaryWeeklyPublicationEvidence,
@@ -44,6 +45,7 @@ export const createReaderSummaryPublicationFixtureAuthority = async (params: {
   readonly endedAt: string;
   readonly requestedAt: string;
   readonly overrides?: EvidenceFixtureOverrides;
+  readonly seedScan?: (fixture: VerifiedGitHubScanFixture) => Promise<void>;
 }): Promise<ReaderSummaryPublicationFixtureAuthority> => {
   const mode =
     params.overrides?.githubEvidenceMode ??

@@ -19,6 +19,7 @@ import {
 } from './scan-command-queue-reader';
 import { ScanRetryDeliveryBatch, SCAN_RETRY_VISIBILITY_SECONDS } from './scan-retry-delivery-batch';
 import { decideFailedScanDeliveryAction } from './scan-delivery-settlement-policy';
+import { runSourceScopedDeliveries } from './scan-delivery-source-scheduler';
 
 @Injectable()
 export class ScanQueueDrainLoop implements OnModuleInit, OnModuleDestroy {
@@ -119,12 +120,12 @@ export class ScanQueueDrainLoop implements OnModuleInit, OnModuleDestroy {
     const batch = new QueueDeliveryBatch(deliveries);
 
     try {
-      for (const delivery of deliveries) {
+      await runSourceScopedDeliveries(deliveries, this.options.concurrency ?? 1, async (delivery) => {
         const { command } = delivery;
-        if (this.shuttingDown || !retryBatch.owns(delivery)) {
+        if (this.shuttingDown || !(await retryBatch.prepare(delivery)) || this.shuttingDown) {
           await batch.nack(delivery, { requeue: true });
           requeued += 1;
-          continue;
+          return;
         }
         this.recordDeliveryLag(delivery);
         let handlerFailed = false;
@@ -138,19 +139,19 @@ export class ScanQueueDrainLoop implements OnModuleInit, OnModuleDestroy {
         if (!handlerFailed) {
           await batch.ack(delivery);
           completed += 1;
-          continue;
+          return;
         }
         const action = decideFailedScanDeliveryAction(handlerError, this.shuttingDown);
         if (action === 'acknowledge') {
           await batch.ack(delivery);
           failed += 1;
-          continue;
+          return;
         }
         const requeue = action === 'requeue';
         await batch.nack(delivery, { requeue });
         if (requeue) {
           requeued += 1;
-          continue;
+          return;
         }
         failed += 1;
         const failure = classifyWorkerRuntimeFailure(handlerError);
@@ -163,7 +164,7 @@ export class ScanQueueDrainLoop implements OnModuleInit, OnModuleDestroy {
           deadLetterQueue: delivery.diagnostics.deadLetterQueue,
           worker: 'ingestion-worker',
         });
-      }
+      });
 
       this.logger.info('scan queue drain loop tick completed', {
         trigger,
@@ -176,8 +177,9 @@ export class ScanQueueDrainLoop implements OnModuleInit, OnModuleDestroy {
         worker: 'ingestion-worker',
       });
     } finally {
-      await retryBatch.stopRenewal();
+      const stopped = retryBatch.stopRenewal();
       this.reportReleaseFailures(await batch.releaseUnsettled());
+      await stopped;
     }
   }
 

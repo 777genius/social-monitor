@@ -274,27 +274,41 @@ const telegramNativeCommand = "python3 -m unittest discover -s ops/deploy/telegr
 const collectorCoordinationCommand = "python3 -B -m unittest discover -s ops/deploy/collector-coordination -p 'test_*.py' && " +
   "python3 -B docs/operations/collection-20261218/test-install-cascade.py && " +
   "bash -n ops/deploy/collector-coordination/coordinator-hook.sh";
-const collectionOutageCommand = "node scripts/run-with-timeout.mjs --timeout-ms 90000 --node-options --max-old-space-size=1024 -- " +
-  "jest --config jest.config.ts --runInBand --runTestsByPath scripts/lib/collection-provider-outage-lifecycle.spec.ts && " +
-  "node scripts/run-with-timeout.mjs --timeout-ms 90000 --node-options \"--max-old-space-size=1024 --experimental-vm-modules\" -- " +
-  "jest --config test/jest-e2e.config.ts --runInBand --runTestsByPath test/e2e/source-failure-isolation.e2e-spec.ts";
+const collectionOutageCommand = "node scripts/run-with-timeout.mjs --timeout-ms 90000 --clean-env --node-options \"--max-old-space-size=1024 --experimental-vm-modules\" -- " +
+  "jest --config jest.config.ts --runInBand --runTestsByPath test/e2e/support/source-isolation-test-env.spec.ts test/e2e/support/source-cursor-role-router.spec.ts scripts/lib/targeted-provider-collection.spec.ts scripts/lib/clean-real-day-feed-lock-timeout.spec.ts libs/platform/persistence/src/write-retry.spec.ts scripts/lib/collection-provider-outage-lifecycle.spec.ts scripts/lib/clean-real-day-source-isolation.spec.ts libs/ingestion/adapters/source/circuit-breaker-source-fetcher.adapter.spec.ts apps/ingestion-worker/src/scan-delivery-source-scheduler.spec.ts apps/ingestion-worker/src/scan-retry-delivery-batch.spec.ts apps/ingestion-worker/src/scan-queue-retry-handoff.spec.ts test/integration/scan-retry-queue.contract.spec.ts libs/ingestion/features/execute-scan/stage-source-observations.spec.ts libs/ingestion/adapters/security/aes-gcm-staged-cursor-protector.spec.ts libs/ingestion/adapters/persistence/prisma/prisma-source-observation-cursor.spec.ts libs/ingestion/adapters/persistence/prisma/prisma-source-admission-fence.spec.ts libs/ingestion/adapters/persistence/prisma/prisma-attempt-admission-id.spec.ts libs/feed/adapters/persistence/prisma/feed-scan-admission-fence.spec.ts libs/conversation/adapters/persistence/prisma/conversation-scan-admission.spec.ts libs/ingestion/adapters/persistence/prisma/prisma-article-capture-fence.spec.ts libs/ingestion/features/execute-scan/staged-fetch-evidence.spec.ts apps/ingestion-worker/src/adapters/feed/experimental-staged-projection-progress.spec.ts libs/ingestion/domain/value-objects/source-projection-context-digest.spec.ts libs/ingestion/adapters/persistence/prisma/source-observation-batch-integrity.spec.ts libs/ingestion/adapters/persistence/scan-cursor-provider-scope.spec.ts scripts/lib/telegram-channel-checkpoint-provider.spec.ts && " +
+  "node scripts/run-with-timeout.mjs --timeout-ms 225000 --clean-env --copy-env SOURCE_ISOLATION_TEST_DATABASE_URL --copy-env SOURCE_ISOLATION_TEST_PG_ROOT --copy-env SOURCE_ISOLATION_PG_REQUIRED --node-options \"--max-old-space-size=1024 --experimental-vm-modules\" -- " +
+  "jest --config test/jest-e2e.config.ts --runInBand --runTestsByPath test/e2e/source-failure-isolation.e2e-spec.ts test/e2e/provider-nest-initialization.e2e-spec.ts test/e2e/source-queue-parallelism.e2e-spec.ts test/e2e/source-staging-failure-isolation.e2e-spec.ts test/e2e/source-cursor-race.e2e-spec.ts test/e2e/source-provider-cursor-isolation.e2e-spec.ts";
 if (packageJson.scripts?.["check:telegram-channel-native"] !== telegramNativeCommand ||
     packageJson.scripts?.["check:collector-coordination-native"] !== collectorCoordinationCommand ||
+    packageJson.scripts?.["check:provider-isolation-ledger"] !== "python3 -B -m unittest discover -s ops/deploy/provider-isolation -p 'test_*.py'" ||
     packageJson.scripts?.["check:collection-outage-lifecycle"] !== collectionOutageCommand) {
   violations.push("package.json: retain Telegram native commands and mandatory collector coordination scratch checks");
 }
+if (!(packageJson.scripts?.["check:code-quality"] ?? "").split(" && ").includes("npm run check:collection-outage-lifecycle")) {
+  violations.push("package.json: run collection outage isolation in the quality gate");
+}
+const providerInitializationCommand = 'node scripts/run-with-timeout.mjs --timeout-ms 90000 --clean-env --node-options "--max-old-space-size=1024 --experimental-vm-modules" -- jest --config jest.config.ts --runInBand --runTestsByPath test/e2e/support/provider-initialization-test-env.spec.ts scripts/lib/clean-real-day-provider-initialization.spec.ts scripts/lib/clean-real-day-unknown-execution.spec.ts scripts/lib/provider-collection-observability.spec.ts libs/ingestion/interfaces/source/source-provider-registry.providers.spec.ts libs/ingestion/adapters/source/circuit-breaker-source-fetcher.adapter.spec.ts && ' +
+  'node scripts/run-with-timeout.mjs --timeout-ms 90000 --clean-env --node-options "--max-old-space-size=1024 --experimental-vm-modules" -- jest --config test/jest-e2e.config.ts --runInBand --runTestsByPath test/e2e/provider-initialization-isolation.e2e-spec.ts test/e2e/provider-nest-reddit-isolation.e2e-spec.ts test/e2e/provider-circuit-isolation.e2e-spec.ts';
+if (packageJson.scripts?.["check:provider-initialization-isolation"] !== providerInitializationCommand) {
+  violations.push("package.json: retain provider initialization unit and E2E checks");
+}
+if (!(packageJson.scripts?.["check:code-quality"] ?? "").split(" && ").includes("npm run check:provider-initialization-isolation")) {
+  violations.push("package.json: run provider initialization isolation in the quality gate");
+}
 if (lifecycleUsesRunner || preservedLifecycleSerial !== undefined) {
   const typedCheck = "tsc --project ops/ci/tsconfig.production-lifecycle.json && " +
-    "node --experimental-strip-types --test --test-name-pattern='actual registry' ops/ci/production-lifecycle-runner.test.mts";
+    "node --experimental-strip-types --test --test-name-pattern='actual registry' ops/ci/production-lifecycle-runner.test.mts && " +
+    "node --experimental-strip-types --test ops/deploy/provider-isolation/run-contained-test.test.mts";
   if (!lifecycleUsesRunner || typeof preservedLifecycleSerial !== "string" ||
       preservedLifecycleSerial.split(" && ").length !== 29 ||
       preservedLifecycleSerial.split(" && ").filter((command) =>
         command === "bash ops/deploy/reader-posts-proxy-readiness.test.sh").length !== 1 ||
       packageJson.scripts?.["check:production-lifecycle-runner"] !== typedCheck ||
       packageJson.scripts?.["check:production-lifecycle-runner:containment"] !==
-        "node --experimental-strip-types --test ops/ci/production-lifecycle-runner.test.mts" ||
+        "node --experimental-strip-types --test ops/ci/production-lifecycle-runner.test.mts && " +
+        "SOURCE_CONTAINMENT_CGROUP_TEST=1 node --experimental-strip-types --test ops/deploy/provider-isolation/run-contained-test.test.mts" ||
       packageJson.scripts?.["check:code-quality"] !==
-        "node scripts/check-code-quality.mjs && npm run check:production-lifecycle-runner && npm run check:telegram-channel-native && npm run check:collection-outage-lifecycle") {
+        "node scripts/check-code-quality.mjs && npm run check:production-lifecycle-runner && npm run check:telegram-channel-native && npm run check:collection-outage-lifecycle && npm run check:provider-initialization-isolation") {
     violations.push("package.json: typed lifecycle must retain all 29 serial commands and run portable registry checks plus mandatory native containment and Telegram native checks, including the collection outage lifecycle");
   }
 }

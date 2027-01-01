@@ -7,6 +7,8 @@ export const CONVERSATION_UNIT_REPOSITORY = Symbol('CONVERSATION_UNIT_REPOSITORY
 export type SaveConversationUnitsCommand = {
   readonly tenantId: TenantId;
   readonly workspaceId: WorkspaceId;
+  readonly scan?: { readonly sourceBindingId: string; readonly providerKey: string;
+    readonly scanJobId: string; readonly admissionId?: string };
   readonly units: readonly ConversationUnit[];
 };
 

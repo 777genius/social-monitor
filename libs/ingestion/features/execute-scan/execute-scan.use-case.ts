@@ -30,6 +30,7 @@ import {
   type SourceItemEnrichmentPort,
   type SourceItemMetadataProjectionPort,
   type SourceItemRepositoryPort,
+  type SourceObservationInboxPort,
   type SourceEngagementProjectionPort,
   type FailedScanCommand,
 } from "../../ports";
@@ -71,6 +72,7 @@ export class ExecuteScanUseCase {
     private readonly conversationProjection: ConversationProjectionPort = noopConversationProjection,
     private readonly candidateMemory: SourceCandidateMemoryPort = NOOP_SOURCE_CANDIDATE_MEMORY,
     private readonly sourceEngagementProjection: SourceEngagementProjectionPort = noopSourceEngagementProjection,
+    private readonly observationInbox?: SourceObservationInboxPort,
   ) {}
 
   async execute(
@@ -111,6 +113,8 @@ export class ExecuteScanUseCase {
       tenantId: command.tenantId,
       workspaceId: command.workspaceId,
       scanJobId: command.scanJobId,
+      sourceBindingId: sourceBinding.sourceBindingId,
+      providerKey: sourceBinding.providerKey,
       workerId: command.workerId ?? "ingestion-worker-local",
       leasedAt: this.clock.now(),
       ttlSeconds: scanPolicy.leaseTtlSeconds,
@@ -212,6 +216,7 @@ export class ExecuteScanUseCase {
 
         const collected = await collectAndProjectScan(command, sourceBinding, lease, {
           sourceFetcher: this.sourceFetcher,
+          ...(this.observationInbox === undefined ? {} : { observationInbox: this.observationInbox }),
           sourceItems: this.sourceItems,
           feedProjection: this.feedProjection,
           scanCursors: this.scanCursors,

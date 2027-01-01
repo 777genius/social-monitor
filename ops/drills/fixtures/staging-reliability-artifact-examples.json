@@ -192,17 +192,17 @@
             "backupId": "backup-staging-example",
             "schemaVersion": "20260618002000",
             "backupFormat": "pg_dump custom",
-            "includedTableCount": 85,
-            "sourceTableCount": 86,
-            "restoredTableCount": 86,
+            "includedTableCount": 91,
+            "sourceTableCount": 91,
+            "restoredTableCount": 91,
             "operationalTablesIncluded": true,
             "backupIncludesMatched": true,
-            "expectedBackupIncludeCount": 85,
-            "verifiedBackupIncludeCount": 85,
+            "expectedBackupIncludeCount": 91,
+            "verifiedBackupIncludeCount": 91,
             "missingBackupIncludeCount": 0,
-            "backupIncludesHash": "3b9a79ed963b12015aa97813db9f5f170a0f0d9460d6b6cfddc3e3742f81c844",
-            "sourceTableNamesHash": "611e59d64bad032b7372a1bc81ac37dc3056132d99aaa98669db18a97e8e8c26",
-            "restoredTableNamesHash": "611e59d64bad032b7372a1bc81ac37dc3056132d99aaa98669db18a97e8e8c26",
+            "backupIncludesHash": "09eeb26229cfd94a262d57d4e0fb90841ddc3c98a21de2a4abeca93b164aa115",
+            "sourceTableNamesHash": "09eeb26229cfd94a262d57d4e0fb90841ddc3c98a21de2a4abeca93b164aa115",
+            "restoredTableNamesHash": "09eeb26229cfd94a262d57d4e0fb90841ddc3c98a21de2a4abeca93b164aa115",
             "backupArtifactCleanedUp": true
           }
         },
@@ -226,7 +226,9 @@
           "evidence": {
             "summary": "redacted migration identifiers matched release commit",
             "releaseCommitSha": "0000000000000000000000000000000000000000",
-            "appliedMigrationIds": ["20260618002000_beta_release"],
+            "appliedMigrationIds": [
+              "20260618002000_beta_release"
+            ],
             "schemaChecksumMatched": true
           }
         },
@@ -303,16 +305,22 @@
               "restore_count_64",
               "restore_count_65",
               "restore_count_66",
-              "restore_count_67"
+              "restore_count_67",
+              "restore_count_68",
+              "restore_count_69",
+              "restore_count_70",
+              "restore_count_71",
+              "restore_count_72",
+              "restore_count_73"
             ],
             "checkedTableGroups": [
               "contract-defined-table-counts",
               "full-restored-schema"
             ],
-            "executedQueryCount": 67,
+            "executedQueryCount": 73,
             "failedQueryCount": 0,
-            "restoreValidationContractHash": "d4574cfc41b922341c8ded6db6ff1a4d517be27fdf86e43ea3f6140b98311d8d",
-            "queryResultsHash": "2d95c952e3523c75c2a8f118b996f57d3ac2b001bbf035d4fb6678b8fe7a6aa3"
+            "restoreValidationContractHash": "d8b7b9d734ac1255f57122a198ba8209aff4b3e119a6ddaaa8cca8bd1313e080",
+            "queryResultsHash": "28b3004ec3048ebd84576c3cc5aba6352fa3d9183d2195d9922ec4bc3b9f7dbe"
           }
         },
         {
@@ -445,35 +453,45 @@
                 "providerKey": "github-issues",
                 "sourceBindingId": "source-binding-github-example",
                 "feedItemCount": 2,
-                "feedProviderKeys": ["github-issues"],
+                "feedProviderKeys": [
+                  "github-issues"
+                ],
                 "scanId": "scan-github-example"
               },
               {
                 "providerKey": "github-trending-page",
                 "sourceBindingId": "source-binding-github-trending-page-example",
                 "feedItemCount": 2,
-                "feedProviderKeys": ["github-trending-page"],
+                "feedProviderKeys": [
+                  "github-trending-page"
+                ],
                 "scanId": "scan-github-trending-page-example"
               },
               {
                 "providerKey": "hacker-news",
                 "sourceBindingId": "source-binding-hacker-news-example",
                 "feedItemCount": 2,
-                "feedProviderKeys": ["hacker-news"],
+                "feedProviderKeys": [
+                  "hacker-news"
+                ],
                 "scanId": "scan-hacker-news-example"
               },
               {
                 "providerKey": "reddit",
                 "sourceBindingId": "source-binding-reddit-example",
                 "feedItemCount": 2,
-                "feedProviderKeys": ["reddit"],
+                "feedProviderKeys": [
+                  "reddit"
+                ],
                 "scanId": "scan-reddit-example"
               },
               {
                 "providerKey": "rss",
                 "sourceBindingId": "source-binding-rss-example",
                 "feedItemCount": 2,
-                "feedProviderKeys": ["rss"],
+                "feedProviderKeys": [
+                  "rss"
+                ],
                 "scanId": "scan-rss-example"
               }
             ],
@@ -582,12 +600,16 @@
               "memoryBaseUrlOrigin": "https://memory.staging.social-monitor.invalid",
               "topicScopeExternalRef": "topic:topic-e2e-example:feedback",
               "providerScopeExternalRef": "topic:topic-e2e-example:provider:reddit:quality",
-              "sourceRefTypes": ["social-monitor.summary-feedback"],
+              "sourceRefTypes": [
+                "social-monitor.summary-feedback"
+              ],
               "sourceRefCount": 1,
               "renderedTextChars": 128,
               "factsUsed": 1,
               "itemsUsed": 1,
-              "retrievalSourcesUsed": ["vector"],
+              "retrievalSourcesUsed": [
+                "vector"
+              ],
               "memoryEffectMatched": true
             },
             "rawMemoryTextIncluded": false

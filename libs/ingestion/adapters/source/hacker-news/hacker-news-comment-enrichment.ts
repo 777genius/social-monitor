@@ -69,6 +69,7 @@ export const normalizeHackerNewsStoriesWithOptionalComments = async (params: {
   readonly commentDepth: number;
   readonly targetWindow?: TargetWindow;
   readonly deadline?: AbortSignal;
+  readonly drainOnAbort?: boolean;
 }): Promise<NormalizedHackerNewsStoriesResult> => {
   const expansion = params.includeComments
     ? {
@@ -92,6 +93,7 @@ export const normalizeHackerNewsCommentSearchPass = async (params: {
   readonly searchQuery: string | undefined;
   readonly targetWindow?: TargetWindow;
   readonly deadline?: AbortSignal;
+  readonly drainOnAbort?: boolean;
 }): Promise<NormalizedHackerNewsStoriesResult> => {
   const items: FetchedSourceItem[] = [];
   const conversationUnits = new Map<string, FetchedConversationUnit>();
@@ -113,6 +115,7 @@ export const normalizeHackerNewsCommentSearchPass = async (params: {
       comment,
       warnings,
       deadline: params.deadline,
+      drainOnAbort: params.drainOnAbort,
     });
     if (storyId === null) continue;
 
@@ -123,6 +126,7 @@ export const normalizeHackerNewsCommentSearchPass = async (params: {
       commentId: comment.id,
       warnings,
       deadline: params.deadline,
+      drainOnAbort: params.drainOnAbort,
     });
 
     if (rootStory === null) {
@@ -173,6 +177,7 @@ const normalizeStoriesWithCommentExpansion = async (params: {
   readonly expansion: HackerNewsCommentExpansion | undefined;
   readonly targetWindow?: TargetWindow;
   readonly deadline?: AbortSignal;
+  readonly drainOnAbort?: boolean;
 }): Promise<NormalizedHackerNewsStoriesResult> => {
   const items: FetchedSourceItem[] = [];
   const conversationUnits: FetchedConversationUnit[] = [];
@@ -214,7 +219,7 @@ const normalizeStoriesWithCommentExpansion = async (params: {
         expectedComments: story.comments,
         requireComplete: params.targetWindow !== undefined,
         deadline: params.deadline,
-      }), params.deadline);
+      }), params.deadline, params.drainOnAbort);
     } catch (error) {
       if (params.deadline?.aborted) throw error;
       warnings.push(formatCommentEnrichmentWarning(rootItem, error));
@@ -248,6 +253,7 @@ const resolveHackerNewsCommentRootId = async (params: {
   readonly comment: HackerNewsStory;
   readonly warnings: string[];
   readonly deadline?: AbortSignal;
+  readonly drainOnAbort?: boolean;
 }): Promise<number | null> => {
   const visited = new Set<number>([params.comment.id]);
   let parentId = params.comment.parentId;
@@ -268,7 +274,7 @@ const resolveHackerNewsCommentRootId = async (params: {
     if (!params.itemsById.has(parentId)) {
       const currentParentId = parentId;
       try {
-        parent = await runBeforeDeadline(() => params.client.getStory(currentParentId, params.deadline), params.deadline);
+        parent = await runBeforeDeadline(() => params.client.getStory(currentParentId, params.deadline), params.deadline, params.drainOnAbort);
         params.itemsById.set(parentId, parent);
       } catch (error) {
         if (params.deadline?.aborted) throw error;
@@ -303,13 +309,14 @@ const readHackerNewsRootStory = async (params: {
   readonly commentId: number;
   readonly warnings: string[];
   readonly deadline?: AbortSignal;
+  readonly drainOnAbort?: boolean;
 }): Promise<HackerNewsStory | null> => {
   if (params.rootStoriesById.has(params.storyId)) {
     return params.rootStoriesById.get(params.storyId) ?? null;
   }
 
   try {
-    const rootStory = await runBeforeDeadline(() => params.client.getStory(params.storyId, params.deadline), params.deadline);
+    const rootStory = await runBeforeDeadline(() => params.client.getStory(params.storyId, params.deadline), params.deadline, params.drainOnAbort);
     params.rootStoriesById.set(params.storyId, rootStory);
     if (rootStory === null) {
       params.warnings.push(

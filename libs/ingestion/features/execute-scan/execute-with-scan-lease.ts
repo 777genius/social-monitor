@@ -11,6 +11,15 @@ export const executeWithScanLease = async <T>(operation: () => Promise<Result<T,
   } catch (error) {
     result = err(error instanceof Error ? error : new Error('Unknown scan execution failure'));
   }
+  // A returned failure does not prove that every possible write is quiescent.
+  // Durable source admissions stay held until a separately verified recovery.
+  if (!result.ok && lease.retainOnFailure === true) {
+    if (result.error instanceof DomainError) {
+      return err(new DomainError(result.error.code, result.error.message,
+        { ...result.error.details, sourceAdmissionRetained: true }));
+    }
+    return result;
+  }
   try {
     await leases.release(lease);
   } catch {

@@ -28,6 +28,9 @@ describe('withPrismaWriteRetry', () => {
 
   it.each([
     { code: 'P2010', meta: { code: '57014' } },
+    { code: 'P2010', meta: { code: '55P03' } },
+    { code: 'P2010', meta: { driverAdapterError: { cause: { originalCode: '55P03' } } } },
+    { code: '55P03' },
     { code: 'P2010', meta: { driverAdapterError: { cause: { originalCode: '57014' } } } },
     { code: 'P2010', meta: { code: '23505' } },
     { code: 'P2028' },

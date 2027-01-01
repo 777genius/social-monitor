@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { assertLargeDailyPublicationPostgresContract } from "./lib/reader-summary-large-daily-publication-postgres-contract";
 import { spawnSync } from "node:child_process";
-import { Pool, type PoolClient } from "pg";
+import { Client, Pool, type PoolClient } from "pg";
 import { endDailyCursorFixturePool } from "./lib/reader-summary-daily-cursor-fixture-cleanup";
 import {
   provisionReaderSummaryPublicationFixtureScope,
@@ -30,7 +30,6 @@ import {
   createReaderSummaryPublicationRunningFixture as createRunningFixture,
   readerSummaryPublicationPeriodStart as periodStart,
   readerSummaryPublicationUtc as utc,
-  type ReaderSummaryPublicationRunningFixture as Fixture,
 } from "./lib/reader-summary-publication-postgres-running-fixture";
 import { assertReaderSummaryRecoveryPostgresContract } from "./lib/reader-summary-recovery-postgres-contract";
 import {
@@ -42,6 +41,7 @@ import { assertReaderSummaryWeeklyDailyCertificationBackfillPostgresContract } f
 import { assertReaderSummaryWeeklyCertificationSealPostgresContract } from "./lib/reader-summary-weekly-certification-seal-postgres-contract";
 import { assertReaderSummaryWeeklyAtomicPublicationPostgresContract } from "./lib/reader-summary-weekly-atomic-publication-postgres-contract";
 import { assertReaderSummaryWeeklyProjectionPostgresContract } from "./lib/reader-summary-weekly-projection-postgres-contract";
+import { seedVerifiedGitHubScanFixture } from "./lib/reader-summary-weekly-publication-fixture-scan-seed";
 import { assertReaderSummaryWeeklyReviewManifestPostgresContract } from "./lib/reader-summary-weekly-review-manifest-postgres-contract";
 import {
   assertReaderSummaryWeeklyProductionPostgresContract,
@@ -74,6 +74,7 @@ import {
   runReaderSummaryPublicationBootstrapSql,
 } from "./reader-summary-publication-postgres-privileges";
 import { assertReaderSummaryPublicationRuntimeGuard } from "./reader-summary-publication-postgres-runtime-guard";
+import { assertNoPublication, assertPublishedExactlyOnce } from "./lib/reader-summary-publication-postgres-result-assertions";
 import { assertReaderValueAssessmentPublicationAcl } from "./lib/reader-value-assessment-publication-acl";
 import { publish, reverseObject } from "./lib/reader-summary-publication-postgres-publish";
 import { withProvisionedPublicationFixture } from "./lib/reader-summary-publication-disposable-fixture";
@@ -373,6 +374,9 @@ export const runReaderSummaryPublicationPostgresContract = async (
               concurrentRuntimeClient: second,
               runtimeClient: first,
               runtimeRole,
+              seedScan: (scan) => seedVerifiedGitHubScanFixture(first, { adminDatabaseUrl, databaseName }, scan,
+                (connectionString, port) => new Client({ connectionString, port, connectionTimeoutMillis: 5000,
+                  statement_timeout: 20000, options: "-c search_path=pg_catalog,public" })),
             });
           }
           return;
@@ -930,59 +934,6 @@ const assertDbOwnedCardinality = async (
     result.rows[0],
     { slots: "1", publications: "1", evidence: "1", outbox: "1" },
     "V2 concurrency must retain one slot, publication, evidence, and outbox event",
-  );
-};
-const assertNoPublication = async (
-  client: PoolClient,
-  fixture: Fixture,
-): Promise<void> => {
-  const rows = await client.query<{
-    readonly artifacts: string; readonly evidence: string; readonly jobs: string;
-    readonly outbox: string; readonly publications: string;
-  }>(
-    `SELECT
-       (SELECT count(*) FROM reader_summary_publications
-         WHERE reader_summary_job_id = $1
-            OR reader_summary_artifact_id = $2) AS publications,
-       (SELECT count(*) FROM reader_summary_artifacts
-         WHERE id = $2 AND status = 'RUNNING') AS artifacts,
-       (SELECT count(*) FROM reader_summary_jobs
-         WHERE id = $1 AND status = 'RUNNING') AS jobs,
-       (SELECT count(*) FROM reader_summary_weekly_publication_evidence
-         WHERE reader_summary_job_id = $1 OR reader_summary_artifact_id = $2) AS evidence,
-       (SELECT count(*) FROM outbox_events WHERE correlation_id = $3::text) AS outbox`,
-    [fixture.jobId, fixture.artifactId, fixture.jobId],
-  );
-  assert(
-    rows.rows[0]?.publications === "0" &&
-      rows.rows[0]?.artifacts === "1" && rows.rows[0]?.jobs === "1" &&
-      rows.rows[0]?.evidence === "0" && rows.rows[0]?.outbox === "0",
-    "failed-closed attempt wrote publication state or promoted its candidate",
-  );
-};
-const assertPublishedExactlyOnce = async (
-  client: PoolClient,
-  fixture: Fixture,
-  status: "COMPLETED" | "NO_SIGNAL",
-): Promise<void> => {
-  const counts = await client.query<{
-    readonly publications: string;
-    readonly outbox: string;
-    readonly visible: string;
-  }>(
-    `SELECT
-       (SELECT count(*) FROM reader_summary_publications
-         WHERE reader_summary_job_id = $1) AS publications,
-       (SELECT count(*) FROM outbox_events WHERE id = $2) AS outbox,
-       (SELECT count(*) FROM reader_summary_artifacts
-         WHERE id = $3 AND status = $4::"SummaryStatus") AS visible`,
-    [fixture.jobId, fixture.eventId, fixture.artifactId, status],
-  );
-  assert(
-    counts.rows[0]?.publications === "1" &&
-      counts.rows[0]?.outbox === "1" &&
-      counts.rows[0]?.visible === "1",
-    `${status} must retain one proof, outbox event, and public artifact`,
   );
 };
 if (require.main === module) {

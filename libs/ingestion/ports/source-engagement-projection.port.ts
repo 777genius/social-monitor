@@ -21,6 +21,8 @@ export type ProjectSourceEngagementCommand = {
   readonly workspaceId: WorkspaceId;
   readonly sourceBindingId: string;
   readonly scanJobId: string;
+  /** Worker-scoped admission; durable projection verifies it in every write transaction. */
+  readonly scan?: { readonly scanJobId: string; readonly admissionId?: string };
   readonly providerKey: string;
   readonly observedAt: Date;
   readonly samples: readonly SourceEngagementSample[];

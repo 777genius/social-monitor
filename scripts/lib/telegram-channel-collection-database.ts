@@ -25,7 +25,7 @@ export type TelegramCollectionMetadataDatabase = Pick<PrismaClient,
 export const inspectTelegramCollectionCheckpoint = async (client: TelegramCollectionMetadataDatabase, sourceBindingId?: string) => {
   if (sourceBindingId === undefined) return null;
   const checkpoint = await client.cursorCheckpoint.findFirst({ where: {
-    tenantId: telegramCollectionScope.tenantId, workspaceId: telegramCollectionScope.workspaceId, sourceBindingId,
+    tenantId: telegramCollectionScope.tenantId, workspaceId: telegramCollectionScope.workspaceId, sourceBindingId, providerKey: 'telegram',
   } });
   if (checkpoint === null) return null;
   const payload = checkpoint.cursorPayload;

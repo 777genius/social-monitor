@@ -14,6 +14,7 @@ import type {
   SourceItemEnrichmentPort,
   SourceItemMetadataProjectionPort,
   SourceItemRepositoryPort,
+  SourceObservationInboxPort,
 } from "@social-monitor/ingestion/ports";
 import { CryptoIdGenerator, SystemClock } from "@social-monitor/shared-kernel";
 
@@ -21,6 +22,7 @@ import { ArticleContentSourceItemEnrichmentAdapter } from "./article-content-enr
 import {
   INGESTION_CONVERSATION_PROJECTION,
   INGESTION_FEED_PROJECTION,
+  INGESTION_EXPERIMENTAL_SOURCE_OBSERVATION_INBOX,
   INGESTION_SCAN_ATTEMPT_REPOSITORY,
   INGESTION_SCAN_CURSOR_REPOSITORY,
   INGESTION_SCAN_EXECUTION_REPORTER,
@@ -33,6 +35,9 @@ import {
 } from "./ingestion-worker-provider-tokens";
 
 export const executeScanProviders: Provider[] = [
+  // Capture is deliberately unavailable in ordinary runtime composition until
+  // the replay, projection, authority and rollout contracts are complete.
+  { provide: INGESTION_EXPERIMENTAL_SOURCE_OBSERVATION_INBOX, useValue: null },
   {
     provide: ExecuteScanUseCase,
     useFactory: (
@@ -49,6 +54,7 @@ export const executeScanProviders: Provider[] = [
       conversationProjection: ConversationProjectionPort,
       candidateMemory: SourceCandidateMemoryPort,
       sourceEngagementProjection: SourceEngagementProjectionPort,
+      observationInbox: SourceObservationInboxPort | null,
     ) =>
       new ExecuteScanUseCase(
         sourceFetcher,
@@ -66,6 +72,7 @@ export const executeScanProviders: Provider[] = [
         conversationProjection,
         candidateMemory,
         sourceEngagementProjection,
+        observationInbox ?? undefined,
       ),
     inject: [
       CircuitBreakerSourceFetcherAdapter,
@@ -81,6 +88,7 @@ export const executeScanProviders: Provider[] = [
       INGESTION_CONVERSATION_PROJECTION,
       INGESTION_SOURCE_CANDIDATE_MEMORY,
       INGESTION_SOURCE_ENGAGEMENT_PROJECTION,
+      INGESTION_EXPERIMENTAL_SOURCE_OBSERVATION_INBOX,
     ],
   },
 ];

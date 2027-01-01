@@ -137,32 +137,111 @@ const checkLifecycleInventory = (scripts: Record<string, string>): string[] => r
 );
 
 describe("quality gate lifecycle and Telegram native inventory", () => {
-  const expectedQualityCommand = "node scripts/check-code-quality.mjs && npm run check:production-lifecycle-runner && npm run check:telegram-channel-native && npm run check:collection-outage-lifecycle";
+  const expectedQualityCommand = "node scripts/check-code-quality.mjs && npm run check:production-lifecycle-runner && npm run check:telegram-channel-native && npm run check:collection-outage-lifecycle && npm run check:provider-initialization-isolation";
   it("accepts the complete quality command and existing lifecycle contracts", () => {
     expect(packageScripts["check:code-quality"]).toBe(expectedQualityCommand);
     expect(checkLifecycleInventory(packageScripts)).toEqual([]);
   });
   it.each([
     { "check:collector-coordination-native": "true" },
+    { "check:provider-isolation-ledger": "true" },
     { "check:telegram-channel-native": packageScripts["check:telegram-channel-native"].replace(" && npm run check:collector-coordination-native", "") },
     { "check:telegram-channel-native": "npm run check:collector-coordination-native" },
     { "check:collector-coordination-native": packageScripts["check:collector-coordination-native"].replace("test_*.py", "test_budget.py") },
     { "check:collector-coordination-native": packageScripts["check:collector-coordination-native"].replace(" && python3 -B docs/operations/collection-20261218/test-install-cascade.py", "") },
     { "check:collection-outage-lifecycle": "true" },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" scripts/lib/clean-real-day-source-isolation.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" libs/ingestion/adapters/persistence/prisma/prisma-attempt-admission-id.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" libs/ingestion/adapters/source/circuit-breaker-source-fetcher.adapter.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace("--max-old-space-size=1024 --experimental-vm-modules", "--max-old-space-size=1024") },
     { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].split(" && ")[0] },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" test/e2e/source-staging-failure-isolation.e2e-spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" test/e2e/provider-nest-initialization.e2e-spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" test/e2e/source-cursor-race.e2e-spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" test/e2e/source-provider-cursor-isolation.e2e-spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" libs/ingestion/features/execute-scan/stage-source-observations.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" libs/ingestion/adapters/persistence/prisma/prisma-source-observation-cursor.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" libs/feed/adapters/persistence/prisma/feed-scan-admission-fence.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" libs/conversation/adapters/persistence/prisma/conversation-scan-admission.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" libs/ingestion/adapters/security/aes-gcm-staged-cursor-protector.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" libs/ingestion/features/execute-scan/staged-fetch-evidence.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" apps/ingestion-worker/src/adapters/feed/experimental-staged-projection-progress.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" libs/ingestion/domain/value-objects/source-projection-context-digest.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" libs/ingestion/adapters/persistence/prisma/source-observation-batch-integrity.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" libs/ingestion/adapters/persistence/scan-cursor-provider-scope.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" scripts/lib/telegram-channel-checkpoint-provider.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" test/e2e/support/source-isolation-test-env.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" test/e2e/support/source-cursor-role-router.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" scripts/lib/targeted-provider-collection.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" scripts/lib/clean-real-day-feed-lock-timeout.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" libs/platform/persistence/src/write-retry.spec.ts", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" --clean-env", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace("--timeout-ms 225000 --clean-env", "--timeout-ms 225000") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" --copy-env SOURCE_ISOLATION_TEST_DATABASE_URL", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" --copy-env SOURCE_ISOLATION_TEST_PG_ROOT", "") },
+    { "check:collection-outage-lifecycle": packageScripts["check:collection-outage-lifecycle"].replace(" --copy-env SOURCE_ISOLATION_PG_REQUIRED", "") },
   ])("rejects weakened collector integration %j", (changed) => {
     expect(checkLifecycleInventory({ ...packageScripts, ...changed }))
       .toEqual([expect.stringContaining("mandatory collector coordination scratch checks")]);
+  });
+  it.each([
+    { "check:production-lifecycle-runner": packageScripts["check:production-lifecycle-runner"].replace(" && node --experimental-strip-types --test ops/deploy/provider-isolation/run-contained-test.test.mts", "") },
+    { "check:production-lifecycle-runner:containment": packageScripts["check:production-lifecycle-runner:containment"].replace(" && SOURCE_CONTAINMENT_CGROUP_TEST=1 node --experimental-strip-types --test ops/deploy/provider-isolation/run-contained-test.test.mts", "") },
+  ])("rejects missing source containment coverage %j", (changed) => {
+    expect(checkLifecycleInventory({ ...packageScripts, ...changed }))
+      .toEqual([expect.stringContaining("typed lifecycle must retain")]);
   });
   it.each([
     "node scripts/check-code-quality.mjs",
     "npm run check:production-lifecycle-runner",
     "npm run check:telegram-channel-native",
     "npm run check:collection-outage-lifecycle",
+    "npm run check:provider-initialization-isolation",
   ])("rejects omission of mandatory quality command %s", (omitted) => {
     const command = expectedQualityCommand.split(" && ").filter((part) => part !== omitted).join(" && ");
-    expect(checkLifecycleInventory({ ...packageScripts, "check:code-quality": command }))
-      .toEqual([expect.stringContaining("mandatory native containment and Telegram native checks")]);
+    const expected = [expect.stringContaining("mandatory native containment and Telegram native checks")];
+    if (omitted === "npm run check:collection-outage-lifecycle") {
+      expected.unshift(expect.stringContaining("run collection outage isolation"));
+    }
+    if (omitted === "npm run check:provider-initialization-isolation") {
+      expected.unshift(expect.stringContaining("run provider initialization isolation"));
+    }
+    expect(checkLifecycleInventory({ ...packageScripts, "check:code-quality": command })).toEqual(expected);
+  });
+  it("requires source isolation checks even if lifecycle entries are absent", () => {
+    const scripts = { ...packageScripts };
+    delete scripts["check:production-deploy-lifecycle"];
+    delete scripts["check:production-deploy-lifecycle:serial"];
+    scripts["check:code-quality"] = scripts["check:code-quality"].replace(" && npm run check:collection-outage-lifecycle", "");
+    expect(checkLifecycleInventory(scripts)).toContainEqual(expect.stringContaining("run collection outage isolation"));
+  });
+  it.each([
+    "test/e2e/support/provider-initialization-test-env.spec.ts",
+    "scripts/lib/clean-real-day-provider-initialization.spec.ts",
+    "scripts/lib/clean-real-day-unknown-execution.spec.ts",
+    "scripts/lib/provider-collection-observability.spec.ts",
+    "libs/ingestion/interfaces/source/source-provider-registry.providers.spec.ts",
+    "libs/ingestion/adapters/source/circuit-breaker-source-fetcher.adapter.spec.ts",
+    "test/e2e/provider-initialization-isolation.e2e-spec.ts",
+    "test/e2e/provider-nest-reddit-isolation.e2e-spec.ts",
+    "test/e2e/provider-circuit-isolation.e2e-spec.ts",
+  ])("rejects missing provider isolation test %s", (testPath) => {
+    const command = packageScripts["check:provider-initialization-isolation"].replace(` ${testPath}`, "");
+    expect(checkLifecycleInventory({ ...packageScripts, "check:provider-initialization-isolation": command }))
+      .toEqual([expect.stringContaining("provider initialization unit and E2E checks")]);
+  });
+  it.each([0, 1])("rejects provider test command %i without a clean environment", (index) => {
+    const commands = packageScripts["check:provider-initialization-isolation"].split(" && ");
+    commands[index] = commands[index].replace(" --clean-env", "");
+    expect(checkLifecycleInventory({ ...packageScripts, "check:provider-initialization-isolation": commands.join(" && ") }))
+      .toEqual([expect.stringContaining("provider initialization unit and E2E checks")]);
+  });
+  it("requires provider isolation even if both lifecycle entries are missing", () => {
+    const scripts = { ...packageScripts };
+    delete scripts["check:production-deploy-lifecycle"];
+    delete scripts["check:production-deploy-lifecycle:serial"];
+    scripts["check:code-quality"] = scripts["check:code-quality"].replace(" && npm run check:provider-initialization-isolation", "");
+    expect(checkLifecycleInventory(scripts)).toContainEqual(expect.stringContaining("run provider initialization isolation"));
   });
   it("rejects replacing the reader-posts readiness test while preserving command count", () => {
     const serial = packageScripts["check:production-deploy-lifecycle:serial"].replace(

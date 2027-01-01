@@ -68,7 +68,7 @@ const inventory = async (client: PrismaClient) => {
       scanPolicyId: true, status: true, executionMetadata: true } }),
     client.scanAttempt.findMany({ select: { scanJobId: true, tenantId: true, workspaceId: true,
       sourceBindingId: true, status: true, fetched: true, inserted: true, projected: true } }),
-    client.cursorCheckpoint.findMany({ select: { tenantId: true, workspaceId: true, sourceBindingId: true, cursorPayload: true } }),
+    client.cursorCheckpoint.findMany({ select: { tenantId: true, workspaceId: true, sourceBindingId: true, providerKey: true, cursorPayload: true } }),
   ]);
   return { sources, feed, jobs, attempts, checkpoints };
 };
@@ -130,7 +130,7 @@ const assertCollected = (current: Inventory, previous: Inventory, result: Collec
     metadata.providerKey === 'telegram' && metadata.collectionComplete === result.complete && typeof metadata.contentComplete === 'boolean' &&
     metadata.backfillPending === result.backfillPending && metadata.pageCount === result.pageCount &&
     result.status === (result.complete ? 'complete' : 'partial'), 'persisted_completeness_missing');
-  check(current.checkpoints.length === 1 && scoped(current.checkpoints[0]!), 'durable_checkpoint_missing');
+  check(current.checkpoints.length === 1 && scoped(current.checkpoints[0]!) && current.checkpoints[0]!.providerKey === 'telegram', 'durable_checkpoint_missing');
   const payload = current.checkpoints[0]!.cursorPayload;
   check(payload !== null && typeof payload === 'object' && !Array.isArray(payload) && typeof payload.cursor === 'string', 'checkpoint_payload_invalid');
   const raw = payload.cursor;

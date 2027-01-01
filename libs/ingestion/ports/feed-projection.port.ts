@@ -26,6 +26,8 @@ export type ProjectFeedItemsCommand = {
   readonly sourceBindingId: string;
   readonly providerKey: string;
   readonly snapshots: FeedProjectionSnapshots;
+  /** Worker-scoped admission; durable projection verifies it in the write transaction. */
+  readonly scan?: { readonly scanJobId: string; readonly admissionId?: string };
   readonly sourceItems: readonly SourceItem[];
 };
 

@@ -28,12 +28,12 @@ export const collectTelegramChannel = async (
   runtime: { readonly executeScan: Pick<ExecuteScanUseCase, 'execute'>; readonly execution: CollectionScanExecution;
     readonly operationalState?: () => TelegramCollectionOperationalState },
 ) => {
-  const scope = { ...telegramCollectionScope, sourceBindingId: target.sourceBindingId };
+  const scope = { ...telegramCollectionScope, sourceBindingId: target.sourceBindingId, providerKey: 'telegram' };
   const prior = await runtime.execution.scanCursors.findBySourceBinding(scope);
   const cursorBefore = summarizeTelegramCollectionCursor(prior?.cursor);
   const scanJobId = runtime.execution.scanJobIdForAttempt({ ...scope, scanPolicyId: target.scanPolicyId });
   const result = await runtime.executeScan.execute({
-    ...scope, scanJobId, scanPolicyId: target.scanPolicyId, providerKey: 'telegram',
+    ...scope, scanJobId, scanPolicyId: target.scanPolicyId,
     sourceQuery: { mode: 'account_feed', query: telegramCollectionChannel }, interestQuerySnapshot: target.interestQuery,
     correlationId: runtime.execution.correlationId, causationId: runtime.execution.causationId,
     retryBudget: 0, leaseTtlSeconds: 600,

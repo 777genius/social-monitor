@@ -246,6 +246,7 @@ model Interest {
 model SourceCatalogEntry {
   id                 String              @id @db.Uuid
   providerKey        String              @unique @map("provider_key")
+  sourceAuthorityEpoch String             @default(dbgenerated("gen_random_uuid()")) @map("source_authority_epoch") @db.Uuid
   displayName        String              @map("display_name")
   acquisitionMode    String              @map("acquisition_mode")
   readiness          String
@@ -257,6 +258,7 @@ model SourceCatalogEntry {
 }
 
 model CapabilityProfile {
+  sourceAuthorityEpoch String @default(dbgenerated("gen_random_uuid()")) @map("source_authority_epoch") @db.Uuid
   id            String             @id @db.Uuid
   sourceId      String             @map("source_id") @db.Uuid
   version       Int
@@ -275,6 +277,7 @@ model SourceBinding {
   workspaceId              String              @map("workspace_id") @db.Uuid
   interestId               String              @map("interest_id") @db.Uuid
   sourceCatalogEntryId     String              @map("source_catalog_entry_id") @db.Uuid
+  sourceAuthorityEpoch     String              @default(dbgenerated("gen_random_uuid()")) @map("source_authority_epoch") @db.Uuid
   capabilityProfileVersion Int                 @map("capability_profile_version")
   status                   SourceBindingStatus @default(DRAFT)
   config                   Json
@@ -400,12 +403,16 @@ model CursorCheckpoint {
   tenantId        String   @map("tenant_id") @db.Uuid
   workspaceId     String   @map("workspace_id") @db.Uuid
   sourceBindingId String   @map("source_binding_id") @db.Uuid
+  providerKey     String?  @map("provider_key")
+  bindingEpoch    String?  @map("binding_epoch") @db.Uuid
+  catalogEpoch    String?  @map("catalog_epoch") @db.Uuid
+  profileEpoch    String?  @map("profile_epoch") @db.Uuid
   schemaVersion   Int      @default(1) @map("schema_version")
   cursorPayload   Json     @map("cursor_payload")
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  @@unique([tenantId, sourceBindingId])
+  @@unique([tenantId, sourceBindingId, providerKey, bindingEpoch, catalogEpoch, profileEpoch], map: "cursor_checkpoints_generation_key")
   @@index([tenantId, workspaceId])
   @@map("cursor_checkpoints")
 }
@@ -648,12 +655,24 @@ model ScanFailureQueueEntry {
   status            ScanFailureQueueStatus @default(RETRY_ENQUEUED)
   claimToken        String?                @map("claim_token") @db.Uuid
   claimedUntil      DateTime?              @map("claimed_until") @db.Timestamptz(6)
+  lastClaimedAt     DateTime?              @map("last_claimed_at") @db.Timestamptz(6)
   createdAt         DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@index([tenantId, workspaceId, status, createdAt])
   @@index([tenantId, scanJobId])
   @@index([status, claimedUntil, createdAt], map: "scan_retry_claim_expiry_idx")
+  @@index([tenantId, workspaceId, sourceBindingId, status, createdAt], map: "scan_retry_lane_pending_idx")
   @@map("scan_failure_queue_entries")
+}
+
+model ScanRetryLaneService {
+  tenantId        String   @map("tenant_id") @db.Uuid
+  workspaceId     String   @map("workspace_id") @db.Uuid
+  sourceBindingId String   @map("source_binding_id") @db.Uuid
+  lastServed      DateTime? @map("last_served") @db.Timestamptz(6)
+
+  @@id([tenantId, workspaceId, sourceBindingId])
+  @@map("scan_retry_lane_service")
 }
 
 model ScanAttempt {
@@ -691,6 +710,94 @@ model ScanLeaseEntry {
   @@unique([tenantId, workspaceId, scanJobId])
   @@index([expiresAt])
   @@map("scan_leases")
+}
+
+model SourceScanAdmission {
+  id              String   @id @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  workspaceId     String   @map("workspace_id") @db.Uuid
+  sourceBindingId String   @map("source_binding_id") @db.Uuid
+  providerKey     String   @map("provider_key")
+  scanJobId       String   @map("scan_job_id") @db.Uuid
+  acquiredAt      DateTime @map("acquired_at") @db.Timestamptz(6)
+
+  @@unique([tenantId, workspaceId, sourceBindingId], map: "source_scan_admission_scope_key")
+  @@unique([tenantId, workspaceId, scanJobId], map: "source_scan_admission_job_key")
+  @@map("source_scan_admissions")
+}
+
+model SourceObservationBatch {
+  id              String   @id @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  workspaceId     String   @map("workspace_id") @db.Uuid
+  sourceBindingId String   @map("source_binding_id") @db.Uuid
+  scanJobId       String   @map("scan_job_id") @db.Uuid
+  providerKey     String   @map("provider_key")
+  observedAt      DateTime @map("observed_at") @db.Timestamptz(6)
+  itemCount       Int      @map("item_count")
+  payloadDigest   String   @map("payload_digest")
+  projectionContextDigest String? @map("projection_context_digest")
+  fetchEvidence   Json?    @map("fetch_evidence") @db.JsonB
+  cursorEnvelope  Json?    @map("cursor_envelope") @db.JsonB
+  bindingEpoch    String   @default(dbgenerated("gen_random_uuid()")) @map("binding_epoch") @db.Uuid
+  catalogEpoch    String   @default(dbgenerated("gen_random_uuid()")) @map("catalog_epoch") @db.Uuid
+  profileEpoch    String   @default(dbgenerated("gen_random_uuid()")) @map("profile_epoch") @db.Uuid
+  sealed          Boolean  @default(false)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([tenantId, workspaceId, sourceBindingId, scanJobId, providerKey], map: "source_observation_batches_scope_key")
+  @@map("source_observation_batches")
+}
+
+model SourceObservationProjection {
+  id              String   @id @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  workspaceId     String   @map("workspace_id") @db.Uuid
+  sourceBindingId String   @map("source_binding_id") @db.Uuid
+  scanJobId       String   @map("scan_job_id") @db.Uuid
+  providerKey     String   @map("provider_key")
+  externalId      String   @map("external_id")
+  sourceItemId    String   @map("source_item_id") @db.Uuid
+  feedItemId      String   @map("feed_item_id") @db.Uuid
+  contextDigest   String   @map("context_digest")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([tenantId, workspaceId, sourceBindingId, scanJobId, providerKey, externalId], map: "source_observation_projection_scope_key")
+  @@map("source_observation_projections")
+}
+
+model SourceObservationInbox {
+  id              String   @id @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  workspaceId     String   @map("workspace_id") @db.Uuid
+  sourceBindingId String   @map("source_binding_id") @db.Uuid
+  scanJobId       String   @map("scan_job_id") @db.Uuid
+  providerKey     String   @map("provider_key")
+  externalId      String   @map("external_id")
+  observedAt      DateTime @map("observed_at") @db.Timestamptz(6)
+  payload         Json     @db.JsonB
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([tenantId, workspaceId, sourceBindingId, scanJobId, providerKey, externalId], map: "source_observation_inbox_item_key")
+  @@index([tenantId, workspaceId, sourceBindingId, scanJobId], map: "source_observation_inbox_scope_idx")
+  @@map("source_observation_inbox")
+}
+
+model SourceScanRoleScope {
+  roleOid         BigInt  @id @map("role_oid")
+  roleName        String  @unique @map("role_name")
+  tenantId        String  @map("tenant_id") @db.Uuid
+  workspaceId     String  @map("workspace_id") @db.Uuid
+  sourceBindingId String  @map("source_binding_id") @db.Uuid
+  providerKey     String  @map("provider_key")
+  purpose         String  @default("scan")
+  bindingEpoch    String  @map("binding_epoch") @db.Uuid
+  catalogEpoch    String  @map("catalog_epoch") @db.Uuid
+  profileEpoch    String  @map("profile_epoch") @db.Uuid
+  active          Boolean @default(false)
+  retiredAt       DateTime? @map("retired_at") @db.Timestamptz(6)
+  @@index([tenantId, workspaceId, sourceBindingId], map: "source_scan_role_scope_lookup_idx")
+  @@map("source_scan_role_scopes")
 }
 
 model FeedItem {

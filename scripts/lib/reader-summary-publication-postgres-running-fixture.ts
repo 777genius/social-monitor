@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import type { PoolClient } from "pg";
+import type { VerifiedGitHubScanFixture } from "./reader-summary-weekly-publication-fixture-scan-seed";
 import type { ReaderSummaryArtifact } from "../../libs/summary/domain";
 
 import { readerSummaryPublicationFixtureScope } from "./reader-summary-publication-postgres-fixture-scope";
@@ -34,6 +35,7 @@ export const createReaderSummaryPublicationRunningFixture = async (
       payload: Readonly<Record<string, unknown>>,
     ) => PublicationPayloadTransformResult | Promise<PublicationPayloadTransformResult>;
   } & EvidenceFixtureOverrides = {},
+  seedScan?: (fixture: VerifiedGitHubScanFixture) => Promise<void>,
 ): Promise<ReaderSummaryPublicationRunningFixture> => {
   const { tenantId, workspaceId } = readerSummaryPublicationFixtureScope;
   const jobId = randomUUID();
@@ -117,6 +119,7 @@ export const createReaderSummaryPublicationRunningFixture = async (
       endedAt,
       requestedAt,
       overrides,
+      seedScan,
     });
   const citations = evidenceAuthority.citations;
   const githubProjectionAudit = evidenceAuthority.githubProjectionAudit;

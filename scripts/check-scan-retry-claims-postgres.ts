@@ -84,23 +84,23 @@ async function main(): Promise<void> {
     await runWithTenantDatabaseAccess(scope, () => queue.enqueueRetry(command));
     await runWithTenantDatabaseAccess(scope, () => queue.enqueueRetry(command));
 
-    // Force both consumers to read the same pending row before either claims it.
+    // Start both atomic claim statements together to exercise concurrent ownership.
     let reads = 0;
     let unblock!: () => void;
     const barrier = new Promise<void>((resolve) => { unblock = resolve; });
     const delegate = connection.scanFailureQueueEntry;
-    const contended: Pick<PrismaIngestionClient, 'scanFailureQueueEntry'> = {
+    const contended: Pick<PrismaIngestionClient, 'scanFailureQueueEntry' | '$queryRaw'> = {
+      $queryRaw: async <T>(query: TemplateStringsArray, ...values: unknown[]): Promise<T> => {
+        if (++reads === 2) unblock();
+        await barrier;
+        return connection.$queryRaw<T>(query, ...values);
+      },
       scanFailureQueueEntry: {
         create: (query) => delegate.create(query),
         updateMany: (query) => delegate.updateMany(query),
         deleteMany: (query) => delegate.deleteMany(query),
         count: (query) => delegate.count(query),
-        findMany: async (query) => {
-          const records = await delegate.findMany(query);
-          if (++reads === 2) unblock();
-          await barrier;
-          return records;
-        },
+        findMany: (query) => delegate.findMany(query),
       },
     };
     const competitor = new PrismaScanFailureQueueAdapter(contended, new InMemoryMetricsRecorder(), ids);
@@ -115,6 +115,7 @@ async function main(): Promise<void> {
 
     // A replacement adapter models restart; ownership lives in PostgreSQL, not process memory.
     const restarted = new PrismaScanFailureQueueAdapter(connection, new InMemoryMetricsRecorder(), ids);
+    await schemaPool.query("UPDATE scan_failure_queue_entries SET claimed_until=clock_timestamp()-interval '1 second' WHERE scan_job_id=$1", [command.scanJobId]);
     const recovered = (await restarted.claimRetries(claimAt(540_000)))[0]!;
     assert(recovered, 'Expired claim must become available after restart');
     assert.equal(await oldOwner.renew(new Date(540_001)), false);

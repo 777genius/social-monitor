@@ -122,6 +122,16 @@ describe("single statement retained metric guard", () => {
     f.sources.length = 0; expect(await inventory.read(scope, id)).toBeNull();
   });
 
+  it("includes binding and catalog authority changes in the legacy configuration digest", async () => {
+    const f = inventoryFixture();
+    const initial = (await parity(f))!.configDigest;
+    f.bindings[0]!.sourceAuthorityEpoch = "new-binding-epoch";
+    const bindingChanged = (await parity(f))!.configDigest;
+    expect(bindingChanged).not.toEqual(initial);
+    f.catalogs[0]!.sourceAuthorityEpoch = "new-catalog-epoch";
+    expect((await parity(f))!.configDigest).not.toEqual(bindingChanged);
+  });
+
   it("parameterizes every caller value, validates scope before SQL and propagates SQL failure without fallback", async () => {
     const f = inventoryFixture(), inventory = new PrismaRetainedMetricInventory(f.client, metricRefreshDigest);
     const id = "'::uuid); SELECT injected --";

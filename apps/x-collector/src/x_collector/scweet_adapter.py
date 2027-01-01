@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from .canonical_search_invocation import CanonicalInvocation
+from .request_cancellation import throw_if_cancelled
 from .quoted_post import quoted_post_from_scweet_record
 from .post_lookup import execute_post_lookup
 from .canonical_search_services import CanonicalSearchServices, CanonicalSearchObserver
@@ -57,7 +58,11 @@ from .scweet_account_pool_ledger import (
     SCWEET_REUSABLE_ACCOUNT_STATUSES,
     ScweetAccountPoolLedger,
 )
-from .scweet_errors import classify_scweet_error, scweet_auth_failed_account_ids
+from .scweet_errors import (
+    classify_scweet_error,
+    scweet_auth_failed_account_ids,
+    scweet_search_restricted_account_ids,
+)
 from .scweet_diagnostic_category import observe_exception
 from .scweet_run_maintenance import reconcile_stale_scweet_runs
 from .scweet_run_identity import ScweetRunIdentityTracker
@@ -358,6 +363,7 @@ class ScweetDailySearchCollector(DailySearchCollectorPort):
         failed_accounts: frozenset[int] = frozenset()
 
         while True:
+            throw_if_cancelled()
             usage = self._account_usage_observer.begin_pass(
                 request,
                 search_pass,
@@ -367,6 +373,7 @@ class ScweetDailySearchCollector(DailySearchCollectorPort):
             try:
                 with run_identity:
                     try:
+                        throw_if_cancelled()
                         records = run_scweet_search_pass(
                             scweet,
                             request=request,
@@ -380,6 +387,16 @@ class ScweetDailySearchCollector(DailySearchCollectorPort):
                         if (newly_failed and self._account_pool_ledger is not None
                                 and run_identity.single_failed_run_observed()):
                             self._account_pool_ledger.cooldown_auth_failures(newly_failed, self._clock.now())
+                            restricted = scweet_search_restricted_account_ids(exc)
+                            if restricted:
+                                LOGGER.warning(
+                                    "X account ids=%s are restricted for search (error code 64); "
+                                    "resting them for 24h. Replace the session or appeal in X.",
+                                    sorted(restricted),
+                                )
+                                self._account_pool_ledger.cooldown_search_restricted(
+                                    restricted, self._clock.now()
+                                )
                         raise
                 usage = replace(
                     usage,
@@ -403,6 +420,7 @@ class ScweetDailySearchCollector(DailySearchCollectorPort):
                     failure_kind=collector_failure_kind(classified),
                     reset_at=collector_failure_reset_at(classified),
                 )
+                throw_if_cancelled()
                 can_failover, reset_at = self._can_failover_account(
                     classified,
                     estimated_cost=estimated_cost,

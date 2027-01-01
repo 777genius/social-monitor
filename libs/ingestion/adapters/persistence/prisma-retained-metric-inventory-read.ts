@@ -66,6 +66,7 @@ Promise<{ source: Row; enrichment: MetricInventoryEnrichment } | null> {
       b.workspace_id AS "workspaceId",
       b.interest_id AS "interestId",
       b.source_catalog_entry_id AS "sourceCatalogEntryId",
+      b.source_authority_epoch AS "sourceAuthorityEpoch",
       b.capability_profile_version AS "capabilityProfileVersion",
       b.status AS "status",
       b.config AS "config",
@@ -90,6 +91,7 @@ Promise<{ source: Row; enrichment: MetricInventoryEnrichment } | null> {
     ), catalogs AS (
       SELECT c.id AS "id",
       c.provider_key AS "providerKey",
+      c.source_authority_epoch AS "sourceAuthorityEpoch",
       c.display_name AS "displayName",
       c.acquisition_mode AS "acquisitionMode",
       c.readiness AS "readiness",

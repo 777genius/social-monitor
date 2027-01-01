@@ -161,4 +161,24 @@ describe('GrpcXDailyCollectorClient', () => {
       code: status.RESOURCE_EXHAUSTED,
     });
   });
+  it('settles on abort without a gRPC callback and ignores a late callback', async () => {
+    const controller = new AbortController();
+    let callback!: (error: Error | null, response?: unknown) => void;
+    const cancel = jest.fn();
+    const client = new GrpcXDailyCollectorClient({ collectDailySearch: (
+      _request: unknown, _metadata: unknown, _options: unknown,
+      complete: typeof callback,
+    ) => { callback = complete; return { cancel }; } } as never,
+    { now: () => new Date('2026-06-27T00:00:00.000Z') }, { timeoutMs: 1_000 });
+    const pending = client.collectDailySearch({ requestId: 'req-1', tenantId: tenantId('tenant-1'),
+      workspaceId: workspaceId('workspace-1'), sourceBindingId: 'binding-1', scanJobId: 'scan-1',
+      correlationId: 'corr-1', query: 'ai agents', windowHours: 24,
+      windowEnd: new Date('2026-06-27T00:00:00.000Z'), searchProducts: ['top'],
+      limitPerProduct: 10, maxItems: 10, signal: controller.signal });
+    controller.abort();
+    await expect(pending).rejects.toThrow('X collection aborted');
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(() => callback(null, { invalid: true })).not.toThrow();
+  });
+
 });

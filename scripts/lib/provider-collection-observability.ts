@@ -238,11 +238,12 @@ export const withProviderCollectionWindowProof = (params: {
 
   return {
     ...params.observation,
-    coverageState: coverageState(
-      slo,
-      params.windowItemCount,
-      params.observation.rateLimitEventCount,
-    ),
+    // Retained posts can satisfy the window SLO without making this failed
+    // collection complete. Keep the failure visible to the partial policy.
+    coverageState: params.observation.paginationStopReason === "failed" &&
+      params.windowItemCount > 0 && params.observation.rateLimitEventCount === 0
+      ? "partial"
+      : coverageState(slo, params.windowItemCount, params.observation.rateLimitEventCount),
     slo,
     freshness: {
       ...params.observation.freshness,

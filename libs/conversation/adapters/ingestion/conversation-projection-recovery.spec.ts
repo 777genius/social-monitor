@@ -81,7 +81,7 @@ const runProjection = async (options: {
   );
   const command = makeExecuteScanCommand({ providerKey: 'hacker-news', ...options.scanPolicy });
   cursors.seed({ tenantId: command.tenantId, workspaceId: command.workspaceId,
-    sourceBindingId: command.sourceBindingId, cursor: 'before-comment', committedAt: publishedAt });
+    sourceBindingId: command.sourceBindingId, providerKey: command.providerKey, cursor: 'before-comment', committedAt: publishedAt });
   const result = await useCase.execute(command);
   const attempt = await attempts.findByScanJob(command);
   return { result, attempt: attempt?.toSnapshot(), reporter, cursors, failures,

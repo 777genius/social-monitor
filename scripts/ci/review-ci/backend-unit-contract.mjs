@@ -104,7 +104,7 @@ const nativePg18 = [
   "sudo env DEBIAN_FRONTEND=noninteractive timeout 300 apt-get -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=2 install --yes --no-install-recommends postgresql-common",
   "# Install executables only: do not create or start a package-managed cluster.",
   "printf 'create_main_cluster = false\\n' | sudo tee /etc/postgresql-common/createcluster.conf > /dev/null",
-  "sudo env DEBIAN_FRONTEND=noninteractive timeout 300 apt-get -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=2 install --yes --no-install-recommends postgresql-18 postgresql-client-18",
+  "sudo env DEBIAN_FRONTEND=noninteractive timeout 300 apt-get -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=2 install --yes --no-install-recommends postgresql-18 postgresql-client-18 python3-psycopg2",
   "for pg18_tool in initdb pg_ctl postgres psql; do",
   "  pg18_executable=\"/usr/lib/postgresql/18/bin/$pg18_tool\"",
   "  test -x \"$pg18_executable\"",
@@ -112,6 +112,12 @@ const nativePg18 = [
   "  [[ \"$pg18_version\" =~ ^$pg18_tool\\ \\(PostgreSQL\\)\\ 18\\. ]]",
   "  printf '%s\\n' \"$pg18_version\"",
   "done",
+  "# One shard runs the source-isolation race on its own disposable cluster.",
+  `if [ "${shard}" = 1 ]; then`,
+  "  SOURCE_CONTAINMENT_CGROUP_TEST=1 npm run check:provider-isolation-ledger",
+  "  SOURCE_FENCE_FULL_SCHEMA=1 SOURCE_FENCE_PRISMA_NODE=\"$(command -v node)\" PATH=\"/usr/lib/postgresql/18/bin:$PATH\" timeout 600 /usr/bin/python3 -B -m unittest discover -s ops/deploy/provider-isolation -p 'test_postgres_fence_prototype.py'",
+  "  PATH=\"/usr/lib/postgresql/18/bin:$PATH\" timeout 600 python3 -B ops/deploy/provider-isolation/run-source-isolation-e2e.py",
+  "fi",
 ].join('\n');
 const coverageMetadataProof = [
   "set -euo pipefail",
@@ -189,6 +195,8 @@ export function backendUnitShardingViolations(source) {
   jobChecks(jobs.backend_unit_shards, 'backend_unit_shards', `Backend unit shard ${shard}/6`, [
     ...setup().map((step) => step.run === 'npm ci' ? { run: 'npm ci --prefer-offline --no-audit' } : step),
     { run: nativePg18, env: nativeRunnerEnvironment },
+    { run: 'python3 scripts/run-source-independence-postgres.py',
+      env: { SOURCE_INDEPENDENCE_PG_BIN: '/usr/lib/postgresql/18/bin' } },
     { run: `set -euo pipefail\nmkdir -p reports\n${ignore}\n${inventory}` },
     { run: `set -euo pipefail\n${ignore}\n# Provisional shard2 pilot; keep all other executions serial.\nunit_workers=(--runInBand)\nif [ "${shard}" = 2 ]; then\n  unit_workers=(--maxWorkers=2)\nfi\n${jest} "\${unit_workers[@]}" --shard=${shard}/6 ${selector} --coverage --coverageDirectory=coverage --coverageReporters=lcovonly --json --outputFile=reports/execution.json`, env: { TS_NODE_BASEURL: '.' } },
     { uses: upload, with: { name: `backend-unit-report-${shard}`, path: 'reports/*.json', 'if-no-files-found': 'error', 'retention-days': 1 } },

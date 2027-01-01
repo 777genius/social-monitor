@@ -48,6 +48,31 @@ for (const [label, source, check, mutations] of [
   });
 }
 
+// The source isolation proof belongs to full-tier shard 1, after PG18 setup.
+const sourceIsolation = (w) => w.jobs.backend_unit_shards.steps.find((step) =>
+  step.name === 'Prove source isolation on native PostgreSQL 18');
+for (const [label, mutate] of [
+  ['missing source isolation proof', (w) => w.jobs.backend_unit_shards.steps.splice(w.jobs.backend_unit_shards.steps.indexOf(sourceIsolation(w)), 1)],
+  ['duplicate source isolation proof', (w) => w.jobs.backend_unit_shards.steps.push(globalThis.structuredClone(sourceIsolation(w)))],
+  ['source isolation before PG18 setup', (w) => {
+    const steps = w.jobs.backend_unit_shards.steps;
+    steps.splice(5, 0, steps.splice(steps.indexOf(sourceIsolation(w)), 1)[0]);
+  }],
+  ['source isolation outside full tier', (w) => sourceIsolation(w).if = 'matrix.shard == 1'],
+  ['source isolation on every shard', (w) => sourceIsolation(w).if = "needs.security_contracts.outputs.tier == 'full'"],
+  ['source isolation on wrong shard', (w) => sourceIsolation(w).if = "needs.security_contracts.outputs.tier == 'full' && matrix.shard == 2"],
+  ['source isolation failure masked', (w) => sourceIsolation(w)['continue-on-error'] = true],
+  ['source isolation wrong PostgreSQL binary', (w) => sourceIsolation(w).env.SOURCE_INDEPENDENCE_PG_BIN = '/usr/lib/postgresql/17/bin'],
+  ['source isolation command changed', (w) => sourceIsolation(w).run += ' || true'],
+  ['source isolation name changed', (w) => sourceIsolation(w).name = 'Other proof'],
+]) {
+  test(`unit: rejects ${label}`, () => {
+    const workflow = yaml.load(unit, { schema: yaml.JSON_SCHEMA });
+    mutate(workflow);
+    assert.notDeepEqual(backendUnitShardingViolations(yaml.dump(workflow)), []);
+  });
+}
+
 // These mutations exercise the execution plan: admission must fail before Jest,
 // even when inventory reshuffling moves the genuine native cases to another shard.
 const prerequisites = (w) => w.jobs.backend_unit_shards.steps.find((step) => step.run?.includes('firstpub-pgdg-'));
@@ -68,6 +93,9 @@ for (const [regression, mutate] of [
     ['missing genuine PG18 installation', 'postgresql-18 postgresql-client-18'],
     ['missing psql verification', 'initdb pg_ctl postgres psql'],
     ['missing PG18 major verification', '[[ "$pg18_version" =~'],
+    ['missing source-isolation race', 'ops/deploy/provider-isolation/run-source-isolation-e2e.py'],
+    ['missing source containment tests', 'npm run check:provider-isolation-ledger'],
+    ['missing actual candidate migration race', 'SOURCE_FENCE_FULL_SCHEMA=1'],
   ].map(([label, fragment]) => [label, (w) => {
     const step = prerequisites(w);
     assert.ok(step.run.includes(fragment), `missing mutation target: ${fragment}`);
