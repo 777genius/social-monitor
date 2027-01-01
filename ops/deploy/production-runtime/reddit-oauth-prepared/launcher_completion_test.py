@@ -186,6 +186,7 @@ stop_watchdog() { [[ -f $RECORD/completion-proof ]] || return 1; : > "$RECORD/wa
 psql_data() { printf '%s\\n' called >> "$RECORD/close-calls"; printf closed; };
 reddit_oauth_native_writer_verify() { printf verified; }; reddit_oauth_receipt_verify() { [[ ${5:-} == --existing ]] || return 1; printf '%064d' 0; };
 reddit_oauth_verify_completion() {
+  [[ ! -e $RECORD/refuse-verification ]] || return 1;
   if [[ -f $RECORD/watchdog-stopped ]]; then [[ $# == 5 ]] || return 1;
   else [[ $# == 6 && ${6:-} == --armed ]] || return 1; fi; printf verified;
 };
@@ -223,8 +224,25 @@ reddit_oauth_recover_unknown "$RECORD" "$ID"'''
             self.assertEqual(armed.returncode, 0, armed.stderr)
             self.assertTrue((record/'watchdog-stopped').is_file())
             self.assertEqual((record/'close-calls').read_text().count('called'), 2)
-            (record/'watchdog-stopped').unlink()
+            status_script = script.replace('reddit_oauth_recover_unknown "$RECORD" "$ID"',
+                                           'reddit_oauth_key="$KEY"; reddit_oauth_plan="$PLAN"; reddit_oauth_partition_status')
+            status_env = {**os.environ, 'PATH': '/opt/homebrew/opt/coreutils/libexec/gnubin:' + os.environ['PATH'],
+                          'RECORD':str(record), 'ID':ID, 'MANIFEST':MANIFEST, 'STATE_ROOT':str(root),
+                          'MANIFEST_PATH':str(manifest), 'PROFILE_PATH':str(profile), 'KEY':KEY, 'PLAN':PLAN}
+            def status():
+                return subprocess.run(['bash','-c',status_script,'_',str(HELPER),str(fixture_router)],
+                                      env=status_env,capture_output=True,text=True,timeout=15)
+            observed = status()
+            self.assertEqual((observed.returncode, observed.stdout), (0, 'COMPLETED\n'), observed.stderr)
+            self.assertEqual((record/'close-calls').read_text().count('called'), 2)
+            (record/'refuse-verification').touch()
+            observed = status()
+            self.assertEqual((observed.returncode, observed.stdout), (75, 'UNKNOWN\n'))
+            (record/'refuse-verification').unlink()
             finished.write_text('tampered\n')
+            observed = status()
+            self.assertEqual((observed.returncode, observed.stdout), (75, 'UNKNOWN\n'))
+            (record/'watchdog-stopped').unlink()
             self.assertNotEqual(recover().returncode, 0)
             self.assertFalse((record/'watchdog-stopped').exists())
             self.assertEqual((record/'close-calls').read_text().count('called'), 2)

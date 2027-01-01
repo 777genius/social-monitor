@@ -223,6 +223,37 @@ reddit_oauth_previous_valid() {
     [[ $(reddit_oauth_verify_completion "$physical" "$key" "$plan" "$manifest" "$seal" "${watchdog_mode[@]}") == verified ]]
 }
 
+# Read-only status under fd9. UNKNOWN includes absent, malformed, incomplete,
+# or unqualified evidence; only the existing durable receipt verifier can
+# establish COMPLETED. Never create a claim or attempt during observation.
+reddit_oauth_partition_status() (
+  local ledger="$state/reddit-oauth-qualified-journals" native attempt line record
+  local -a claim_fields previous_fields
+  if [[ $# == 0 && $reddit_oauth_key =~ ^[a-f0-9]{64}$ && $reddit_oauth_plan =~ ^[a-f0-9]{64}$ ]] &&
+     "$fence" check-lock && reddit_oauth_modules_load &&
+     [[ -d $ledger && ! -L $ledger && $(stat -c '%u:%g:%a' "$ledger") == 0:0:700 ]]; then
+    native="$ledger/$reddit_oauth_key.native-claim"
+    if [[ -f $native && ! -L $native && $(stat -c '%u:%g:%a:%h' "$native") == 0:0:600:1 &&
+          $(wc -l < "$native") == 1 ]] && read -r -a claim_fields < "$native" &&
+       [[ ${#claim_fields[@]} == 3 && ${claim_fields[0]} == id=* &&
+          ${claim_fields[1]} == "plan_sha256=$reddit_oauth_plan" &&
+          ${claim_fields[2]} == "manifest_sha256=$reddit_oauth_manifest_sha" ]]; then
+      attempt=${claim_fields[0]#id=}; record="$state/posts-once/$attempt"
+      if [[ $attempt =~ ^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ &&
+            -d $record && ! -L $record && $(stat -c '%u:%g:%a' "$record") == 0:0:700 &&
+            -f $record/state && ! -L $record/state && $(stat -c '%u:%g:%a:%h' "$record/state") == 0:0:600:1 &&
+            $(wc -l < "$record/state") == 1 ]] && line=$(cat "$record/state") &&
+         read -r -a previous_fields <<< "$line" && [[ ${previous_fields[4]:-} == "import=$reddit_oauth_key" ]] &&
+         reddit_oauth_previous_valid "$record" "$attempt" && role_closed "$attempt" &&
+         container_absent "social-posts-${attempt,,}" && watchdog_inactive "social-posts-wd-${attempt#*-}" &&
+         reddit_oauth_previous_valid "$record" "$attempt" && "$fence" check-lock; then
+        printf 'COMPLETED\n'; return 0
+      fi
+    fi
+  fi
+  printf 'UNKNOWN\n'; return 75
+)
+
 # Close an active admission once; an already-closed admission is observed
 # without rewriting its row on every recovery attempt.
 reddit_oauth_close_admission_sql() {
