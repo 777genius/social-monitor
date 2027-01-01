@@ -41,6 +41,15 @@ reddit_oauth_watchdog_armed_quiet() {
      ( -z $timer_job || $timer_job == 0 ) && ( -z $service_job || $service_job == 0 ) &&
      ! -e $2/watchdog-fired && ! -L $2/watchdog-fired ]]
 }
+# A successful COMMIT alone is insufficient: the watchdog and native
+# containment must still hold before the durable seal is exposed.
+reddit_oauth_emit_checked_seal() {
+  [[ $# == 2 && $1 =~ ^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ &&
+     $2 =~ ^[a-f0-9]{64}$ ]] || return 1
+  "$fence" check-lock && role_closed "$1" && container_absent "social-posts-${1,,}" &&
+    reddit_oauth_watchdog_armed_quiet "$1" "$state/posts-once/$1" || return 1
+  printf '%s\n' "$2"
+}
 reddit_oauth_receipt_verify() {
   return 1 # Global-lock candidate is not qualified; preserve UNKNOWN.
   [[ $# == 5 && ( $5 == --seal || $5 == --existing ) ]] || return 1
@@ -119,8 +128,8 @@ reddit_oauth_receipt_verify() {
   if [[ $action == --seal ]]; then
     atomic_sql=$(reddit_oauth_atomic_seal_sql "$guard_sql" "$proof_sql" "$attempt" "$key" "$plan" "$manifest") || return 1
     if result=$(psql_data "$atomic_sql") && parsed=$(reddit_oauth_parse_transaction_output "$result" seal); then
-      printf '%s\n' "$parsed"
-      return 0
+      reddit_oauth_emit_checked_seal "$attempt" "$parsed"
+      return $?
     fi
     # COMMIT may have succeeded even when the client received no acknowledgement.
     # Never repeat the seal write: only the locked, read-only lookup below may resolve it.
@@ -129,9 +138,7 @@ reddit_oauth_receipt_verify() {
     reddit_oauth_watchdog_armed_quiet "$attempt" "$state/posts-once/$attempt" || return 1
   atomic_sql=$(reddit_oauth_atomic_existing_seal_sql "$guard_sql" "$proof_sql" "$attempt" "$key" "$plan" "$manifest") || return 1
   result=$(psql_data "$atomic_sql") && parsed=$(reddit_oauth_parse_existing_seal_output "$result") || return 1
-  "$fence" check-lock && role_closed "$attempt" && container_absent "social-posts-${attempt,,}" &&
-    reddit_oauth_watchdog_armed_quiet "$attempt" "$state/posts-once/$attempt" || return 1
-  printf '%s\n' "$parsed"
+  reddit_oauth_emit_checked_seal "$attempt" "$parsed"
 }
 
 # The native catalog proof, exact rows and seal share one locked transaction.

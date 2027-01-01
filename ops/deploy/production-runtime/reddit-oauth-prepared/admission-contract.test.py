@@ -61,6 +61,28 @@ class AdmissionContract(unittest.TestCase):
             result=subprocess.run(['bash','-c','source "$1"; '+function,'fixture',str(ROOT/'receipt-verify.sh')],capture_output=True,timeout=5)
             self.assertNotEqual(result.returncode,0)
 
+    def test_seal_is_not_exposed_after_containment_changes(self):
+        attempt = '20261227T010203Z-11111111-1111-1111-1111-111111111111'
+        script = r"""
+          source "$1"; state=/fixture; fence=fake_fence; failed=$2
+          fake_fence() { [[ $failed != fence ]]; }
+          role_closed() { [[ $failed != role ]]; }
+          container_absent() { [[ $failed != container ]]; }
+          reddit_oauth_watchdog_armed_quiet() { [[ $failed != watchdog ]]; }
+          reddit_oauth_emit_checked_seal "$3" "$4"
+        """
+        def run(failed, seal='a'*64):
+            return subprocess.run(['bash','-c',script,'fixture',str(ROOT/'receipt-verify.sh'),failed,attempt,seal],
+                                  capture_output=True,text=True)
+        result = run('none')
+        self.assertEqual((result.returncode,result.stdout),(0,'a'*64+'\n'))
+        for failed in ('fence','role','container','watchdog'):
+            with self.subTest(failed=failed):
+                result = run(failed)
+                self.assertNotEqual(result.returncode,0)
+                self.assertEqual(result.stdout,'')
+        self.assertNotEqual(run('none','bad').returncode,0)
+
     def test_transaction_output_requires_exact_guarded_command_sequence(self):
         prefix='BEGIN\nSET\nSET\nSET\nLOCK TABLE\nLOCK TABLE\nLOCK TABLE\nDO\nDO\nCOMMIT\n'
         def parse(value,kind):
