@@ -153,3 +153,33 @@ def project_q_metadata(source, owner, before, after, *, expected_baseline_sha256
         rows[0]['triggers'].append({key:item[key] for key in ('oid','name','enabled','function','definition')})
         rows[0]['triggers'].sort(key=lambda row: row['oid'])
     return source, owner, evidence
+
+
+def catalog_preopen_cas(census_bytes, authenticated_snapshot):
+    """Produce catalog locks and a pre-LOGIN CAS for the native transaction.
+
+    Caller must obtain authenticated_snapshot from q_owned(merged Q capture),
+    verify it against the trusted baseline first, and insert both returned SQL
+    fragments into the existing bounded native transaction. No role is opened
+    by this helper. Locks remain held until the native transaction ends.
+    """
+    _need(type(census_bytes) is bytes and hashlib.sha256(census_bytes).hexdigest() == CENSUS_SQL_SHA256,
+          'census query changed')
+    _need(type(authenticated_snapshot) is dict and authenticated_snapshot.get('version') == 1,
+          'authenticated snapshot required')
+    text = census_bytes.decode('utf8')
+    start, end = 'SELECT jsonb_build_object(\n', ')::text;\nCOMMIT;\n'
+    _need(text.count(start) == 1 and text.endswith(end), 'census shape changed')
+    expression = text[text.index(start) + len('SELECT '):-len('::text;\nCOMMIT;\n')]
+    payload = json.dumps(authenticated_snapshot, sort_keys=True, separators=(',', ':'),
+                         ensure_ascii=False, allow_nan=False).encode().hex()
+    _need(len(payload) <= 32 * 1024 * 1024, 'catalog evidence too large')
+    locks = ('SET LOCAL search_path = pg_catalog; LOCK TABLE pg_catalog.pg_authid, pg_catalog.pg_auth_members, pg_catalog.pg_proc, '
+             'pg_catalog.pg_class, pg_catalog.pg_namespace, pg_catalog.pg_attribute, '
+             'pg_catalog.pg_attrdef, pg_catalog.pg_constraint, pg_catalog.pg_policy, '
+             'pg_catalog.pg_trigger, pg_catalog.pg_index, pg_catalog.pg_rewrite, '
+             'pg_catalog.pg_type, pg_catalog.pg_language, pg_catalog.pg_database '
+             'IN SHARE ROW EXCLUSIVE MODE;')
+    guard = ('IF (' + expression + ") IS DISTINCT FROM convert_from(decode('" + payload +
+             "','hex'),'UTF8')::jsonb THEN RAISE EXCEPTION 'receipt catalog changed before LOGIN'; END IF;")
+    return locks, guard

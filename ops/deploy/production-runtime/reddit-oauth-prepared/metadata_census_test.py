@@ -70,6 +70,42 @@ class CensusTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.compose_coherent_query(q, census + b' ')
 
+    def test_catalog_cas_executes_and_refuses_real_drift(self):
+        self.verify(self.good)
+        sql = (HERE/'metadata-census.sql').read_bytes()
+        locks, guard = module.catalog_preopen_cas(sql, self.good)
+        command = 'BEGIN; SET LOCAL lock_timeout=1000; ' + locks + ' DO $test$ BEGIN ' + guard + ' END $test$; COMMIT;'
+        self.psql(command)
+        self.psql('ALTER ROLE social_monitor_oauth_receipt_owner LOGIN')
+        try:
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.psql(command)
+        finally:
+            self.psql('ALTER ROLE social_monitor_oauth_receipt_owner NOLOGIN')
+        self.psql(command)
+        with self.assertRaises(ValueError):
+            module.catalog_preopen_cas(sql + b' ', self.good)
+
+    def test_catalog_lock_prevents_concurrent_role_change(self):
+        sql = (HERE/'metadata-census.sql').read_bytes()
+        locks, guard = module.catalog_preopen_cas(sql, self.good)
+        command = [str(BIN/'psql'),'-X','-qAt','-v','ON_ERROR_STOP=1', '-h',str(self.root),'-p','55498','-d','postgres']
+        process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            process.stdin.write('BEGIN; ' + locks + " SELECT 'locked'; SELECT pg_sleep(2); COMMIT;\n")
+            process.stdin.close()
+            self.assertEqual(process.stdout.readline().strip(), 'locked')
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.psql("SET lock_timeout='150ms'; ALTER ROLE social_monitor_oauth_receipt_owner LOGIN")
+            self.assertEqual(process.wait(timeout=5), 0, process.stderr.read())
+            self.assertEqual(self.verify(self.census())['status'], 'CATALOG_EVIDENCE_ONLY')
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+            process.stdout.close()
+            process.stderr.close()
+
     def test_q_projection_preserves_existing_rows_and_derives_exact_receipt_delta(self):
         roles = self.before['roles']
         source = {'roles': [{'oid': r['oid']} for r in roles],

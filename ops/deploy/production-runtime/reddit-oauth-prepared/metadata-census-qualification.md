@@ -30,3 +30,12 @@ checks and compare the derived source and owner expectations exactly. The
 existing pre-open CAS must also bind the qualified metadata against concurrent
 catalog change. None of that integration, the installer, physical-loss recovery,
 or a PG18 end-to-end run is provided by this evidence-only component.
+
+A separate `catalog_preopen_cas` emits catalog locks and an exact census check
+for insertion into the native transaction before LOGIN. On disposable PG17, the
+check accepts an unchanged catalog, rejects changed role attributes and holds
+locks that make a concurrent role change time out. This demonstrates only those
+local SQL behaviors. Its caller must supply the verified `q_owned` result; the
+helper does not authenticate its argument. Native dispatch, lock ordering,
+production lock latency and concurrency with regular collection remain untested.
+The Linux-only native `q_peer` has not been run in this macOS fixture.
