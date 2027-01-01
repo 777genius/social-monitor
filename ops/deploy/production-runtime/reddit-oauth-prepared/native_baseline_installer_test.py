@@ -370,6 +370,56 @@ class MigrationTest(unittest.TestCase):
 
 
 class CaptureTest(unittest.TestCase):
+    def test_interrupted_capture_resumes_only_after_fresh_q_matches(self):
+        real_fstat,real_stat=os.fstat,os.stat
+        def root_info(info):
+            names=('st_dev','st_ino','st_mode','st_nlink','st_size','st_mtime_ns','st_ctime_ns')
+            return SimpleNamespace(**{name:getattr(info,name) for name in names},st_uid=0,st_gid=0)
+        def checked_fstat(fd): return root_info(real_fstat(fd))
+        def checked_stat(*args,**kwargs): return root_info(real_stat(*args,**kwargs))
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory).resolve();query=root/'query.sql'
+            encode=lambda obj:(json.dumps(obj,sort_keys=True,separators=(',',':'))+'\n').encode()
+            before={'version':1,'server_major':18,'database':'fixture','database_oid':123,
+                    'system_identifier':'fixture-system','session_user':'postgres',
+                    'roles':[{'oid':42,'name':'social_monitor_collection_v2','login':False,
+                              'valid_until':'2019-01-01 00:00:00+00','super':False}],
+                    'memberships':[],'definers':[],'triggers':[],'receipt':None}
+            after=json.loads(json.dumps(before));after['roles'][0]['valid_until']='2020-01-01 00:00:00+00'
+            retained={'version':1,'census':before,'census_sha256':metadata_census._digest(before),
+                      'q_sha256':metadata_census.Q_QUERY_SHA256,'census_sql_sha256':metadata_census.CENSUS_SQL_SHA256,
+                      'migration_sha256':metadata_census.MIGRATION_SHA256}
+            raw=encode(retained);baseline_file=root/'reddit-oauth-baseline.json'
+            baseline_file.write_bytes(raw);baseline_file.chmod(0o600)
+            pending=root/'.reddit-oauth-baseline.json.pending';os.link(baseline_file,pending)
+            identity={'database':'fixture','database_oid':123,'system_identifier':'fixture-system'}
+            window={'collector_oid':42,'collector_valid_until':'2020-01-01 00:00:00+00','now_epoch':1893456000}
+            class Route:
+                fd=9
+                c=SimpleNamespace(directory=lambda path:None,public=lambda path,**kwargs:b'query' if path==query else path.read_bytes(),
+                                  identity=lambda info:(info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns))
+                def lock(self): pass
+                def pins(self): pass
+                def q_peer(self, value):return SimpleNamespace(stdout=encode({'identity':identity,'receipt_census':after}))
+                def q_owned(self, result):return True
+            op=SimpleNamespace(FixedRoute=Route,LIB=root,STATE=root,MAX_JSON=100000,encoded=encode)
+            partial=SimpleNamespace(base=SimpleNamespace(QUERY=query,projection=SimpleNamespace(_parse_capture=lambda raw:json.loads(raw))),
+                fresh=lambda *args,**kwargs:(None,None,window,None),_admission_metadata=lambda *args:None)
+            with patch.dict(sys.modules,{'physical_operator_epoch':op,'partial_recovery_closure':partial}), \
+                 patch.object(installer,'__file__',str(root/'native_baseline_installer.py')), \
+                 patch.object(installer.os,'geteuid',return_value=0),patch.object(installer.os,'getegid',return_value=0), \
+                 patch.object(installer.os,'fstat',side_effect=checked_fstat),patch.object(installer.os,'stat',side_effect=checked_stat), \
+                 patch.object(installer,'_source',return_value=b'query'), \
+                 patch.object(installer,'_load_verified_census',return_value=metadata_census), \
+                 patch.object(metadata_census,'compose_coherent_query',return_value=b'query'):
+                self.assertEqual(installer.install_baseline(Route()),retained['census_sha256'])
+                self.assertEqual(baseline_file.read_bytes(),raw);self.assertFalse(pending.exists())
+                pin=root/'reddit-oauth-baseline-pin.candidate.json';saved_pin=pin.read_bytes()
+                after['roles'][0]['super']=True
+                with self.assertRaisesRegex(ValueError,'unmigrated catalog changed'):
+                    installer.install_baseline(Route())
+                self.assertEqual(baseline_file.read_bytes(),raw);self.assertEqual(pin.read_bytes(),saved_pin)
+
     def test_lock_q_ownership_and_pins_gate_publication(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -395,7 +445,7 @@ class CaptureTest(unittest.TestCase):
                                  encoded=lambda obj: (json.dumps(obj, sort_keys=True) + '\n').encode())
             partial = SimpleNamespace(base=SimpleNamespace(QUERY=root / 'query',
                 projection=SimpleNamespace(_parse_capture=lambda _: {})),
-                fresh=lambda *_args, **_kwargs: events.append('fresh'),
+                fresh=lambda *_args, **_kwargs: (events.append('fresh'), None, {}, None),
                 _admission_metadata=lambda *_: events.append('metadata'))
             def publish(_, payload, *, name='reddit-oauth-baseline.json'):
                 if name == 'reddit-oauth-baseline-pin.candidate.json':

@@ -42,12 +42,37 @@ def _unique(pairs):
     return result
 
 
+
+def _read_custodied_at(directory_fd, entry, maximum, allowed_links):
+    """Read a bounded file by descriptor, including a known pending link."""
+    fd = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
+    try:
+        first = os.fstat(fd)
+        _require(stat.S_ISREG(first.st_mode) and first.st_uid == os.geteuid() and first.st_gid == os.getegid()
+                 and stat.S_IMODE(first.st_mode) == 0o600 and first.st_nlink in allowed_links
+                 and 0 <= first.st_size <= maximum, 'baseline publication custody changed')
+        data = bytearray()
+        while len(data) <= maximum:
+            chunk = os.read(fd, maximum + 1 - len(data))
+            if not chunk:
+                break
+            data.extend(chunk)
+        last = os.fstat(fd)
+        named = os.stat(entry, dir_fd=directory_fd, follow_symlinks=False)
+        identity = lambda info: (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid,
+                                 info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        _require(identity(first) == identity(last) == identity(named) and len(data) == first.st_size,
+                 'baseline publication rebound')
+        return first, bytes(data)
+    finally:
+        os.close(fd)
+
+
 def _publish(directory_fd, payload, *, name='reddit-oauth-baseline.json'):
     """Publish or resume one durable baseline artifact without replacement."""
     _require(name in {'reddit-oauth-baseline.json', 'reddit-oauth-baseline-pin.candidate.json'}
              and type(payload) is bytes, 'unexpected baseline output')
     temporary = '.' + name + '.pending'
-    uid, gid = os.geteuid(), os.getegid()
     def exists(entry):
         try:
             os.stat(entry, dir_fd=directory_fd, follow_symlinks=False)
@@ -55,27 +80,7 @@ def _publish(directory_fd, payload, *, name='reddit-oauth-baseline.json'):
         except FileNotFoundError:
             return False
     def read_checked(entry, links):
-        fd = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
-        try:
-            first = os.fstat(fd)
-            _require(stat.S_ISREG(first.st_mode) and first.st_uid == uid and first.st_gid == gid
-                     and stat.S_IMODE(first.st_mode) == 0o600 and first.st_nlink == links
-                     and 0 <= first.st_size <= len(payload), 'baseline publication custody changed')
-            data = bytearray()
-            while len(data) <= len(payload):
-                chunk = os.read(fd, len(payload) + 1 - len(data))
-                if not chunk:
-                    break
-                data.extend(chunk)
-            last = os.fstat(fd)
-            named = os.stat(entry, dir_fd=directory_fd, follow_symlinks=False)
-            identity = lambda info: (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid,
-                                     info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-            _require(identity(first) == identity(last) == identity(named) and len(data) == first.st_size,
-                     'baseline publication rebound')
-            return first, bytes(data)
-        finally:
-            os.close(fd)
+        return _read_custodied_at(directory_fd, entry, len(payload), {links})
     if exists(name):
         if exists(temporary):
             pending_info, pending = read_checked(temporary, 2)
@@ -476,7 +481,7 @@ def install_baseline(r):
     census = _source(r, op, root / 'metadata-census.sql')
     query = r.c.public(partial.base.QUERY, limit=op.MAX_JSON)
     combined = metadata_census.compose_coherent_query(query, census)
-    partial.fresh(r, admission=True)
+    _, _, window, _ = partial.fresh(r, admission=True)
     r.lock()
     result = r.q_peer(combined)
     _require(r.q_owned(result), 'native Q peer ownership uncertain')
@@ -509,6 +514,18 @@ def install_baseline(r):
         _require(info.st_uid == info.st_gid == 0 and info.st_mode & 0o777 == 0o700,
                  'baseline directory custody changed')
         r.lock()
+        if os.path.lexists(op.STATE / 'reddit-oauth-baseline.json'):
+            _, prior_raw = _read_custodied_at(fd, 'reddit-oauth-baseline.json', op.MAX_JSON, {1, 2})
+            prior = _parse_baseline(prior_raw, op, metadata_census)
+            identity = {'version': 1, 'server_major': 18, 'database': native['identity']['database'],
+                        'database_oid': native['identity']['database_oid'],
+                        'system_identifier': native['identity']['system_identifier'], 'session_user': 'postgres'}
+            binding = {'oid': window['collector_oid'], 'valid_until': window['collector_valid_until'],
+                       'observed_epoch': window['now_epoch']}
+            metadata_census.verify_unmigrated_census(prior['census'], baseline,
+                expected_baseline_sha256=prior['census_sha256'], expected_identity=identity,
+                collector_binding=binding)
+            baseline, payload = prior['census'], prior_raw
         _publish(fd, payload)
     finally:
         os.close(fd)
