@@ -90,7 +90,6 @@ export class PrismaSourceCandidateMemoryRepository implements SourceCandidateMem
             providerKey: command.providerKey,
             expiresAt: { lte: command.rememberedAt },
             id: { in: expired.map((record) => record.id) },
-            expiresAt: { lte: command.rememberedAt },
           },
         }),
       );
