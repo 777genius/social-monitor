@@ -176,8 +176,39 @@ def test_no_cooldown_without_unambiguous_locked_run_evidence(
     assert reason is None
 
 
+def test_search_restricted_account_rests_for_a_day_not_two_minutes(tmp_path):
+    import sqlite3
+
+    repo, collector, leased, _ = pool(tmp_path, healthy=False, detail=RESTRICTED_DETAIL)
+    with pytest.raises(XCollectorAuthError):
+        collector.collect_daily_search(request())
+    with sqlite3.connect(repo.db_path) as db:
+        reason, until = db.execute(
+            "SELECT cooldown_reason, available_til FROM accounts WHERE username = ?", ("preferred",)
+        ).fetchone()
+    assert reason == "search_restricted"
+    assert until - datetime.now(UTC).timestamp() > 23 * 3600
+
+
+def test_plain_403_keeps_the_short_auth_cooldown(tmp_path):
+    import sqlite3
+
+    repo, collector, _, _ = pool(tmp_path, healthy=False, detail="forbidden")
+    with pytest.raises(XCollectorAuthError):
+        collector.collect_daily_search(request())
+    with sqlite3.connect(repo.db_path) as db:
+        reason = db.execute("SELECT cooldown_reason FROM accounts WHERE username = ?", ("preferred",)).fetchone()[0]
+    assert reason != "search_restricted"
+
+
+RESTRICTED_DETAIL = (
+    '{"errors":[{"message":"Your account is suspended and is not permitted to access '
+    'this feature.","code":64}]}'
+)
+
+
 def pool(tmp_path, *, healthy, cooling=False, ambiguous=False, record_run=True,
-         run_status="failed", extra_run=False, failing_count=1):
+         run_status="failed", extra_run=False, failing_count=1, detail=""):
     # Import lazily: the graph compiler verifies the SDK is not eagerly loaded.
     from Scweet.exceptions import AuthError
     from Scweet.repos import AccountsRepo, RunsRepo
@@ -216,7 +247,7 @@ def pool(tmp_path, *, healthy, cooling=False, ambiguous=False, record_run=True,
                         runs.create_run("second-synthetic-query", {})
                 events = [{
                     "kind": "api_request", "account_id": account["id"],
-                    "lease_id": account["lease_id"], "status_code": 403,
+                    "lease_id": account["lease_id"], "status_code": 403, "detail": detail,
                 }]
                 if ambiguous:
                     events.append({**events[0], "lease_id": "00000000-0000-4000-8000-000000000001"})

@@ -14,12 +14,14 @@ overrides:
   browserslist: 4.28.8
   deepmerge-ts: 8.0.2
   'engine.io-client>ws': 8.23.1
-  hono: 4.13.23
+  hono: 4.13.26
   fast-uri: 3.1.9
   form-data: 4.0.6
   ip-address: 10.7.4
   multer: 2.5.0
-  mysql2: 3.24.2
+  mysql2: 3.25.0
+  protobufjs: 7.6.6
+  'semver@6': 6.3.2
   socket.io-parser: 4.2.7
   '@jest/reporters>glob@^10': 14.0.7
   'jest-config>glob@^10': 14.0.7

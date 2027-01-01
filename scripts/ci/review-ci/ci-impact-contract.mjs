@@ -58,8 +58,8 @@ export function projectScopedBackendWorkflow(workflow) {
   }
 
   const shards = jobs.backend_unit_shards;
-  if (!shards || !Array.isArray(shards.steps) || shards.steps.length !== 10) {
-    fail("six-shard wrapper must contain a scope receipt and nine original steps");
+  if (!shards || !Array.isArray(shards.steps) || shards.steps.length !== 11) {
+    fail("six-shard wrapper must contain a scope receipt and ten full-tier steps");
   } else {
     const receipt = shards.steps[0];
     if (!exact(receipt, {
@@ -68,8 +68,16 @@ export function projectScopedBackendWorkflow(workflow) {
     })) fail("light shard must be a pure receipt; never count it as Jest");
     if (shards.needs !== "security_contracts" || shards.if !== READY)
       fail("protected six-shard jobs retain draft gate and trusted selector prerequisite");
-    for (const step of shards.steps.slice(1)) {
-      if (step.if !== FULL_STEP) fail("all original Jest/PG18/artifact steps must be full-only");
+    const isolation = shards.steps[6];
+    if (!exact(isolation, {
+      name: "Prove source isolation on native PostgreSQL 18",
+      if: FULL_STEP + " && matrix.shard == 1",
+      env: { SOURCE_INDEPENDENCE_PG_BIN: "/usr/lib/postgresql/18/bin" },
+      run: "python3 scripts/run-source-independence-postgres.py",
+    })) fail("source isolation must run exactly once on full-tier shard 1 using native PG18");
+    for (const [index, step] of shards.steps.entries()) {
+      if (index !== 0 && index !== 6 && step.if !== FULL_STEP)
+        fail("all original Jest/PG18/artifact steps must be full-only");
     }
     const p = projected.jobs.backend_unit_shards;
     delete p.needs;

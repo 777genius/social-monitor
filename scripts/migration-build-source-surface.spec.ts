@@ -93,7 +93,9 @@ const expectedScripts = [
   'scripts/lib/clean-real-day-source-config-reader.ts',
   'scripts/lib/clean-real-day-source-providers.ts',
   'scripts/lib/clean-real-day-target-discovery.ts',
+  'scripts/lib/lazy-collection-provider-registry.ts',
   'scripts/lib/collection-scan-execution.ts',
+  'scripts/lib/collection-fetch-deadline.ts',
   'scripts/lib/env-file.ts',
   'scripts/lib/github-trending-durable-snapshot-candidate-budget.ts',
   'scripts/lib/github-trending-durable-snapshot-reuse.ts',
@@ -270,6 +272,18 @@ describe('migration image production compilation', () => {
       `${dockerfile}\nFROM node:22 AS empty\n`,
     ))).toThrow();
   });
+
+  it('rejects an image missing the collection fetch deadline', () => {
+    const dockerfile = readFileSync(resolve(root, 'Dockerfile'), 'utf8');
+    const mutated = dockerfile.replace('scripts/lib/collection-fetch-deadline.ts ', '');
+    expect(mutated).not.toBe(dockerfile);
+    const copies = scriptCopies(mutated);
+    expect(() => expectScriptSurface(copies)).toThrow();
+    const { diagnostics } = compileCopiedScripts(copies);
+    expect(diagnostics.some((diagnostic) => diagnostic.code === 2307
+      && diagnostic.file && projectPath(diagnostic.file.fileName) === 'scripts/lib/clean-real-day-provider-acquisition.ts'
+      && ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n').includes('./collection-fetch-deadline'))).toBe(true);
+  }, 60_000);
 
   it('reports an unresolved real CLI dependency when a transitive library is not copied', () => {
     const dockerfile = readFileSync(resolve(root, 'Dockerfile'), 'utf8');

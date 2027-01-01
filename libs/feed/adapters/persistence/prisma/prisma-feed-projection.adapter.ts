@@ -89,6 +89,45 @@ export class PrismaFeedProjectionAdapter implements FeedProjectionPort {
                 status: "VISIBLE",
               },
             });
+            // Another binding may have committed a newer version while this
+            // scan was between source persistence and feed projection. Read in
+            // the same Serializable transaction so retries see its true owner.
+            const currentSource = await transaction.sourceItem?.findFirst({
+              where: {
+                tenantId: command.tenantId,
+                workspaceId: command.workspaceId,
+                providerKey: command.providerKey,
+                providerItemId: plan.snapshot.externalId,
+              },
+            });
+            if (currentSource !== undefined && currentSource !== null &&
+                currentSource.id === plan.snapshot.id && currentSource.sourceBindingId !== undefined &&
+                (currentSource.lastObservedAt ?? currentSource.observedAt) !== undefined &&
+                currentSource.sourceBindingId !== command.sourceBindingId &&
+                (currentSource.lastObservedAt ?? currentSource.observedAt)!.getTime() >= plan.snapshot.ingestedAt.getTime()) {
+              // Source identity is workspace-wide, but feed identity is per
+              // interest. A newer observation in another interest must not
+              // prevent this interest from projecting its own feed item.
+              const owner = await transaction.sourceBinding?.findFirst({ where: {
+                id: currentSource.sourceBindingId, tenantId: command.tenantId,
+                workspaceId: command.workspaceId,
+              } });
+              if (owner === undefined || owner === null) {
+                throw new Error("Newer source observation owner is unavailable");
+              }
+              if (owner.interestId === command.interestId) {
+                // A row owned by that binding may be from an older scan. We
+                // cannot prove which source revision it contains, so do not
+                // advance this scan's cursor on the strength of its owner.
+                throw new Error("Newer source observation has not been verified in feed projection");
+              }
+              // Another interest owns the shared source row. If this interest
+              // already projects a third binding, its relative version is
+              // unknown; retry rather than overwrite that feed projection.
+              if (existingFeedItem !== null && existingFeedItem.sourceBindingId !== command.sourceBindingId) {
+                throw new Error("Feed projection owner is ambiguous across interests");
+              }
+            }
             const engagementSnapshot =
               (await transaction.sourceItemEngagementSnapshot?.findUnique({
                 where: {

@@ -103,6 +103,7 @@ export class RssSourceProvider implements SourceProviderPort {
     plan: SourceProviderScanPlan,
     context: SourceProviderScanContext,
   ): Promise<SourceProviderScanResult> {
+    context.signal?.throwIfAborted();
     const validation = this.validateBinding(plan.query);
 
     if (!validation.ok) {
@@ -130,14 +131,16 @@ export class RssSourceProvider implements SourceProviderPort {
         feed = await this.client.readFeed(
           feedUrl,
           plan.maxItems,
-          { ...decodeCursor(plan.cursor), maxItemAgeHours, ...(targetWindow === undefined ? {} : { targetPublishedWindow: targetWindow }) },
+          { ...decodeCursor(plan.cursor), maxItemAgeHours, signal: context.signal, ...(targetWindow === undefined ? {} : { targetPublishedWindow: targetWindow }) },
         );
       } catch (error) {
+        context.signal?.throwIfAborted();
         if (targetWindow === undefined || !(error instanceof RssEntityEvidenceError)) throw error;
         return { items: [], nextCursor: plan.cursor, collection: { complete: false, backfillPending: false },
           rssFeedDiagnostics: captureRssFeedDiagnostics(() => rssFeedDiagnostics({ feeds: [], failedFeeds: 1, entityWarnings: 1 })),
           warnings: ["RSS XML entity references could not be safely resolved; historical acquisition is incomplete."] };
       }
+      context.signal?.throwIfAborted();
       const filteredItems = filterItemsForWindow(
         feed.items,
         maxItemAgeHours,
@@ -183,10 +186,11 @@ export class RssSourceProvider implements SourceProviderPort {
           this.client,
           feedUrl,
           perFeedLimit,
-          { ...feedCursor.get(feedUrl), maxItemAgeHours, ...(targetWindow === undefined ? {} : { targetPublishedWindow: targetWindow }) },
+          { ...feedCursor.get(feedUrl), maxItemAgeHours, signal: context.signal, ...(targetWindow === undefined ? {} : { targetPublishedWindow: targetWindow }) },
         ),
       ),
     );
+    context.signal?.throwIfAborted();
     const feeds = feedResults.flatMap((result) =>
       result.ok ? [result.read] : [],
     );
@@ -302,13 +306,10 @@ const readFeedSafely = async (
   options: RssReadFeedOptions | undefined,
 ): Promise<RssFeedReadResult> => {
   try {
-    return {
-      ok: true,
-      read: {
-        feedUrl,
-        feed: await client.readFeed(feedUrl, limit, options),
-      },
-    };
+    options?.signal?.throwIfAborted();
+    const feed = await client.readFeed(feedUrl, limit, options);
+    options?.signal?.throwIfAborted();
+    return { ok: true, read: { feedUrl, feed } };
   } catch (error) {
     return {
       ok: false,

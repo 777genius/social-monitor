@@ -9,6 +9,31 @@ describe('historical deadline composition', () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => jest.useRealTimers());
 
+  it('requests draining for a complete current-day search', async () => {
+    const controller = new AbortController();
+    let release!: () => void;
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => { markStarted = resolve; });
+    const searchStories = jest.fn((...args: Parameters<HackerNewsClientPort['searchStories']>) => {
+      expect(args[0]).toBe('fixture');
+      return new Promise<never[]>((resolve) => { release = () => resolve([]); markStarted(); });
+    });
+    const client: HackerNewsClientPort = { searchStories, searchComments: async () => [],
+      getStory: async () => null, listStoryComments: async () => [], listStories: async () => [] };
+    const now = new Date('2026-12-30T12:00:00.000Z');
+    const provider = new HackerNewsSourceProvider(client, { now: () => now });
+    const context = { tenantId: tenantId('tenant-1'), workspaceId: workspaceId('workspace-1'),
+      sourceBindingId: 'binding-1', scanJobId: 'scan-1', correlationId: 'corr-1', signal: controller.signal,
+      config: { targetPublishedWindow: { startInclusive: '2026-12-30T00:00:00.000Z', endExclusive: '2026-12-31T00:00:00.000Z' } } };
+    const query = { mode: 'search' as const, query: 'fixture' };
+    const pending = provider.scan(provider.planScan(query, context), context);
+    await started;
+    expect(searchStories.mock.calls[0]?.[2]).toMatchObject({ requireComplete: true, drainOnAbort: true });
+    controller.abort();
+    release();
+    await expect(pending).rejects.toThrow();
+  });
+
 
   it('rejects when cancellation wins between promise resolution and continuation', async () => {
     const controller = new AbortController();

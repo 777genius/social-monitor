@@ -43,6 +43,7 @@ export async function collectHackerNewsScanPasses(client: HackerNewsClientPort, 
   readonly fallbackMaxCommentsPerPost: number | undefined;
   readonly fallbackCommentDepth: number;
   readonly targetWindow: { readonly startInclusive: Date; readonly endExclusive: Date } | undefined;
+  readonly signal?: AbortSignal;
 }): Promise<SourceProviderScanResult> {
   const perPassFallbackLimit = Math.max(
     1,
@@ -65,17 +66,22 @@ export async function collectHackerNewsScanPasses(client: HackerNewsClientPort, 
     params.targetWindow.startInclusive.getTime() <= scanTime &&
     scanTime < params.targetWindow.endExclusive.getTime();
   const historicalWindow = params.targetWindow !== undefined && !openWindow;
-  const deadlineScope = historicalWindow ? createHistoricalDeadline(params.searchOptions?.deadline) : undefined;
+  const parentDeadline = params.searchOptions?.deadline === undefined ? params.signal :
+    params.signal === undefined ? params.searchOptions.deadline : AbortSignal.any([params.searchOptions.deadline, params.signal]);
+  const deadlineScope = historicalWindow ? createHistoricalDeadline(parentDeadline) : undefined;
+  const drainOnAbort = !historicalWindow && params.signal !== undefined;
   // A live day uses bounded normal search and listings. Complete historical
   // searches share one deadline for the entire scan.
-  const searchOptions = openWindow ? { ...params.searchOptions, requireComplete: false, onIncomplete } :
-    !historicalWindow ? params.searchOptions : {
+  const liveOptions = parentDeadline === undefined ? params.searchOptions : { ...params.searchOptions, deadline: parentDeadline };
+  const searchOptions = openWindow ? { ...liveOptions, requireComplete: false, onIncomplete } :
+    !historicalWindow ? liveOptions : {
       ...params.searchOptions,
       deadline: deadlineScope!.signal,
     };
 
   try {
     for (const pass of params.passes) {
+      params.signal?.throwIfAborted();
       if (searchOptions?.deadline?.aborted) {
         throw new Error('Hacker News historical scan incomplete: duration budget exhausted');
       }
@@ -91,25 +97,26 @@ export async function collectHackerNewsScanPasses(client: HackerNewsClientPort, 
             historicalListingSearchQuery(pass, params.plan.query.query),
             limit,
             searchOptions,
-          ), searchOptions?.deadline);
+          ), searchOptions?.deadline, drainOnAbort);
         } else if (pass.mode === "listing") {
           stories = await runBeforeDeadline(() => client.listStories(
             pass.listing, limit, openWindow ? onIncomplete : undefined, searchOptions?.deadline,
-          ), searchOptions?.deadline);
+          ), searchOptions?.deadline, drainOnAbort);
         } else if (pass.target === "comment") {
           stories = await runBeforeDeadline(() => client.searchComments(
             pass.query,
             limit,
             searchOptions,
-          ), searchOptions?.deadline);
+          ), searchOptions?.deadline, drainOnAbort);
         } else {
           stories = await runBeforeDeadline(() => client.searchStories(
             pass.query,
             limit,
             searchOptions,
-          ), searchOptions?.deadline);
+          ), searchOptions?.deadline, drainOnAbort);
         }
       } catch (error) {
+        params.signal?.throwIfAborted();
         firstFailure ??= error;
         failedPasses += 1;
         warnings.push(formatHackerNewsScanPassWarning(pass, error));
@@ -136,7 +143,8 @@ export async function collectHackerNewsScanPasses(client: HackerNewsClientPort, 
           searchQuery,
           targetWindow: params.targetWindow,
           deadline: searchOptions?.deadline,
-        }), searchOptions?.deadline);
+          drainOnAbort,
+        }), searchOptions?.deadline, drainOnAbort);
 
         for (const item of normalized.items) {
           if (!itemsByExternalId.has(item.externalId)) {
@@ -173,7 +181,8 @@ export async function collectHackerNewsScanPasses(client: HackerNewsClientPort, 
         commentDepth: expansion?.commentDepth ?? params.fallbackCommentDepth,
         targetWindow: params.targetWindow,
         deadline: searchOptions?.deadline,
-      }), searchOptions?.deadline);
+        drainOnAbort,
+      }), searchOptions?.deadline, drainOnAbort);
 
       for (const item of normalized.items) {
         if (!itemsByExternalId.has(item.externalId)) {
@@ -191,6 +200,7 @@ export async function collectHackerNewsScanPasses(client: HackerNewsClientPort, 
       warnings.push(...hackerNewsWarnings(filteredStories));
     }
 
+    params.signal?.throwIfAborted();
     if (searchOptions?.deadline?.aborted) {
       throw new Error('Hacker News historical scan incomplete: duration budget exhausted');
     }

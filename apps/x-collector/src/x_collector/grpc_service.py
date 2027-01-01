@@ -16,6 +16,7 @@ from .domain import (
     SearchProduct,
     XCollectedPost,
     XCollectorAuthError,
+    XCollectorCancelledError,
     XCollectorError,
     XCollectorInvalidRequestError,
     XCollectorRateLimitError,
@@ -30,6 +31,7 @@ from .health import XCollectorHealthMonitor
 from .ports import DailySearchCollectorPort
 from .post_lookup import validate_post_lookup
 from .rpc_drain import RpcDrain
+from .request_cancellation import request_activity, throw_if_cancelled
 
 
 LOGGER = logging.getLogger(__name__)
@@ -74,16 +76,21 @@ class XCollectorGrpcService(x_collector_pb2_grpc.XCollectorServiceServicer):
         context: grpc.ServicerContext,
     ) -> x_collector_pb2.CollectDailySearchResponse:
         with self._drain.call(context):
-            return self._collect_daily_search(request, context)
+            is_active = getattr(context, "is_active", None)
+            with request_activity(is_active if callable(is_active) else lambda: True):
+                return self._collect_daily_search(request, context)
 
     def _collect_daily_search(self, request, context):
         require_service_token(context, self._service_token)
 
         stage = "request_decode"
         try:
+            throw_if_cancelled()
             daily_request = request_from_proto(request)
+            throw_if_cancelled()
             stage = "collector_call"
             result = self._collector.collect_daily_search(daily_request)
+            throw_if_cancelled()
             stage = "response_encode"
             return response_to_proto(
                 result_with_health_warnings(result, self._health_monitor),
@@ -346,6 +353,9 @@ def abort_collector_error(
     context: grpc.ServicerContext,
     exc: XCollectorError,
 ) -> Any:
+    if isinstance(exc, XCollectorCancelledError):
+        context.abort(grpc.StatusCode.CANCELLED, "X collection cancelled")
+
     if isinstance(exc, XCollectorInvalidRequestError):
         context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
 

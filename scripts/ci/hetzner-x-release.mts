@@ -17,12 +17,15 @@ export function request(event: unknown, env: NodeJS.ProcessEnv): XRequest {
     && env.GITHUB_REPOSITORY === A.REPOSITORY && env.GITHUB_REF === 'refs/heads/main', 'x-manual-owner');
   const envelope = A.object(event);
   A.requireValue(A.object(envelope.repository).full_name === A.REPOSITORY, 'x-repository');
-  const value = A.exact(envelope.inputs, ['source_sha', 'ci_run_id', 'action', 'username']);
+  const inputs = A.object(envelope.inputs);
+  const keys = ['source_sha', 'ci_run_id', 'action'];
+  const value = A.exact(inputs, Object.hasOwn(inputs, 'username') ? [...keys, 'username'] : keys);
   A.requireValue(Object.values(value).every(item => typeof item === 'string' && !/\s/u.test(item)), 'x-input-whitespace');
   const sha = A.text(value.source_sha, A.SHA, 'x-sha'), run = A.text(value.ci_run_id, A.RUN, 'x-run');
   A.requireValue(value.action === 'activate' || value.action === 'verify' || value.action === 'rollback'
     || value.action === 'session-refresh' || value.action === 'recover', 'x-action');
-  const username = A.text(value.username, value.action === 'session-refresh' ? /^[A-Za-z0-9_]{1,15}$/u : /^$/u, 'x-username');
+  const username = A.text(Object.hasOwn(value, 'username') ? value.username : '',
+    value.action === 'session-refresh' ? /^[A-Za-z0-9_]{1,15}$/u : /^$/u, 'x-username');
   return { sha, run, action: value.action, username };
 }
 
