@@ -121,5 +121,5 @@ jobs:
           Path('source/scripts/lib/reddit-cli-image.fixture.spec.ts').write_text(prefix+suffix)
           PYGEN
           cd source
-          sudo env "PATH=$PATH" "REDDIT_OAUTH_V2_ISOLATED_DATABASE_URL=$REDDIT_OAUTH_V2_ISOLATED_DATABASE_URL" \
+          sudo env "PATH=$PATH" "NODE_OPTIONS=--experimental-vm-modules" "REDDIT_OAUTH_V2_ISOLATED_DATABASE_URL=$REDDIT_OAUTH_V2_ISOLATED_DATABASE_URL" \
             node node_modules/jest/bin/jest.js --runInBand --runTestsByPath scripts/lib/reddit-cli-image.fixture.spec.ts
