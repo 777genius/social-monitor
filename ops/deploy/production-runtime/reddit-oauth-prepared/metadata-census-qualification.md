@@ -49,3 +49,11 @@ the bound observation time. The caller must obtain those values from the
 existing authenticated closed-window proof and retain the existing pre-LOGIN
 expiry CAS. Omitting that binding continues to reject any such change. The
 binding is not authenticated by this standalone evidence module.
+
+An independent local Linux PG18 inventory observation used the disposable
+`postgres:18-alpine` image `sha256:d4e55489302f9c75af116f3b3147f613e712f07e5eb8dabec82d9147dd0a00e5`
+without network. After the exact candidate migration, the receipt inventory
+hash was `9a470c93e6c10636cbc9ccc6dc9e64a56b8a3e36415033ed5da0d84ca6da563d`,
+matching the macOS PG18 pin. Docker Desktop stopped after the readback; this is
+one inventory observation, not a Linux CI run or a native admission, q_peer,
+writer-lifecycle or recovery proof. The test container remains pending cleanup.
