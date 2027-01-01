@@ -70,7 +70,6 @@ export type PrismaSourceCandidateMemoryClient = {
         readonly providerKey: string;
         readonly expiresAt: { readonly lte: Date };
         readonly id: { readonly in: readonly string[] };
-        readonly expiresAt: { readonly lte: Date };
       };
     }): Promise<{ readonly count: number }>;
     findMany(args: {
