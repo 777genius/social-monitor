@@ -37,9 +37,10 @@ DO $$ BEGIN
 END $$;
 CREATE ROLE social_monitor_public_schema_owner NOLOGIN NOSUPERUSER NOCREATEROLE NOBYPASSRLS;
 CREATE ROLE social_monitor_collection_v2 NOLOGIN NOINHERIT NOSUPERUSER NOCREATEROLE NOBYPASSRLS VALID UNTIL '2000-01-01';
-CREATE TABLE public.source_items (id uuid,tenant_id uuid,workspace_id uuid,source_binding_id uuid,provider_key text,provider_item_id text,published_at timestamptz);
+CREATE TABLE public.source_items (id uuid,tenant_id uuid NOT NULL,workspace_id uuid NOT NULL,source_binding_id uuid,provider_key text NOT NULL,provider_item_id text NOT NULL,published_at timestamptz);
+CREATE UNIQUE INDEX fixture_source_item_scope ON public.source_items(tenant_id,workspace_id,provider_key,provider_item_id);
 CREATE TABLE public.feed_items (id uuid,tenant_id uuid,workspace_id uuid,interest_id uuid,source_binding_id uuid,provider_key text,source_item_id uuid,published_at timestamptz,status text);
-CREATE TABLE public.feed_signal_baseline_samples (id uuid,tenant_id uuid NOT NULL,workspace_id uuid NOT NULL,interest_id uuid,provider_key text,feed_item_id uuid NOT NULL, UNIQUE(tenant_id,workspace_id,feed_item_id));
+CREATE TABLE public.feed_signal_baseline_samples (id uuid,tenant_id uuid NOT NULL,workspace_id uuid NOT NULL,interest_id uuid,provider_key text,feed_item_id uuid NOT NULL, CONSTRAINT fixture_baseline_scope UNIQUE(tenant_id,workspace_id,feed_item_id));
 INSERT INTO public.source_items VALUES('10000000-0000-7000-8000-000000000001','00000000-0000-7000-8000-000000006101',
  '00000000-0000-7000-8000-000000006102','00000000-0000-7000-8000-000000006113','reddit','reddit:t3_test01','2026-12-19T12:00:00Z');
 INSERT INTO public.feed_items VALUES('10000000-0000-7000-8000-000000000002','00000000-0000-7000-8000-000000006101',
@@ -96,6 +97,9 @@ tests = [
     'ALTER FUNCTION social_monitor_oauth_receipt.verify_completion(text,text,text,text,text) SECURITY DEFINER;',
     "CREATE OR REPLACE FUNCTION social_monitor_oauth_receipt.verify_completion(p_attempt text,p_manifest text,p_partition text,p_plan text,p_seal text) RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog SET timezone='UTC' AS 'SELECT true';",
     'CREATE ROLE fixture_outer NOLOGIN; CREATE ROLE fixture_nested NOLOGIN; GRANT social_monitor_oauth_receipt_owner TO fixture_outer; GRANT fixture_outer TO fixture_nested;',
+    'DROP INDEX public.fixture_source_item_scope;',
+    "DROP INDEX public.fixture_source_item_scope; CREATE UNIQUE INDEX fixture_source_item_scope ON public.source_items(tenant_id,workspace_id,provider_key,provider_item_id) WHERE provider_key='reddit';",
+    'DROP INDEX public.fixture_source_item_scope; CREATE UNIQUE INDEX fixture_source_item_scope ON public.source_items(tenant_id,workspace_id,provider_key,provider_item_id text_pattern_ops);',
     'ALTER TABLE source_items DISABLE TRIGGER social_monitor_current_source_rows;',
     'ALTER TABLE feed_signal_baseline_samples DISABLE TRIGGER social_monitor_oauth_effect;',
     'GRANT TRIGGER ON feed_signal_baseline_samples TO social_monitor_collection_v2;',
@@ -107,7 +111,7 @@ for mutation in tests:
     check('refused')
     print('ROLLBACK;')
 check('verified')
-print("SELECT 'FULL_GUARD_PIN=PASS' AS result;\nSELECT 'NEGATIVE_CASES=12_PASS' AS result;")
+print("SELECT 'FULL_GUARD_PIN=PASS' AS result;\nSELECT 'NEGATIVE_CASES=15_PASS' AS result;")
 # Exercise the actual host transaction formatter with a synthetic already-present
 # candidate; no user data, host custody or native process is involved.
 attempt = '20261227T010204Z-11111111-1111-1111-1111-111111111111'
@@ -128,6 +132,8 @@ values = {'ids':'["t3_test01"]','attempt':attempt,'key':key,'plan':plan,'manifes
           'tenant':'00000000-0000-7000-8000-000000006101','workspace':'00000000-0000-7000-8000-000000006102',
           'interest':'00000000-0000-7000-8000-000000006105','binding':'00000000-0000-7000-8000-000000006113'}
 proof = re.sub(r'\$(ids|attempt|key|plan|manifest|day|tenant|workspace|interest|binding)\b', lambda m: values[m.group(1)], proof)
+print('BEGIN; ALTER TABLE public.feed_signal_baseline_samples DROP CONSTRAINT fixture_baseline_scope;')
+print("DO $proof$ BEGIN IF (" + proof + ") IS DISTINCT FROM 'unknown' THEN RAISE EXCEPTION 'missing baseline unique index accepted'; END IF; END $proof$; ROLLBACK;")
 atomic = subprocess.run(['bash','-c','source "$1"; reddit_oauth_atomic_seal_sql "$2" "$3" "$4" "$5" "$6" "$7"',
                          'fixture',str(formatter),query,proof,attempt,key,plan,manifest],check=True,capture_output=True,text=True).stdout
 last = "SELECT seal_sha256 AS seal FROM social_monitor_oauth_receipt.completions WHERE attempt_id='" + attempt + "' AND kind='WRITES';"
@@ -162,7 +168,7 @@ print(r"\o /tmp/fixture-seal.sql")
 print('SELECT ' + expression + ';')
 print(r"\o")
 print(r'''\! psql -X -v ON_ERROR_STOP=1 -At -d test_reddit_oauth_catalog -c "$(cat /tmp/fixture-seal.sql)" > /tmp/fixture-seal.out''')
-print(r"SELECT pg_read_file('/tmp/fixture-seal.out') = E'BEGIN\nSET\nSET\nSET\nLOCK TABLE\nLOCK TABLE\nDO\nDO\nCOMMIT\n' || :'fixture_seal' || E'\n' AS stdout_ok \gset")
+print(r"SELECT pg_read_file('/tmp/fixture-seal.out') = E'BEGIN\nSET\nSET\nSET\nLOCK TABLE\nLOCK TABLE\nLOCK TABLE\nDO\nDO\nCOMMIT\n' || :'fixture_seal' || E'\n' AS stdout_ok \gset")
 print(r"""\if :stdout_ok
 SELECT 'PSQL_SEAL_STDOUT=PASS';
 \else
@@ -176,7 +182,7 @@ print(r"\o /tmp/fixture-verify.sql")
 print('SELECT ' + verify_expression + ';')
 print(r"\o")
 print(r'''\! psql -X -v ON_ERROR_STOP=1 -At -d test_reddit_oauth_catalog -c "$(cat /tmp/fixture-verify.sql)" > /tmp/fixture-verify.out''')
-print(r"SELECT pg_read_file('/tmp/fixture-verify.out') = E'BEGIN\nSET\nSET\nSET\nLOCK TABLE\nLOCK TABLE\nDO\nDO\nCOMMIT\nverified\n' AS stdout_ok \gset")
+print(r"SELECT pg_read_file('/tmp/fixture-verify.out') = E'BEGIN\nSET\nSET\nSET\nLOCK TABLE\nLOCK TABLE\nLOCK TABLE\nDO\nDO\nCOMMIT\nverified\n' AS stdout_ok \gset")
 print(r"""\if :stdout_ok
 SELECT 'PSQL_VERIFY_STDOUT=PASS';
 \else

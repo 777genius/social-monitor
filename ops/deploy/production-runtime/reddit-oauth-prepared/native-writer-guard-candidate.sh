@@ -57,6 +57,21 @@ WITH guard AS (
    FROM pg_namespace n JOIN pg_roles o ON o.oid=n.nspowner WHERE n.nspname='social_monitor_oauth_receipt') AS schema_sha
 ), checks AS (
  SELECT (SELECT count(*)=1 FROM guard) AND (SELECT count(*)=2 FROM tables)
+ AND (SELECT count(*)=1 FROM pg_index i JOIN pg_class t ON t.oid=i.indrelid
+   JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_class ix ON ix.oid=i.indexrelid
+   JOIN pg_am am ON am.oid=ix.relam
+   WHERE n.nspname='public' AND t.relname='source_items' AND am.amname='btree'
+     AND i.indisunique AND i.indisvalid AND i.indisready AND i.indislive AND i.indimmediate
+     AND i.indnkeyatts=4 AND i.indnatts=4 AND i.indpred IS NULL AND i.indexprs IS NULL
+     AND i.indkey[0]=(SELECT attnum FROM pg_attribute WHERE attrelid=t.oid AND attname='tenant_id' AND attnotnull)
+     AND i.indkey[1]=(SELECT attnum FROM pg_attribute WHERE attrelid=t.oid AND attname='workspace_id' AND attnotnull)
+     AND i.indkey[2]=(SELECT attnum FROM pg_attribute WHERE attrelid=t.oid AND attname='provider_key' AND attnotnull)
+     AND i.indkey[3]=(SELECT attnum FROM pg_attribute WHERE attrelid=t.oid AND attname='provider_item_id' AND attnotnull)
+     AND (SELECT count(*)=4 FROM generate_series(0,3) pos
+       JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=i.indkey[pos]
+       JOIN pg_opclass oc ON oc.oid=i.indclass[pos]
+       WHERE i.indcollation[pos]=a.attcollation AND oc.opcmethod=am.oid
+         AND oc.opcintype=a.atttypid AND oc.opcdefault))
  AND (SELECT count(*)=4 FROM pg_trigger t JOIN tables c ON c.oid=t.tgrelid WHERE NOT t.tgisinternal
    AND t.tgfoid=(SELECT oid FROM guard) AND t.tgenabled='A' AND encode(t.tgargs,'hex')='34363338383300'
    AND ((t.tgname='social_monitor_current_source_rows' AND t.tgtype=31)

@@ -4,7 +4,7 @@
 # Accept only the exact command sequence; any extra row or warning fails closed.
 reddit_oauth_parse_transaction_output() {
   [[ $# == 2 ]] || return 1
-  local prefix=$'BEGIN\nSET\nSET\nSET\nLOCK TABLE\nLOCK TABLE\nDO\nDO\nCOMMIT\n' result
+  local prefix=$'BEGIN\nSET\nSET\nSET\nLOCK TABLE\nLOCK TABLE\nLOCK TABLE\nDO\nDO\nCOMMIT\n' result
   [[ $1 == "$prefix"* ]] || return 1
   result=${1#"$prefix"}
   case "$2" in
@@ -80,11 +80,17 @@ reddit_oauth_receipt_verify() {
         WHERE f.attempt_id=a.attempt_id AND f.kind='feed' AND NOT EXISTS
           (SELECT 1 FROM social_monitor_oauth_receipt.effects b WHERE b.attempt_id=f.attempt_id AND b.kind='baseline' AND b.parent_id=f.item_id))
       AND (SELECT count(*)=1 FROM pg_index i JOIN pg_class t ON t.oid=i.indrelid JOIN pg_namespace n ON n.oid=t.relnamespace
-        WHERE n.nspname='public' AND t.relname='feed_signal_baseline_samples' AND i.indisunique AND i.indisvalid AND i.indisready
-        AND i.indimmediate AND i.indnkeyatts=3 AND i.indnatts=3 AND i.indpred IS NULL AND i.indexprs IS NULL
+        JOIN pg_class ix ON ix.oid=i.indexrelid JOIN pg_am am ON am.oid=ix.relam
+        WHERE n.nspname='public' AND t.relname='feed_signal_baseline_samples' AND am.amname='btree'
+        AND i.indisunique AND i.indisvalid AND i.indisready AND i.indislive AND i.indimmediate
+        AND i.indnkeyatts=3 AND i.indnatts=3 AND i.indpred IS NULL AND i.indexprs IS NULL
         AND i.indkey[0]=(SELECT attnum FROM pg_attribute WHERE attrelid=t.oid AND attname='tenant_id' AND attnotnull)
         AND i.indkey[1]=(SELECT attnum FROM pg_attribute WHERE attrelid=t.oid AND attname='workspace_id' AND attnotnull)
-        AND i.indkey[2]=(SELECT attnum FROM pg_attribute WHERE attrelid=t.oid AND attname='feed_item_id' AND attnotnull))
+        AND i.indkey[2]=(SELECT attnum FROM pg_attribute WHERE attrelid=t.oid AND attname='feed_item_id' AND attnotnull)
+        AND (SELECT count(*)=3 FROM generate_series(0,2) pos JOIN pg_attribute att
+          ON att.attrelid=t.oid AND att.attnum=i.indkey[pos] JOIN pg_opclass oc ON oc.oid=i.indclass[pos]
+          WHERE i.indcollation[pos]=att.attcollation AND oc.opcmethod=am.oid
+            AND oc.opcintype=att.atttypid AND oc.opcdefault))
       AND c.inserted=(SELECT count(*) FROM social_monitor_oauth_receipt.effects e WHERE e.attempt_id=a.attempt_id AND e.kind='source')
       AND c.projected=(SELECT count(*) FROM social_monitor_oauth_receipt.effects e WHERE e.attempt_id=a.attempt_id AND e.kind='feed')
       AND c.baseline=(SELECT count(*) FROM social_monitor_oauth_receipt.effects e WHERE e.attempt_id=a.attempt_id AND e.kind='baseline')
@@ -137,9 +143,10 @@ LOCK TABLE pg_catalog.pg_authid,pg_catalog.pg_auth_members,pg_catalog.pg_proc,pg
   pg_catalog.pg_inherits,pg_catalog.pg_parameter_acl,pg_catalog.pg_index,pg_catalog.pg_database,
   pg_catalog.pg_collation,pg_catalog.pg_operator,pg_catalog.pg_opclass,pg_catalog.pg_am,
   pg_catalog.pg_amproc,pg_catalog.pg_cast IN SHARE MODE;
+LOCK TABLE public.source_bindings,public.source_catalog_entries IN SHARE MODE;
 LOCK TABLE social_monitor_oauth_receipt.admissions,social_monitor_oauth_receipt.active_writer,
   social_monitor_oauth_receipt.effects,social_monitor_oauth_receipt.commits,
-  social_monitor_oauth_receipt.completions IN ROW EXCLUSIVE MODE;
+  social_monitor_oauth_receipt.completions IN SHARE ROW EXCLUSIVE MODE;
 DO \$rows\$ BEGIN
 PERFORM s.id FROM public.source_items s JOIN social_monitor_oauth_receipt.admissions a
   ON a.attempt_id='$attempt' AND a.partition_key='$key' AND a.plan_sha256='$plan' AND a.manifest_sha256='$manifest'

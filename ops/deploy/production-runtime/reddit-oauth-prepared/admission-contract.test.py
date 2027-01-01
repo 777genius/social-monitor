@@ -60,6 +60,19 @@ class AdmissionContract(unittest.TestCase):
             result=subprocess.run(['bash','-c','source "$1"; '+function,'fixture',str(ROOT/'receipt-verify.sh')],capture_output=True,timeout=5)
             self.assertNotEqual(result.returncode,0)
 
+    def test_transaction_output_requires_exact_guarded_command_sequence(self):
+        prefix='BEGIN\nSET\nSET\nSET\nLOCK TABLE\nLOCK TABLE\nLOCK TABLE\nDO\nDO\nCOMMIT\n'
+        def parse(value,kind):
+            return subprocess.run(['bash','-c','source "$1"; reddit_oauth_parse_transaction_output "$2" "$3"',
+                                   'fixture',str(ROOT/'receipt-verify.sh'),value,kind],capture_output=True,text=True)
+        self.assertEqual(parse(prefix+'a'*64,'seal').stdout,'a'*64+'\n')
+        self.assertEqual(parse(prefix+'verified','verify').stdout,'verified\n')
+        for output,kind in ((prefix+'a'*63,'seal'),(prefix+'verified\nextra','verify'),
+                            (prefix.replace('LOCK TABLE\n','',1)+'verified','verify'),
+                            (prefix+'verified','unknown')):
+            with self.subTest(kind=kind,output=output):
+                self.assertNotEqual(parse(output,kind).returncode,0)
+
     def test_preproof_watchdog_remains_armed_and_quiet(self):
         attempt='20261227T010203Z-11111111-1111-1111-1111-111111111111'
         with tempfile.TemporaryDirectory() as tmp:

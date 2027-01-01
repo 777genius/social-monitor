@@ -46,7 +46,7 @@ class ReceiptGuardPostgresTest(unittest.TestCase):
                               capture_output=True,check=check,timeout=timeout)
 
     def test_guard_negative_cases_and_seal_verify_sql(self):
-        self.assertTrue({'FULL_GUARD_PIN=PASS','NEGATIVE_CASES=12_PASS','ATOMIC_SEAL=PASS',
+        self.assertTrue({'FULL_GUARD_PIN=PASS','NEGATIVE_CASES=15_PASS','ATOMIC_SEAL=PASS',
                          'PSQL_SEAL_STDOUT=PASS','PSQL_VERIFY_STDOUT=PASS'} <= self.results)
 
     def test_actual_locks_allow_unrelated_writer_but_block_selected_row_and_role_ddl(self):
@@ -65,11 +65,23 @@ class ReceiptGuardPostgresTest(unittest.TestCase):
             self.assertTrue(ready,'guard lock acquisition timed out')
             self.assertEqual(holder.stdout.readline().strip(),'TEST_LOCK_HELD')
             self.psql("SET lock_timeout='250ms'; SET SESSION AUTHORIZATION social_monitor_collection_v2; "
-                      "INSERT INTO public.source_items(id,provider_key) "
-                      "VALUES('20000000-0000-7000-8000-000000000001','fixture');")
+                      "INSERT INTO public.source_items(id,tenant_id,workspace_id,provider_key,provider_item_id) "
+                      "VALUES('20000000-0000-7000-8000-000000000001','00000000-0000-7000-8000-000000006201',"
+                      "'00000000-0000-7000-8000-000000006202','fixture','fixture:item');")
+            duplicate=self.psql("SET lock_timeout='250ms'; SET SESSION AUTHORIZATION social_monitor_collection_v2; "
+                "INSERT INTO public.source_items(id,tenant_id,workspace_id,source_binding_id,provider_key,provider_item_id,published_at) "
+                "VALUES('20000000-0000-7000-8000-000000000002','00000000-0000-7000-8000-000000006101',"
+                "'00000000-0000-7000-8000-000000006102','00000000-0000-7000-8000-000000006113',"
+                "'reddit','reddit:t3_test01','2026-12-19T12:00:00Z');",check=False)
+            self.assertNotEqual(duplicate.returncode,0)
+            self.assertTrue('duplicate key' in duplicate.stderr or 'lock timeout' in duplicate.stderr)
             for statement in ("SELECT id FROM public.source_items WHERE id="
                               "'10000000-0000-7000-8000-000000000001' FOR UPDATE",
-                              'CREATE ROLE fixture_blocked_role'):
+                              'CREATE ROLE fixture_blocked_role',
+                              "INSERT INTO public.source_bindings VALUES('00000000-0000-7000-8000-000000006199',"
+                              "'00000000-0000-7000-8000-000000006101','00000000-0000-7000-8000-000000006102',"
+                              "'00000000-0000-7000-8000-000000006105','00000000-0000-7000-8000-000000006100','ENABLED',NULL)",
+                              'UPDATE social_monitor_oauth_receipt.active_writer SET attempt_id=NULL'):
                 with self.subTest(statement=statement):
                     blocked=self.psql("SET lock_timeout='250ms'; "+statement+';',check=False)
                     self.assertNotEqual(blocked.returncode,0)
