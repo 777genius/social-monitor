@@ -64,5 +64,6 @@ export async function proveImageCli(pool:Pool, writerUrl:string, closeWriter:()=
     const seal=(await pool.query('SELECT social_monitor_oauth_receipt.seal_completion($1,$2,$3,$4) AS seal',[attempt,manifestSha,partition.key,plan.planSha256])).rows[0].seal;
     expect((await pool.query('SELECT social_monitor_oauth_receipt.verify_completion($1,$2,$3,$4,$5) AS ok',[attempt,manifestSha,partition.key,plan.planSha256,seal])).rows[0].ok).toBe(true);
     console.log('PASS exact image prepared CLI synthetic PG18 receipt and visible feed');
+    return {attempt,key:partition.key,plan:plan.planSha256,manifest:manifestSha};
   } finally {rmSync(root,{recursive:true,force:true});}
 }

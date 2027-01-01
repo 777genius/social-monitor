@@ -101,20 +101,21 @@ jobs:
         run: |
           set -euo pipefail
           docker image inspect sha256:a2df8a9072c9bd4ae888e0132e82045fedaf0e66e7c2b34b57a900ff1b1ef92e >/dev/null
-          cp audit/scripts/lib/reddit-cli-image.fixture-support.ts source/scripts/lib/reddit-cli-image.fixture-support.ts
+          cp audit/scripts/lib/reddit-cli-image.fixture-support.ts audit/scripts/lib/reddit-collector-lock.fixture-support.ts source/scripts/lib/
           python3 - <<'PYGEN'
           from pathlib import Path
           src=Path('source/scripts/lib/reddit-oauth-native-v2.postgres.spec.ts').read_text()
           mark="    const run=await assertNativeOAuthWriter(admin,lease.client as never,'social_monitor_collection_v2',false);"
           assert src.count(mark)==1
           prefix=src[:src.index(mark)+len(mark)]
-          prefix="import { proveImageCli } from './reddit-cli-image.fixture-support';\n"+prefix
+          prefix="import { proveImageCli } from './reddit-cli-image.fixture-support';\nimport { proveCollectorLock } from './reddit-collector-lock.fixture-support';\n"+prefix
           suffix="""
               await admin.query(await readFile(join(process.cwd(),'ops/deploy/production-runtime/reddit-oauth-prepared/receipt-candidate.sql'),'utf8'));
               const version=(await admin.query('SHOW server_version_num')).rows[0].server_version_num;
               expect(Number(version)).toBeGreaterThanOrEqual(180000);
               expect(Number(version)).toBeLessThan(190000);
-              await proveImageCli(admin,writerUrl.toString(),async()=>{await lease?.close();lease=undefined;});
+              const proof=await proveImageCli(admin,writerUrl.toString(),async()=>{await lease?.close();lease=undefined;});
+              await proveCollectorLock(admin,url!,writerUrl.toString(),proof);
             } finally {await lease?.close();await admin.end();}
           },120_000);
           """
