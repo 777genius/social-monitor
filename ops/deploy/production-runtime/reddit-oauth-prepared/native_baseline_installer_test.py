@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 import stat
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -25,12 +26,59 @@ class PublishTest(unittest.TestCase):
             fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
             try:
                 installer._publish(fd, b'first')
+                installer._publish(fd, b'first')
                 with self.assertRaises(FileExistsError):
                     installer._publish(fd, b'second')
                 self.assertEqual((Path(directory) / 'reddit-oauth-baseline.json').read_bytes(), b'first')
                 self.assertEqual(os.listdir(directory), ['reddit-oauth-baseline.json'])
             finally:
                 os.close(fd)
+
+    def test_interrupted_baseline_publication_resumes_without_replacement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);final=root/'reddit-oauth-baseline.json';pending=root/'.reddit-oauth-baseline.json.pending'
+            fd=os.open(directory,os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                pending.write_bytes(b'fir');pending.chmod(0o600)
+                installer._publish(fd,b'first')
+                self.assertEqual(final.read_bytes(),b'first');self.assertFalse(pending.exists())
+                final.unlink();pending.write_bytes(b'first');pending.chmod(0o600);os.link(pending,final)
+                installer._publish(fd,b'first')
+                self.assertEqual(final.read_bytes(),b'first');self.assertFalse(pending.exists())
+                self.assertEqual(final.stat().st_nlink,1)
+                final.unlink();pending.write_bytes(b'wrong');pending.chmod(0o600)
+                with self.assertRaisesRegex(ValueError,'unrelated pending baseline'):
+                    installer._publish(fd,b'first')
+                self.assertFalse(final.exists());self.assertEqual(pending.read_bytes(),b'wrong')
+            finally:
+                os.close(fd)
+
+    def test_sigkill_around_link_can_be_resumed(self):
+        script = r"""
+import importlib.util, os, signal, sys
+spec=importlib.util.spec_from_file_location('native_baseline_installer',sys.argv[1])
+module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+fd=os.open(sys.argv[2],os.O_RDONLY|os.O_DIRECTORY)
+original=os.link
+def interrupted(*args,**kwargs):
+    if sys.argv[3]=='after': original(*args,**kwargs)
+    os.kill(os.getpid(),signal.SIGKILL)
+module.os.link=interrupted
+module._publish(fd,b'first')
+"""
+        for when in ('before','after'):
+            with self.subTest(when=when), tempfile.TemporaryDirectory() as directory:
+                killed=subprocess.run([sys.executable,'-c',script,str(HERE/'native_baseline_installer.py'),directory,when],
+                                      capture_output=True,timeout=5)
+                self.assertEqual(killed.returncode,-9)
+                root=Path(directory);pending=root/'.reddit-oauth-baseline.json.pending';final=root/'reddit-oauth-baseline.json'
+                self.assertTrue(pending.is_file())
+                self.assertEqual(final.exists(),when=='after')
+                fd=os.open(directory,os.O_RDONLY | os.O_DIRECTORY)
+                try: installer._publish(fd,b'first')
+                finally: os.close(fd)
+                self.assertEqual(final.read_bytes(),b'first')
+                self.assertFalse(pending.exists());self.assertEqual(final.stat().st_nlink,1)
 
     def test_candidate_pin_is_durable_and_not_replaced(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -51,7 +99,7 @@ class PublishTest(unittest.TestCase):
             (root / 'reddit-oauth-baseline.json').symlink_to(root / 'target')
             fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
             try:
-                with self.assertRaises(FileExistsError):
+                with self.assertRaises(OSError):
                     installer._publish(fd, b'unsafe')
                 self.assertEqual((root / 'target').read_bytes(), b'unchanged')
             finally:

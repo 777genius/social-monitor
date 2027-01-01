@@ -43,23 +43,68 @@ def _unique(pairs):
 
 
 def _publish(directory_fd, payload, *, name='reddit-oauth-baseline.json'):
-    """Publish one complete file without replacement; a crash leaves no accepted partial file."""
-    _require(name in {'reddit-oauth-baseline.json', 'reddit-oauth-baseline-pin.candidate.json'},
-             'unexpected baseline output name')
-    temporary = '.reddit-oauth-baseline-' + secrets.token_hex(16) + '.tmp'
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-    fd = os.open(temporary, flags, 0o600, dir_fd=directory_fd)
-    try:
-        with os.fdopen(fd, 'wb') as stream:
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.link(temporary, name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd,
-                follow_symlinks=False)
-        os.fsync(directory_fd)
-    finally:
+    """Publish or resume one durable baseline artifact without replacement."""
+    _require(name in {'reddit-oauth-baseline.json', 'reddit-oauth-baseline-pin.candidate.json'}
+             and type(payload) is bytes, 'unexpected baseline output')
+    temporary = '.' + name + '.pending'
+    uid, gid = os.geteuid(), os.getegid()
+    def exists(entry):
+        try:
+            os.stat(entry, dir_fd=directory_fd, follow_symlinks=False)
+            return True
+        except FileNotFoundError:
+            return False
+    def read_checked(entry, links):
+        fd = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
+        try:
+            first = os.fstat(fd)
+            _require(stat.S_ISREG(first.st_mode) and first.st_uid == uid and first.st_gid == gid
+                     and stat.S_IMODE(first.st_mode) == 0o600 and first.st_nlink == links
+                     and 0 <= first.st_size <= len(payload), 'baseline publication custody changed')
+            data = bytearray()
+            while len(data) <= len(payload):
+                chunk = os.read(fd, len(payload) + 1 - len(data))
+                if not chunk:
+                    break
+                data.extend(chunk)
+            last = os.fstat(fd)
+            named = os.stat(entry, dir_fd=directory_fd, follow_symlinks=False)
+            identity = lambda info: (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid,
+                                     info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            _require(identity(first) == identity(last) == identity(named) and len(data) == first.st_size,
+                     'baseline publication rebound')
+            return first, bytes(data)
+        finally:
+            os.close(fd)
+    if exists(name):
+        if exists(temporary):
+            pending_info, pending = read_checked(temporary, 2)
+            final_info, final = read_checked(name, 2)
+            _require((pending_info.st_dev, pending_info.st_ino) == (final_info.st_dev, final_info.st_ino)
+                     and pending == final == payload, 'unrelated pending baseline')
+            os.unlink(temporary, dir_fd=directory_fd)
+            os.fsync(directory_fd)
+        _, current = read_checked(name, 1)
+        if current != payload:
+            raise FileExistsError('baseline artifact already differs')
+        return
+    if exists(temporary):
+        _, pending = read_checked(temporary, 1)
+        _require(payload.startswith(pending), 'unrelated pending baseline')
         os.unlink(temporary, dir_fd=directory_fd)
         os.fsync(directory_fd)
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory_fd)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, 'wb', closefd=False) as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.link(temporary, name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd, follow_symlinks=False)
+    os.unlink(temporary, dir_fd=directory_fd)
+    os.fsync(directory_fd)
 
 
 
