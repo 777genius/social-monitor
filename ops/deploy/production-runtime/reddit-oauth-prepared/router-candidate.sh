@@ -59,6 +59,23 @@ reddit_oauth_import_init() {
     parent=${parent%/*}; [[ -n $parent ]] || parent=/
   done
 }
+# Parse only the one recovery target; the caller must scan every other history
+# record under fd9 before invoking reddit_oauth_recover_unknown.
+reddit_oauth_recovery_init() {
+  [[ $# == 1 && $1 =~ ^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]] || return 1
+  reddit_oauth_recovery_id=$1; reddit_oauth_recovery_seen=0
+  reddit_oauth_modules_load || return 1
+  local recovery_state="$state/posts-once/$reddit_oauth_recovery_id/state"
+  local -a recovery_fields
+  [[ -f $recovery_state && ! -L $recovery_state && $(stat -c '%u:%g:%a:%h' "$recovery_state") == 0:0:600:1 &&
+     $(wc -l < "$recovery_state") == 1 ]] || return 1
+  read -r -a recovery_fields < "$recovery_state" || return 1
+  [[ ${recovery_fields[2]:-} == date=* ]] || return 1
+  day=${recovery_fields[2]#date=}
+  [[ ${recovery_fields[0]:-} =~ ^(STARTED|FAILED_POSSIBLE_WRITES|IMPORT_COMPLETED)$ &&
+     ${recovery_fields[1]:-} == mode=import-reddit-oauth-prepared && ${recovery_fields[2]:-} == date=* &&
+     $day =~ ^2026-12-(19|2[0-6])$ && $day < "$today" ]]
+}
 reddit_oauth_import_run() {
   "$fence" check-lock && revoke_role || exit 78
   local ledger="$state/reddit-oauth-qualified-journals"

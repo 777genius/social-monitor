@@ -64,6 +64,27 @@ class LauncherTest(unittest.TestCase):
         return run(script, self.record, CHILD_EXIT=str(code), WAIT_RC=str(wait_rc), CLAIM=claim,
                    FAKE_STATUS=str(code if inspect_status is None else inspect_status), FAKE_DOCKER_DIR=self.fake_bin)
 
+    def test_recovery_init_selects_one_custodied_target(self):
+        posts=self.record/'posts-once';posts.mkdir()
+        target=posts/ID;target.mkdir()
+        path=target/'state'
+        script = STAT_FIXTURE + 'source "$2"; reddit_oauth_modules_load() { :; }; state=$RECORD; today=2026-12-30; '
+        script += 'reddit_oauth_recovery_init "$ID" && printf "%s %s %s\\n" "$reddit_oauth_recovery_id" "$reddit_oauth_recovery_seen" "$day"'
+        for status in ('STARTED','FAILED_POSSIBLE_WRITES','IMPORT_COMPLETED'):
+            path.write_text(f'{status} mode=import-reddit-oauth-prepared date={DAY}\n');path.chmod(0o600)
+            result=run(script,self.record)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(result.stdout.strip(),f'{ID} 0 {DAY}')
+        for line in ('UNKNOWN mode=import-reddit-oauth-prepared date=2026-12-19\n',
+                     'STARTED mode=current date=2026-12-19\n',
+                     'STARTED mode=import-reddit-oauth-prepared date=2026-12-30\n',
+                     'STARTED mode=import-reddit-oauth-prepared date=2026-12-19\nextra\n',
+                     'STARTED\n'):
+            path.write_text(line);path.chmod(0o600)
+            self.assertNotEqual(run(script,self.record).returncode,0)
+        path.unlink();path.symlink_to(target/'missing')
+        self.assertNotEqual(run(script,self.record).returncode,0)
+
     def test_only_natural_container_status_records_completion(self):
         for code in (0, 1, 124, 125, 126, 127, 137, 143):
             with self.subTest(code=code), tempfile.TemporaryDirectory(prefix='TEST-oauth-exit-') as root:
