@@ -184,7 +184,7 @@ reddit_oauth_modules_load() { :; }; revoke_role() { :; }; remove_container() { :
 role_closed() { :; }; container_absent() { :; }; watchdog_inactive() { :; };
 stop_watchdog() { [[ -f $RECORD/completion-proof ]] || return 1; : > "$RECORD/watchdog-stopped"; };
 psql_data() { printf '%s\\n' called >> "$RECORD/close-calls"; printf closed; };
-reddit_oauth_native_writer_verify() { printf verified; }; reddit_oauth_receipt_verify() { printf '%064d' 0; };
+reddit_oauth_native_writer_verify() { printf verified; }; reddit_oauth_receipt_verify() { [[ ${5:-} == --existing ]] || return 1; printf '%064d' 0; };
 reddit_oauth_verify_completion() { printf verified; };
 sync() { if [[ ${FAIL_PROOF:-no} == yes && "$*" == *completion-proof.next* ]]; then return 1; fi; command sync "$@"; };
 state=$STATE_ROOT; reddit_oauth_manifest=$MANIFEST_PATH; reddit_oauth_manifest_sha=$MANIFEST;

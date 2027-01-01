@@ -14,6 +14,15 @@ reddit_oauth_parse_transaction_output() {
   esac
   printf '%s\n' "$result"
 }
+# The result row is emitted while locks are held; COMMIT must still be observed.
+reddit_oauth_parse_existing_seal_output() {
+  [[ $# == 1 ]] || return 1
+  local prefix=$'BEGIN\nSET\nSET\nSET\nLOCK TABLE\nLOCK TABLE\nLOCK TABLE\nDO\nDO\n' result
+  [[ $1 == "$prefix"* ]] || return 1
+  result=${1#"$prefix"}
+  [[ $result =~ ^([a-f0-9]{64})$'\n'COMMIT$ ]] || return 1
+  printf '%s\n' "${BASH_REMATCH[1]}"
+}
 # Before a durable completion proof the timer must remain armed, with no queued
 # or running service and no fired marker. Stopping it is a later launcher step.
 reddit_oauth_watchdog_armed_quiet() {
@@ -34,8 +43,8 @@ reddit_oauth_watchdog_armed_quiet() {
 }
 reddit_oauth_receipt_verify() {
   return 1 # Global-lock candidate is not qualified; preserve UNKNOWN.
-  [[ $# == 5 && $5 == --seal ]] || return 1
-  local attempt=$1 key=$2 plan=$3 manifest=$4 ids day tenant workspace interest binding result proof_sql guard_sql atomic_sql
+  [[ $# == 5 && ( $5 == --seal || $5 == --existing ) ]] || return 1
+  local attempt=$1 key=$2 plan=$3 manifest=$4 action=$5 ids day tenant workspace interest binding result proof_sql guard_sql atomic_sql parsed
   [[ $attempt =~ ^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ &&
      $key =~ ^[a-f0-9]{64}$ && $plan =~ ^[a-f0-9]{64}$ && $manifest =~ ^[a-f0-9]{64}$ &&
      $manifest == "$reddit_oauth_manifest_sha" && -f $reddit_oauth_manifest && ! -L $reddit_oauth_manifest &&
@@ -106,9 +115,22 @@ reddit_oauth_receipt_verify() {
             AND encode(sha256(convert_to(to_jsonb(b)::text,'UTF8')),'hex')=e.row_sha256)
           ELSE true END))) THEN 'verified' ELSE 'unknown' END"
   guard_sql=$(reddit_oauth_native_writer_sql) || return 1
-  atomic_sql=$(reddit_oauth_atomic_seal_sql "$guard_sql" "$proof_sql" "$attempt" "$key" "$plan" "$manifest") || return 1
-  result=$(psql_data "$atomic_sql") || return 1
-  reddit_oauth_parse_transaction_output "$result" seal
+  if [[ $action == --seal ]]; then
+    atomic_sql=$(reddit_oauth_atomic_seal_sql "$guard_sql" "$proof_sql" "$attempt" "$key" "$plan" "$manifest") || return 1
+    if result=$(psql_data "$atomic_sql") && parsed=$(reddit_oauth_parse_transaction_output "$result" seal); then
+      printf '%s\n' "$parsed"
+      return 0
+    fi
+    # COMMIT may have succeeded even when the client received no acknowledgement.
+    # Never repeat the seal write: only the locked, read-only lookup below may resolve it.
+  fi
+  "$fence" check-lock && role_closed "$attempt" && container_absent "social-posts-${attempt,,}" &&
+    reddit_oauth_watchdog_armed_quiet "$attempt" "$state/posts-once/$attempt" || return 1
+  atomic_sql=$(reddit_oauth_atomic_existing_seal_sql "$guard_sql" "$proof_sql" "$attempt" "$key" "$plan" "$manifest") || return 1
+  result=$(psql_data "$atomic_sql") && parsed=$(reddit_oauth_parse_existing_seal_output "$result") || return 1
+  "$fence" check-lock && role_closed "$attempt" && container_absent "social-posts-${attempt,,}" &&
+    reddit_oauth_watchdog_armed_quiet "$attempt" "$state/posts-once/$attempt" || return 1
+  printf '%s\n' "$parsed"
 }
 
 # The native catalog proof, exact rows and seal share one locked transaction.
@@ -128,6 +150,25 @@ COMMIT;
 SELECT seal_sha256 AS seal FROM social_monitor_oauth_receipt.completions WHERE attempt_id='$attempt' AND kind='WRITES';
 SQL
 }
+# Resolve an already committed seal without performing a second seal write.
+reddit_oauth_atomic_existing_seal_sql() {
+  [[ $# == 6 && -n $1 && -n $2 && $3 =~ ^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ &&
+     $4 =~ ^[a-f0-9]{64}$ && $5 =~ ^[a-f0-9]{64}$ && $6 =~ ^[a-f0-9]{64}$ ]] || return 1
+  local guard=${1%;} proof=${2%;} attempt=$3 key=$4 plan=$5 manifest=$6
+  reddit_oauth_atomic_transaction_prefix "$attempt" "$key" "$plan" "$manifest" || return 1
+  cat <<SQL
+DO \$oauth\$ BEGIN
+ IF ($guard) IS DISTINCT FROM 'verified' OR ($proof) IS DISTINCT FROM 'verified'
+   OR NOT EXISTS (SELECT 1 FROM social_monitor_oauth_receipt.completions c
+     WHERE c.attempt_id='$attempt' AND c.kind='WRITES'
+       AND social_monitor_oauth_receipt.verify_completion('$attempt','$manifest','$key','$plan',c.seal_sha256))
+ THEN RAISE EXCEPTION 'OAuth committed seal unavailable'; END IF;
+END \$oauth\$;
+SELECT seal_sha256 AS seal FROM social_monitor_oauth_receipt.completions WHERE attempt_id='$attempt' AND kind='WRITES';
+COMMIT;
+SQL
+}
+
 reddit_oauth_atomic_transaction_prefix() {
   [[ $# == 4 && $1 =~ ^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ &&
      $2 =~ ^[a-f0-9]{64}$ && $3 =~ ^[a-f0-9]{64}$ && $4 =~ ^[a-f0-9]{64}$ ]] || return 1

@@ -211,6 +211,24 @@ reddit_oauth_previous_valid() {
     [[ $(reddit_oauth_verify_completion "$physical" "$key" "$plan" "$manifest" "$seal") == verified ]]
 }
 
+# Close an active admission once; an already-closed admission is observed
+# without rewriting its row on every recovery attempt.
+reddit_oauth_close_admission_sql() {
+  [[ $# == 4 && $1 =~ ^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ &&
+     $2 =~ ^[a-f0-9]{64}$ && $3 =~ ^[a-f0-9]{64}$ && $4 =~ ^[a-f0-9]{64}$ ]] || return 1
+  local attempt=$1 key=$2 plan=$3 manifest=$4
+  cat <<SQL
+WITH closed AS (UPDATE social_monitor_oauth_receipt.active_writer w SET attempt_id=NULL
+  FROM social_monitor_oauth_receipt.admissions a
+  WHERE a.attempt_id='$attempt' AND a.partition_key='$key' AND a.plan_sha256='$plan' AND a.manifest_sha256='$manifest'
+    AND w.writer_oid=a.writer_oid AND w.attempt_id=a.attempt_id RETURNING 1)
+SELECT CASE WHEN (SELECT count(*) FROM closed)=1 OR EXISTS (
+  SELECT 1 FROM social_monitor_oauth_receipt.active_writer w JOIN social_monitor_oauth_receipt.admissions a ON a.writer_oid=w.writer_oid
+  WHERE a.attempt_id='$attempt' AND a.partition_key='$key' AND a.plan_sha256='$plan' AND a.manifest_sha256='$manifest'
+    AND w.attempt_id IS NULL) THEN 'closed' ELSE 'unknown' END;
+SQL
+}
+
 # Explicit recovery only: an unregistered, incomplete or uncertain attempt stays UNKNOWN.
 # Caller must hold the existing native lock and must not skip older UNKNOWN records.
 reddit_oauth_recover_unknown() {
@@ -267,15 +285,11 @@ reddit_oauth_recover_unknown() {
     printf 'recovered\n'
     return 0
   fi
-  # The guarded UPDATE both serializes against an in-flight writer and supports
-  # recovery after close_admission committed but the host crashed before proof.
-  result=$(psql_data "WITH closed AS (UPDATE social_monitor_oauth_receipt.active_writer w SET attempt_id=NULL
-    FROM social_monitor_oauth_receipt.admissions a
-    WHERE a.attempt_id='$id' AND a.partition_key='$key' AND a.plan_sha256='$plan' AND a.manifest_sha256='$manifest'
-    AND w.writer_oid=a.writer_oid AND (w.attempt_id=a.attempt_id OR w.attempt_id IS NULL) RETURNING 1)
-    SELECT CASE WHEN count(*)=1 THEN 'closed' ELSE 'unknown' END FROM closed") || return 1
+  # Closing is idempotent: an already closed admission is only read.
+  result=$(reddit_oauth_close_admission_sql "$id" "$key" "$plan" "$manifest") || return 1
+  result=$(psql_data "$result") || return 1
   [[ $result == closed && $(reddit_oauth_native_writer_verify) == verified ]] || return 1
-  seal=$(reddit_oauth_receipt_verify "$id" "$key" "$plan" "$manifest" --seal) || return 1
+  seal=$(reddit_oauth_receipt_verify "$id" "$key" "$plan" "$manifest" --existing) || return 1
   status=IMPORT_COMPLETED; kind=WRITES
   [[ $seal =~ ^[a-f0-9]{64}$ ]] || return 1
   printf -v terminal '%s mode=import-reddit-oauth-prepared date=%s artifact=%s import=%s plan_sha256=%s claim_sha256=%s manifest_sha256=%s' \

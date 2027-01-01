@@ -73,6 +73,17 @@ class AdmissionContract(unittest.TestCase):
             with self.subTest(kind=kind,output=output):
                 self.assertNotEqual(parse(output,kind).returncode,0)
 
+    def test_existing_seal_output_requires_result_before_commit(self):
+        prefix='BEGIN\nSET\nSET\nSET\nLOCK TABLE\nLOCK TABLE\nLOCK TABLE\nDO\nDO\n'
+        def parse(value):
+            return subprocess.run(['bash','-c','source "$1"; reddit_oauth_parse_existing_seal_output "$2"',
+                                   'fixture',str(ROOT/'receipt-verify.sh'),value],capture_output=True,text=True)
+        self.assertEqual(parse(prefix+'a'*64+'\nCOMMIT').stdout,'a'*64+'\n')
+        for output in (prefix+'a'*64, prefix+'COMMIT\n'+'a'*64,
+                       prefix+'a'*64+'\nROLLBACK',prefix+'a'*64+'\nCOMMIT\nextra'):
+            with self.subTest(output=output):
+                self.assertNotEqual(parse(output).returncode,0)
+
     def test_preproof_watchdog_remains_armed_and_quiet(self):
         attempt='20261227T010203Z-11111111-1111-1111-1111-111111111111'
         with tempfile.TemporaryDirectory() as tmp:

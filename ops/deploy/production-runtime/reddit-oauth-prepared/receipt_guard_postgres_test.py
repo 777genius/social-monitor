@@ -47,7 +47,7 @@ class ReceiptGuardPostgresTest(unittest.TestCase):
 
     def test_guard_negative_cases_and_seal_verify_sql(self):
         self.assertTrue({'FULL_GUARD_PIN=PASS','NEGATIVE_CASES=15_PASS','ATOMIC_SEAL=PASS',
-                         'PSQL_SEAL_STDOUT=PASS','PSQL_VERIFY_STDOUT=PASS'} <= self.results)
+                         'PSQL_SEAL_STDOUT=PASS','PSQL_VERIFY_STDOUT=PASS','PSQL_EXISTING_SEAL_STDOUT=PASS'} <= self.results)
 
     def test_actual_locks_allow_unrelated_writer_but_block_selected_row_and_role_ddl(self):
         self.psql('CREATE POLICY fixture_unrelated_insert ON public.source_items '
@@ -96,6 +96,78 @@ class ReceiptGuardPostgresTest(unittest.TestCase):
             holder.stdout.close()
             holder.stderr.close()
 
+
+    def test_missing_existing_seal_never_creates_one(self):
+        missing='20261227T010206Z-33333333-3333-4333-8333-333333333333'
+        sql=subprocess.run(['bash','-c','source "$1"; reddit_oauth_atomic_existing_seal_sql "$2" "$3" "$4" "$5" "$6" "$7"',
+                            'fixture',str(HERE/'receipt-verify.sh'),"SELECT 'verified'","SELECT 'verified'",
+                            missing,KEY,PLAN,MANIFEST],check=True,text=True,capture_output=True).stdout
+        result=self.psql(sql,check=False)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('OAuth committed seal unavailable',result.stderr)
+        self.assertEqual(self.psql(f"SELECT count(*) FROM social_monitor_oauth_receipt.completions WHERE attempt_id='{missing}';").stdout.strip(),'0')
+
+    def test_lost_postcommit_seal_is_read_without_rewriting(self):
+        attempt='20261227T010207Z-44444444-4444-4444-8444-444444444444'
+        key='e'*64
+        self.psql(f"SELECT social_monitor_oauth_receipt.register_admission('{attempt}','{MANIFEST}','{key}','{PLAN}',"
+                  "'00000000-0000-7000-8000-000000006101','00000000-0000-7000-8000-000000006102',"
+                  "'00000000-0000-7000-8000-000000006105','00000000-0000-7000-8000-000000006113',"
+                  "'2026-12-19',ARRAY['reddit:t3_test01']); "
+                  f"INSERT INTO social_monitor_oauth_receipt.commits VALUES('{attempt}',txid_current(),1,1,0,0,0,0,now()); "
+                  f"SELECT social_monitor_oauth_receipt.close_admission('{attempt}');")
+        seal=(self.root/'fixture-seal.sql').read_text().replace(ATTEMPT,attempt).replace(KEY,key)
+        existing=(self.root/'fixture-existing.sql').read_text().replace(ATTEMPT,attempt).replace(KEY,key)
+        self.assertEqual(seal.count('COMMIT;'),1)
+        self.assertNotIn('seal_completion(',existing)
+        before_response=seal.split('COMMIT;',1)[0]+'COMMIT;\n'
+        command=[arg.replace('-qAt','-At') for arg in self.command]+['-d','test_reddit_oauth_catalog']
+        process=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0)
+        try:
+            process.stdin.write(before_response.encode());process.stdin.flush()
+            deadline=time.monotonic()+5;observed=b''
+            while b'\nCOMMIT\n' not in observed and time.monotonic()<deadline:
+                ready,_,_=select.select([process.stdout],[],[],max(0,deadline-time.monotonic()))
+                if not ready: break
+                chunk=os.read(process.stdout.fileno(),4096)
+                if not chunk: break
+                observed+=chunk
+            self.assertIn(b'\nCOMMIT\n',observed,'seal COMMIT was not observed')
+            process.kill();process.wait(timeout=5)
+            before=self.psql(f"SELECT seal_sha256||','||xmin::text FROM social_monitor_oauth_receipt.completions WHERE attempt_id='{attempt}';").stdout.strip()
+            self.assertRegex(before,r'^[a-f0-9]{64},[0-9]+$')
+            recovered=self.psql(existing).stdout.strip()
+            self.assertEqual(recovered,before.split(',')[0])
+            after=self.psql(f"SELECT seal_sha256||','||xmin::text FROM social_monitor_oauth_receipt.completions WHERE attempt_id='{attempt}';").stdout.strip()
+            self.assertEqual(after,before)
+            bad=existing.replace(key,'f'*64)
+            self.assertNotEqual(self.psql(bad,check=False).returncode,0)
+            self.assertEqual(self.psql(f"SELECT seal_sha256||','||xmin::text FROM social_monitor_oauth_receipt.completions WHERE attempt_id='{attempt}';").stdout.strip(),before)
+        finally:
+            if process.poll() is None: process.kill();process.wait(timeout=5)
+            process.stdin.close();process.stdout.close();process.stderr.close()
+
+    def test_recovery_closes_once_and_rechecks_without_row_rewrite(self):
+        attempt='20261227T010208Z-55555555-5555-4555-8555-555555555555'
+        key='9'*64
+        self.psql(f"SELECT social_monitor_oauth_receipt.register_admission('{attempt}','{MANIFEST}','{key}','{PLAN}',"
+                  "'00000000-0000-7000-8000-000000006101','00000000-0000-7000-8000-000000006102',"
+                  "'00000000-0000-7000-8000-000000006105','00000000-0000-7000-8000-000000006113',"
+                  "'2026-12-19',ARRAY['reddit:t3_test01']);")
+        def close_sql(candidate_key):
+            return subprocess.run(['bash','-c','source "$1"; reddit_oauth_close_admission_sql "$2" "$3" "$4" "$5"',
+                'fixture',str(HERE/'router-candidate.sh'),attempt,candidate_key,PLAN,MANIFEST],
+                check=True,text=True,capture_output=True).stdout
+        row="SELECT coalesce(attempt_id,'NULL')||','||xmin::text FROM social_monitor_oauth_receipt.active_writer;"
+        active=self.psql(row).stdout.strip()
+        self.assertTrue(active.startswith(attempt+','))
+        self.assertEqual(self.psql(close_sql(key)).stdout.strip(),'closed')
+        closed=self.psql(row).stdout.strip()
+        self.assertTrue(closed.startswith('NULL,'));self.assertNotEqual(active,closed)
+        self.assertEqual(self.psql(close_sql(key)).stdout.strip(),'closed')
+        self.assertEqual(self.psql(row).stdout.strip(),closed)
+        self.assertEqual(self.psql(close_sql('8'*64)).stdout.strip(),'unknown')
+        self.assertEqual(self.psql(row).stdout.strip(),closed)
 
     def test_killed_precommit_seal_is_rolled_back(self):
         attempt='20261227T010205Z-22222222-2222-4222-8222-222222222222'

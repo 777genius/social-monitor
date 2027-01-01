@@ -217,6 +217,10 @@ testV2('native OAuth writer honors exact v2 guard in a disposable PostgreSQL clu
     await admin.query(sealSql);
     const sealed=(await admin.query('SELECT seal_sha256 FROM social_monitor_oauth_receipt.completions WHERE attempt_id=$1',[attemptId])).rows[0]?.seal_sha256;
     expect(sealed).toMatch(/^[a-f0-9]{64}$/);
+    const xminBefore=(await admin.query('SELECT xmin::text AS xmin FROM social_monitor_oauth_receipt.completions WHERE attempt_id=$1',[attemptId])).rows[0].xmin;
+    const existingSql=format('reddit_oauth_atomic_existing_seal_sql',guard,proof,attemptId,partition.key,plan.planSha256,'a'.repeat(64));
+    await expect(admin.query(existingSql)).resolves.toBeDefined();
+    expect((await admin.query('SELECT xmin::text AS xmin FROM social_monitor_oauth_receipt.completions WHERE attempt_id=$1',[attemptId])).rows[0].xmin).toBe(xminBefore);
     const verifySql=format('reddit_oauth_atomic_verify_sql',guard,attemptId,partition.key,plan.planSha256,'a'.repeat(64),sealed);
     await expect(admin.query(verifySql)).resolves.toBeDefined();
     await admin.query('ALTER ROLE social_monitor_oauth_receipt_owner LOGIN');

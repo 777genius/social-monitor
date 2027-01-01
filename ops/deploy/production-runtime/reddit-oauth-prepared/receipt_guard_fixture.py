@@ -174,6 +174,21 @@ SELECT 'PSQL_SEAL_STDOUT=PASS';
 \else
 DO $$ BEGIN RAISE EXCEPTION 'seal stdout mismatch'; END $$;
 \endif""")
+# Resolve an already committed seal while the same guard/proof locks are held.
+existing = subprocess.run(['bash','-c','source "$1"; reddit_oauth_atomic_existing_seal_sql "$2" "$3" "$4" "$5" "$6" "$7"',
+                           'fixture',str(formatter),query,proof,attempt,key,plan,manifest],check=True,capture_output=True,text=True).stdout
+existing_expression = render_expression(existing)
+print(r"\o /tmp/fixture-existing.sql")
+print('SELECT ' + existing_expression + ';')
+print(r"\o")
+print(r'''\! psql -X -v ON_ERROR_STOP=1 -At -d test_reddit_oauth_catalog -c "$(cat /tmp/fixture-existing.sql)" > /tmp/fixture-existing.out''')
+print(r"SELECT pg_read_file('/tmp/fixture-existing.out') = E'BEGIN\nSET\nSET\nSET\nLOCK TABLE\nLOCK TABLE\nLOCK TABLE\nDO\nDO\n' || :'fixture_seal' || E'\nCOMMIT\n' AS existing_stdout_ok \gset")
+print(r"""\if :existing_stdout_ok
+SELECT 'PSQL_EXISTING_SEAL_STDOUT=PASS';
+\else
+DO $$ BEGIN RAISE EXCEPTION 'existing seal stdout mismatch'; END $$;
+\endif""")
+
 placeholder = '0' * 64
 verify = subprocess.run(['bash','-c','source "$1"; reddit_oauth_atomic_verify_sql "$2" "$3" "$4" "$5" "$6" "$7"',
                          'fixture',str(formatter),query,attempt,key,plan,manifest,placeholder],check=True,capture_output=True,text=True).stdout
