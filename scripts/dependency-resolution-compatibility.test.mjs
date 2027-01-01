@@ -218,7 +218,7 @@ test('Istanbul retains glob and brace matching in synchronous and asynchronous d
 
   const globRequire = createRequire(excludeRequire.resolve('glob'));
   assert.equal(instrumentationRequire('test-exclude/package.json').version, '7.0.2');
-  assert.equal(excludeRequire('glob/package.json').version, '14.0.7');
+  assert.equal(excludeRequire('glob/package.json').version, '15.0.21');
   assert.match(excludeRequire('minimatch/package.json').version, /^11\./);
   assert.match(globRequire('minimatch/package.json').version, /^11\./);
 });
