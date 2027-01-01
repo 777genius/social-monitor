@@ -419,7 +419,7 @@
     "@types/supertest": "^6.0.3",
     "@typescript/native": "npm:typescript@7.0.2",
     "eslint": "^9.39.1",
-    "jest": "^30.4.2",
+    "jest": "^30.5.2",
     "prisma": "^7.9.1",
     "protoc": "36.2.0",
     "socket.io-client": "^4.8.3",
@@ -440,7 +440,7 @@
       "effect": "3.22.5"
     },
     "@istanbuljs/load-nyc-config": {
-      "js-yaml": "4.3.2"
+      "js-yaml": "4.3.3"
     },
     "@nestjs/swagger": {
       "js-yaml": "5.4.3"
@@ -448,9 +448,7 @@
     "@prisma/dev": "0.24.17",
     "browserslist": "4.28.8",
     "deepmerge-ts": "8.0.2",
-    "engine.io-client": {
-      "ws": "8.23.1"
-    },
+    "engine.io-client": "6.6.9",
     "hono": "4.13.26",
     "fast-uri": "3.1.9",
     "form-data": "4.0.6",
@@ -461,24 +459,27 @@
     "babel-plugin-istanbul": {
       "test-exclude": {
         ".": "7.0.2",
-        "glob@^10": "14.0.7",
+        "glob@^10": "15.0.21",
         "minimatch": "11.0.31"
       }
     },
     "@jest/reporters": {
-      "glob@^10": "14.0.7"
+      "glob@^10": "15.0.21"
     },
     "jest-config": {
-      "glob@^10": "14.0.7"
+      "glob@^10": "15.0.21"
     },
     "jest-runtime": {
-      "glob@^10": "14.0.7"
+      "glob@^10": "15.0.21"
     },
     "@typescript-eslint/typescript-estree": {
       "minimatch": "11.0.31"
     },
     "minimatch@3": {
       "brace-expansion": "1.1.22"
-    }
+    },
+    "glob": "15.0.21",
+    "js-yaml": "4.3.3",
+    "ws": "8.23.4"
   }
 }
