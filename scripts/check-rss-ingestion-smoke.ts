@@ -105,6 +105,7 @@ const run = async (): Promise<void> => {
       tenantId: tenant,
       workspaceId: workspace,
       sourceBindingId: 'rss-binding-smoke',
+      providerKey: 'rss',
     });
 
     if (result.fetched !== 2 || result.inserted !== 2 || result.projected !== 2) {
