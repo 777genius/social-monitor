@@ -303,7 +303,7 @@ if (lifecycleUsesRunner || preservedLifecycleSerial !== undefined) {
         "node --experimental-strip-types --test ops/ci/production-lifecycle-runner.test.mts" ||
       packageJson.scripts?.["check:code-quality"] !==
         "node scripts/check-code-quality.mjs && npm run check:production-lifecycle-runner && npm run check:telegram-channel-native && npm run check:collection-outage-lifecycle && npm run check:provider-initialization-isolation") {
-    violations.push("package.json: typed lifecycle must retain all 29 serial commands and run portable registry checks plus mandatory native containment, Telegram native and collection outage lifecycle checks");
+    violations.push("package.json: typed lifecycle must retain all 29 serial commands and run portable registry checks plus mandatory native containment and Telegram native checks, including the collection outage lifecycle");
   }
 }
 const productionDeployLifecycleCommands = lifecycleUsesRunner
