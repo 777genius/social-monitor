@@ -147,11 +147,12 @@ def apply_receipt(r):
     r.pins()
     r.deadline = float(time.monotonic()) + 35.0
     _require(r.peer(sql, mutate=True) == '', 'receipt migration result uncertain')
+    partial.fresh(r, admission=True)
     r.lock()
     r.pins()
     _require(read_baseline(r, op, metadata_census) == retained,
              'baseline changed after receipt migration')
-    return {'status': 'RECEIPT_COMMITTED_REQUIRES_NATIVE_ADMISSION',
+    return {'status': 'RECEIPT_COMMITTED_NATIVE_CLOSED',
             'baseline_sha256': retained['census_sha256']}
 
 

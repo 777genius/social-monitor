@@ -147,7 +147,7 @@ class MigrationTest(unittest.TestCase):
                  patch.object(installer, 'read_baseline', return_value=retained):
                 result = installer.apply_receipt(Route())
                 self.assertEqual(result['baseline_sha256'], retained['census_sha256'])
-                self.assertEqual(events, ['lock', 'pins', 'fresh', 'lock', 'pins', 'peer', 'lock', 'pins'])
+                self.assertEqual(events, ['lock', 'pins', 'fresh', 'lock', 'pins', 'peer', 'fresh', 'lock', 'pins'])
                 events.clear()
                 with patch.object(partial, 'fresh', side_effect=ValueError('closure changed')):
                     with self.assertRaisesRegex(ValueError, 'closure changed'):

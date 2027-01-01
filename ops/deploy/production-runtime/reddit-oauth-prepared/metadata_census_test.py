@@ -1,5 +1,6 @@
 """Real disposable PG17/18 catalog regression; never uses production data."""
 import importlib.util
+import copy
 import json
 import os
 from pathlib import Path
@@ -104,6 +105,26 @@ class CensusTest(unittest.TestCase):
         result = subprocess.run([sys.executable, __file__], env=env, text=True, capture_output=True, timeout=15)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('configured TEST_POSTGRES_BIN unavailable', result.stderr)
+
+    def test_unmigrated_baseline_allows_only_proven_collector_expiry(self):
+        after = copy.deepcopy(self.before)
+        role = next(row for row in after['roles'] if row['name'] == 'social_monitor_collection_v2')
+        role['valid_until'] = '2020-01-01 00:00:00+00'
+        binding = {'oid': role['oid'], 'valid_until': role['valid_until'], 'observed_epoch': 1893456000}
+        verify = lambda value, proof=binding: module.verify_unmigrated_census(
+            self.before, value, expected_baseline_sha256=self.baseline,
+            expected_identity=self.identity, collector_binding=proof)
+        self.assertTrue(verify(after))
+        changed = copy.deepcopy(after)
+        changed['roles'][0]['super'] = not changed['roles'][0]['super']
+        with self.assertRaises(ValueError):
+            verify(changed)
+        with self.assertRaises(ValueError):
+            verify(after, {**binding, 'observed_epoch': 1})
+        changed = copy.deepcopy(after)
+        changed['receipt'] = {}
+        with self.assertRaises(ValueError):
+            verify(changed)
 
     def test_collector_expiry_change_requires_exact_closed_window(self):
         self.psql("ALTER ROLE social_monitor_collection_v2 VALID UNTIL '2020-01-01 00:00:00+00'")

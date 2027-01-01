@@ -60,6 +60,40 @@ def _indexed(rows, key):
     return result
 
 
+
+def verify_unmigrated_census(before, after, *, expected_baseline_sha256, expected_identity, collector_binding):
+    """Prove an interrupted installer left the complete catalog unchanged.
+
+    The only permitted difference is the native peer-proven closed collector's
+    expiry, which normal watchdog cleanup may update while LOGIN remains off.
+    """
+    _need(type(before) is dict and type(after) is dict and
+          _digest(before) == expected_baseline_sha256 and before.get('receipt') is None and
+          after.get('receipt') is None, 'unmigrated baseline changed')
+    keys = ('version', 'server_major', 'database', 'database_oid', 'system_identifier', 'session_user')
+    _need(type(expected_identity) is dict and all(before.get(k) == after.get(k) == expected_identity.get(k)
+          for k in keys) and set(expected_identity) == set(keys), 'cluster identity changed')
+    _need(type(collector_binding) is dict and set(collector_binding) == {'oid', 'valid_until', 'observed_epoch'}
+          and type(collector_binding['oid']) is int and type(collector_binding['valid_until']) is str
+          and type(collector_binding['observed_epoch']) is int, 'collector closure binding required')
+    oid = collector_binding['oid']
+    old, current = _indexed(before.get('roles'), 'oid'), _indexed(after.get('roles'), 'oid')
+    _need(oid in old and oid in current and old[oid]['name'] == current[oid]['name'] == 'social_monitor_collection_v2'
+          and old[oid]['login'] is False and current[oid]['login'] is False
+          and current[oid]['valid_until'] == collector_binding['valid_until'], 'collector closure changed')
+    try:
+        expiry = datetime.datetime.fromisoformat(collector_binding['valid_until'])
+        _need(expiry.tzinfo is not None and expiry.timestamp() <= collector_binding['observed_epoch'],
+              'collector expiry not closed')
+    except (ValueError, OverflowError, OSError):
+        raise ValueError('collector expiry not closed') from None
+    normalized = copy.deepcopy(before)
+    role = next(row for row in normalized['roles'] if row['oid'] == oid)
+    role['valid_until'] = collector_binding['valid_until']
+    _need(_digest(normalized) == _digest(after), 'unmigrated catalog changed')
+    return True
+
+
 def verify_receipt_census(before, after, *, expected_baseline_sha256, expected_identity, collector_binding=None):
     """Check exact permitted additions, retaining all pre-existing catalog evidence.
 
