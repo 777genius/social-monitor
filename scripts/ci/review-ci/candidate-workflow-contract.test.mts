@@ -113,6 +113,8 @@ const mutations: [string, (w: Workflow) => void][] = [
       `missing ${gate}`, (w) => w.jobs.production_lifecycle.steps[2]!.run = String(w.jobs.production_lifecycle.steps[2]!.run).replace(`npm run ${gate}\n`, ''),
     ],
   ),
+  ['missing posts installer tests', (w) => w.jobs.production_lifecycle.steps[2]!.run =
+    String(w.jobs.production_lifecycle.steps[2]!.run).replace("python3 -m unittest discover -s ops/deploy/posts-only-current -p 'test_*.py'\n", '')],
   ['duplicate build', (w) => w.jobs.production_candidate.steps.push(structuredClone(step(w, 4)))],
   ['foreign command', (w) => replaceRun(w, 4, 'set -euo pipefail', 'set -euo pipefail\ndocker build .')],
   ['foreign save', (w) => replaceRun(w, 4, 'set -euo pipefail', 'set -euo pipefail\ndocker save app')],

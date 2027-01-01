@@ -19,6 +19,7 @@ export type FetchSourceItemsCommand = {
   readonly sourceQuery: SourceQuery;
   readonly correlationId: string;
   readonly cursor?: string;
+  readonly signal?: AbortSignal;
 };
 
 export type FetchedSourceItem = {

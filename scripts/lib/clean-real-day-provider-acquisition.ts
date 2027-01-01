@@ -1,3 +1,4 @@
+import { CollectionFetchDeadline } from './collection-fetch-deadline';
 import { buildProviderRegistry, xCollectorConfigured } from "./clean-real-day-source-providers";
 import { collectionProviderFailureKind, collectionProviderFailureRetryable } from "./provider-collection-failure";
 import { ArticleContentSourceItemEnrichmentAdapter } from "@social-monitor/ingestion/adapters/enrichment/article-content-source-item-enrichment.adapter";
@@ -22,7 +23,7 @@ import {
   type SourceRuntimeConfig,
 } from "@social-monitor/ingestion/ports";
 import { InMemoryMetricsRecorder } from "@social-monitor/platform-metrics";
-import { runWithTenantDatabaseAccess } from "@social-monitor/platform-persistence";
+import { runWithDatabaseLockTimeout, runWithTenantDatabaseAccess } from "@social-monitor/platform-persistence";
 import {
   CryptoIdGenerator,
   DomainError,
@@ -134,11 +135,13 @@ export const runCleanRealDayProviderAcquisitionPlan = async (
   };
   const outcomes = await runTargetedProviderCollection({
     targets: params.targets,
-    initialConcurrency: params.parallelInitialSources ? 2 : 1,
-    initialLaneKeys: (target) => [
-      JSON.stringify(['binding', target.tenantId.toLowerCase(), target.workspaceId.toLowerCase(), target.sourceBindingId.toLowerCase()]),
-      JSON.stringify(['provider', target.providerKey]),
-    ],
+    initialConcurrency: 4,
+    // Reserve a lane for other providers if a provider has many stalled bindings.
+    initialGroupKey: (target) => target.providerKey,
+    initialGroupLimit: 3,
+    initialLaneKeys: (target) => [JSON.stringify([
+      target.tenantId.toLowerCase(), target.workspaceId.toLowerCase(), target.sourceBindingId.toLowerCase(),
+    ])],
     retryBudget: params.singleAttempt ? 0 : 2,
     collect: collectTarget,
     retryDisposition: (result) =>
@@ -215,6 +218,7 @@ export const executeCleanRealDayProviderAcquisition = async (params: {
   readonly scheduledXRetryDeadline?: number;
   readonly scanExecution?: CollectionScanExecution;
   readonly xMissingOnly?: boolean;
+  readonly sourceFetchDeadlineMs?: number;
   /** Experimental only; production process and write isolation remain unproven. */
   readonly parallelInitialSources?: boolean;
 }): Promise<CleanRealDayCollectionReport["scans"]> => {
@@ -243,6 +247,7 @@ export const executeCleanRealDayProviderAcquisition = async (params: {
           includeGitHub: !closedRequestedUtcDay,
           scanExecution: params.scanExecution,
           xMissingOnly: params.xMissingOnly,
+          sourceFetchDeadlineMs: closedRequestedUtcDay ? undefined : (params.sourceFetchDeadlineMs ?? 300_000),
           parallelInitialSources: params.parallelInitialSources,
         });
 
@@ -349,6 +354,7 @@ export const buildLiveRuntime = (params: {
   readonly includeGitHub: boolean;
   readonly scanExecution?: CollectionScanExecution;
   readonly xMissingOnly?: boolean;
+  readonly sourceFetchDeadlineMs?: number;
   readonly parallelInitialSources?: boolean;
 }): {
   readonly executeScan: ExecuteScanUseCase;
@@ -364,15 +370,17 @@ export const buildLiveRuntime = (params: {
     ...baseScanExecution,
     scanCursors: { findBySourceBinding: async () => null, save: async () => {} },
   } : baseScanExecution;
+  const registryFetcher = new RegistrySourceFetcherAdapter(
+    buildProviderRegistry(clock, params.includeGitHub),
+    new CleanRealDaySourceConfigReader(params.targets, clock),
+    new SocialResearchSourceQueryPlannerAdapter(),
+  );
   const fetcher = new CircuitBreakerSourceFetcherAdapter(
-      new RegistrySourceFetcherAdapter(
-        buildProviderRegistry(clock, params.includeGitHub),
-        new CleanRealDaySourceConfigReader(params.targets, clock),
-        new SocialResearchSourceQueryPlannerAdapter(),
-      ),
-      clock,
-      { failureThreshold: 3, cooldownSeconds: 60 },
-    );
+    params.sourceFetchDeadlineMs === undefined ? registryFetcher :
+      new CollectionFetchDeadline(registryFetcher, params.sourceFetchDeadlineMs),
+    clock,
+    { failureThreshold: 3, cooldownSeconds: 60 },
+  );
   const missingOnlyFetcher = params.xMissingOnly ? new XMissingOnlyFetcher(
     fetcher, params.targets, (scope, candidates) => readExistingXIdentities(params.connection, scope, candidates),
   ) : undefined;
@@ -422,7 +430,7 @@ export const buildLiveRuntime = (params: {
 export const runCleanRealDayLiveTargetWithDatabaseAccess = <Result>(
   target: Pick<CleanRealDaySourceBindingTarget, "tenantId" | "workspaceId">,
   operation: () => Result,
-): Result => runWithTenantDatabaseAccess(target, operation);
+): Result => runWithDatabaseLockTimeout(2_000, () => runWithTenantDatabaseAccess(target, operation));
 
 export const cleanRealDayFeedProjectionClient = (
   connection: CleanRealDayFeedProjectionConnection,

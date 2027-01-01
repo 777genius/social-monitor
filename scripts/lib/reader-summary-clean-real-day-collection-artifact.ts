@@ -112,6 +112,12 @@ export const readExactDayCollectionArtifact = (params: {
   return value;
 };
 
+export const assertKnownCollectionExecutions = (report: CleanRealDayCollectionReport): void => {
+  if (report.scans?.some((scan) => scan.executionState === "unknown")) {
+    throw new Error("Cannot publish a collection artifact with an unknown execution outcome");
+  }
+};
+
 export const writeCollectionArtifactAtomically = (params: {
   readonly path: string;
   readonly report: CleanRealDayCollectionReport;
@@ -120,6 +126,10 @@ export const writeCollectionArtifactAtomically = (params: {
   readonly allowPartialProviderWindow?: boolean;
   readonly partialProviderWindow?: XHistoricalWindow;
 }): void => {
+  // The posts-only host currently treats a syntactically valid partial report
+  // as terminal. An unknown execution can have committed writes, so never
+  // publish that report as a completed attempt or authorize a replay.
+  assertKnownCollectionExecutions(params.report);
   assertExpectedMaintenanceScope(params.expectedScope);
   assertSafeCollectionArtifactPath(params.path);
   const window = params.report.inputs.targetPublishedWindow;

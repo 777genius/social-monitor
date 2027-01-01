@@ -148,6 +148,7 @@ export class XTwitterSourceProvider implements SourceProviderPort {
     const paginationPolicy = pagination.enabled ? pagination.policy : undefined;
 
     for (const [index, searchQuery] of config.searchQueries.entries()) {
+      context.signal?.throwIfAborted();
       const queryMaxItems =
         config.maxItemsBySearchQuery.get(searchQuery) ??
         config.maxItemsPerQuery;
@@ -208,6 +209,7 @@ export class XTwitterSourceProvider implements SourceProviderPort {
           ),
         );
       } catch (error) {
+        context.signal?.throwIfAborted();
         const failure = this.classifyError(error);
         if (
           postsByExternalId.size > 0 &&
@@ -306,6 +308,7 @@ export class XTwitterSourceProvider implements SourceProviderPort {
         queryTargetItems,
         params.queryMaxItems * (page + 1),
       );
+      params.context.signal?.throwIfAborted();
       const result = await this.collector.collectDailySearch({
         requestId:
           params.config.searchQueries.length === 1
@@ -316,6 +319,7 @@ export class XTwitterSourceProvider implements SourceProviderPort {
         sourceBindingId: params.context.sourceBindingId,
         scanJobId: params.context.scanJobId,
         correlationId: params.context.correlationId,
+        signal: params.context.signal,
         query: params.searchQuery,
         language: params.config.language,
         windowHours: params.config.windowHours,

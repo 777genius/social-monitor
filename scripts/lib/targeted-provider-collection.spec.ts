@@ -38,6 +38,27 @@ describe("runTargetedProviderCollection", () => {
     await expect(runTargetedProviderCollection({ ...common, initialLaneKeys: () => [] })).rejects.toThrow('Invalid initial source lane');
     expect(collect).not.toHaveBeenCalled();
   });
+  it.each([0, 5, 1.5, Number.NaN])('rejects invalid provider group capacity %s', async (initialGroupLimit) => {
+    const collect = jest.fn(async (provider: string): Promise<Result> => ({ provider, disposition: 'none' }));
+    await expect(runTargetedProviderCollection({ targets: ['a'], retryBudget: 0, initialConcurrency: 4,
+      initialLaneKeys: (target) => [target], initialGroupKey: () => 'provider', initialGroupLimit,
+      collect, retryDisposition: (result) => result.disposition })).rejects.toThrow('Invalid initial source group limit');
+    expect(collect).not.toHaveBeenCalled();
+  });
+
+  it('releases a group slot after a source fails', async () => {
+    const calls: string[] = [];
+    const operation = runTargetedProviderCollection({ targets: ['a', 'b'], retryBudget: 0, initialConcurrency: 2,
+      initialLaneKeys: (target) => [target], initialGroupKey: () => 'provider', initialGroupLimit: 1,
+      collect: async (source): Promise<Result> => {
+        calls.push(source);
+        if (source === 'a') throw new Error('synthetic failure');
+        return { provider: source, disposition: 'none' };
+      }, retryDisposition: (result) => result.disposition });
+    await expect(operation).rejects.toThrow('synthetic failure');
+    expect(calls).toEqual(['a', 'b']);
+  });
+
   it("finishes an independent initial target while another remains suspended", async () => {
     const holdA = deferred<void>(), completedB = deferred<void>();
     let aFinished = false;
@@ -87,8 +108,8 @@ describe("runTargetedProviderCollection", () => {
     expect(outcomes.map((outcome) => outcome.target)).toEqual(["a", "b", "c"]);
   });
 
-  it("stops launching work after a failure and waits for already-started work", async () => {
-    const releaseA = deferred<void>(), failB = deferred<void>(), startedA = deferred<void>(), startedB = deferred<void>();
+  it("runs remaining independent work after a failure and waits for active work", async () => {
+    const releaseA = deferred<void>(), failB = deferred<void>(), startedA = deferred<void>(), startedB = deferred<void>(), startedC = deferred<void>();
     const failure = new Error("synthetic collect failure"), calls: string[] = [];
     let settled = false;
     const pending = runTargetedProviderCollection({
@@ -98,6 +119,7 @@ describe("runTargetedProviderCollection", () => {
         calls.push(target);
         if (target === "a") { startedA.resolve(); await releaseA.promise; }
         if (target === "b") { startedB.resolve(); await failB.promise; }
+        if (target === "c") startedC.resolve();
         return { provider: target, disposition: "none" };
       },
       retryDisposition: (result) => result.disposition,
@@ -109,12 +131,29 @@ describe("runTargetedProviderCollection", () => {
     try {
       await within(Promise.all([startedA.promise, startedB.promise]));
       failB.reject(failure);
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await within(startedC.promise);
       expect(settled).toBe(false);
-      expect([...calls].sort()).toEqual(["a", "b"]);
+      expect([...calls].sort()).toEqual(["a", "b", "c"]);
     } finally { failB.reject(failure); releaseA.resolve(); await settledOutcome; }
     expect(await settledOutcome).toBe(failure);
-    expect([...calls].sort()).toEqual(["a", "b"]);
+    expect([...calls].sort()).toEqual(["a", "b", "c"]);
+  });
+
+  it("retries an independent source while another source is suspended", async () => {
+    const release = deferred<void>(), retried = deferred<void>();
+    const calls: string[] = [];
+    const pending = runTargetedProviderCollection({ targets: ["held", "healthy"], retryBudget: 1,
+      initialConcurrency: 2, initialLaneKeys: (target) => [target],
+      collect: async (target, attempt): Promise<Result> => {
+        calls.push(`${target}:${attempt}`);
+        if (target === "held") await release.promise;
+        if (target === "healthy" && attempt === 2) retried.resolve();
+        return { provider: target, disposition: target === "healthy" && attempt === 1 ? "immediate" : "none" };
+      }, retryDisposition: (result) => result.disposition,
+    });
+    try { await within(retried.promise); expect(calls).toContain("healthy:2"); }
+    finally { release.resolve(); await pending; }
+    expect((await pending).map((outcome) => outcome.attempts.length)).toEqual([1, 2]);
   });
 
   it("retries only the provider that missed its SLO", async () => {

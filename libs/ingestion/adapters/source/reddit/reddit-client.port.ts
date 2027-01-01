@@ -56,6 +56,7 @@ export type RedditRateLimitBudget = {
 
 export type RedditListSubredditPostsRequest = {
   readonly accessToken: string;
+  readonly signal?: AbortSignal;
   readonly userAgent?: string;
   readonly subreddit: string;
   readonly listing: RedditPostListing;
@@ -66,6 +67,7 @@ export type RedditListSubredditPostsRequest = {
 
 export type RedditSearchPostsRequest = {
   readonly accessToken: string;
+  readonly signal?: AbortSignal;
   readonly userAgent?: string;
   readonly query: string;
   readonly sort?: RedditSearchSort;
@@ -76,6 +78,7 @@ export type RedditSearchPostsRequest = {
 
 export type RedditListPostCommentsRequest = {
   readonly accessToken: string;
+  readonly signal?: AbortSignal;
   readonly userAgent?: string;
   readonly postId: string;
   readonly subreddit?: string;

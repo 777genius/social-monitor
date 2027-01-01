@@ -32,6 +32,7 @@ export class RegistrySourceFetcherAdapter implements SourceFetcherPort {
   async fetch(
     command: FetchSourceItemsCommand,
   ): Promise<FetchSourceItemsResult> {
+    command.signal?.throwIfAborted();
     const provider = await this.registry.getProvider(command.providerKey);
 
     if (!provider) {
@@ -64,6 +65,7 @@ export class RegistrySourceFetcherAdapter implements SourceFetcherPort {
       });
     }
 
+    command.signal?.throwIfAborted();
     const context = this.buildContext(
       command,
       mergeSourceQueryParameters(initialConfig, planned.sourceQuery.parameters),
@@ -90,6 +92,7 @@ export class RegistrySourceFetcherAdapter implements SourceFetcherPort {
         plan,
         context,
       );
+      command.signal?.throwIfAborted();
       const filteredResult = filterByTargetPublishedWindow(
         scanned.result,
         context,
@@ -191,6 +194,7 @@ export class RegistrySourceFetcherAdapter implements SourceFetcherPort {
       sourceBindingId: command.sourceBindingId,
       scanJobId: command.scanJobId,
       correlationId: command.correlationId,
+      ...(command.signal === undefined ? {} : { signal: command.signal }),
     };
 
     return config === undefined ? baseContext : { ...baseContext, config };

@@ -303,6 +303,12 @@ jobs:
             PATH="/usr/lib/postgresql/18/bin:$PATH" timeout 600 python3 -B ops/deploy/provider-isolation/run-source-isolation-e2e.py
           fi
 
+      - name: Prove source isolation on native PostgreSQL 18
+        if: needs.security_contracts.outputs.tier == 'full' && matrix.shard == 1
+        env:
+          SOURCE_INDEPENDENCE_PG_BIN: /usr/lib/postgresql/18/bin
+        run: python3 scripts/run-source-independence-postgres.py
+
       - name: List the complete unit inventory before sharding
         if: needs.security_contracts.outputs.tier == 'full'
         run: |
@@ -868,6 +874,7 @@ jobs:
           npm run check:runtime-compose
           npm run check:production-lifecycle-runner:containment
           npm run check:production-deploy-lifecycle
+          python3 -m unittest discover -s ops/deploy/posts-only-current -p 'test_*.py'
       - name: Set up Python for X collector
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:

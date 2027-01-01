@@ -75,8 +75,8 @@ const run = async (): Promise<void> => {
 
   try {
     const handler = new ExecuteScanCommandHandler(executeScan, metrics, runtime);
-    const tenant = tenantId('10000000-0000-4000-8000-000000000011');
-    const workspace = workspaceId('10000000-0000-4000-8000-000000000012');
+    const tenant = tenantId('00000000-0000-4000-8000-000000000001');
+    const workspace = workspaceId('00000000-0000-4000-8000-000000000002');
     const result = await handler.handle({
       commandId: 'scan-rss-smoke',
       commandType: 'ingestion.scan.execute',
@@ -105,7 +105,6 @@ const run = async (): Promise<void> => {
       tenantId: tenant,
       workspaceId: workspace,
       sourceBindingId: 'rss-binding-smoke',
-      providerKey: 'rss',
     });
 
     if (result.fetched !== 2 || result.inserted !== 2 || result.projected !== 2) {

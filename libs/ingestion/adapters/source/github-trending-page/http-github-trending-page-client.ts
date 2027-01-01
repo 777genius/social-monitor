@@ -19,17 +19,18 @@ export class HttpGitHubTrendingPageClient implements GitHubTrendingPageClientPor
         accept: 'text/html,application/xhtml+xml',
         'user-agent': query.userAgent ?? 'social-monitor-mvp/0.1',
       },
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal: query.signal === undefined ? AbortSignal.timeout(this.timeoutMs) :
+        AbortSignal.any([query.signal, AbortSignal.timeout(this.timeoutMs)]),
     });
 
+    query.signal?.throwIfAborted();
     if (!response.ok) {
       throw new Error(`GitHub Trending page returned HTTP ${response.status}`);
     }
 
-    return parseGitHubTrendingRepositoriesHtml(
-      await response.text(),
-      query.limit,
-    );
+    const body = await response.text();
+    query.signal?.throwIfAborted();
+    return parseGitHubTrendingRepositoriesHtml(body, query.limit);
   }
 }
 
