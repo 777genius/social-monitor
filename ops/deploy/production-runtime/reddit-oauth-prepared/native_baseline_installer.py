@@ -8,8 +8,7 @@ import json
 import os
 from pathlib import Path
 import secrets
-
-import metadata_census
+import types
 
 
 def _require(condition, message):
@@ -22,6 +21,14 @@ def _source(r, op, path):
     raw = r.c.public(path, source=True, limit=op.MAX_JSON)
     _require(hashlib.sha256(raw).hexdigest() == op.PINS[path], 'installer source pin changed')
     return raw
+
+
+def _load_verified_census(r, op, path):
+    raw = _source(r, op, path)
+    module = types.ModuleType("verified_reddit_oauth_metadata_census")
+    module.__file__ = str(path)
+    exec(compile(raw, str(path), "exec", dont_inherit=True), module.__dict__)
+    return module
 
 
 def _unique(pairs):
@@ -65,13 +72,12 @@ def install_baseline(r):
     _require(os.geteuid() == 0 and type(r) is op.FixedRoute and r.fd == 9,
              'fixed root route with inherited fd9 required')
     root = op.LIB
-    _require(Path(__file__).resolve() == root / 'native_baseline_installer.py' and
-             Path(metadata_census.__file__).resolve() == root / 'metadata_census.py',
+    _require(Path(__file__).resolve() == root / 'native_baseline_installer.py',
              'installer imported outside pinned native profile')
     r.lock()
     r.pins()
-    for name in ('native_baseline_installer.py', 'metadata_census.py'):
-        _source(r, op, root / name)
+    _source(r, op, root / 'native_baseline_installer.py')
+    metadata_census = _load_verified_census(r, op, root / 'metadata_census.py')
     census = _source(r, op, root / 'metadata-census.sql')
     query = r.c.public(partial.base.QUERY, limit=op.MAX_JSON)
     combined = metadata_census.compose_coherent_query(query, census)

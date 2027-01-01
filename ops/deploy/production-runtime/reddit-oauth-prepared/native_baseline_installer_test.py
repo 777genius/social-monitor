@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import metadata_census
 spec = importlib.util.spec_from_file_location('native_baseline_installer', HERE / 'native_baseline_installer.py')
 installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
@@ -42,6 +43,18 @@ class PublishTest(unittest.TestCase):
                 self.assertEqual((root / 'target').read_bytes(), b'unchanged')
             finally:
                 os.close(fd)
+
+
+class SourceTest(unittest.TestCase):
+    def test_census_is_compiled_only_after_source_pin_matches(self):
+        path = Path('/fixed/metadata_census.py')
+        raw = b'value = 42\n'
+        op = SimpleNamespace(PINS={path: '0' * 64}, MAX_JSON=1000)
+        route = SimpleNamespace(c=SimpleNamespace(public=lambda *args, **kwargs: raw))
+        with self.assertRaisesRegex(ValueError, 'source pin changed'):
+            installer._load_verified_census(route, op, path)
+        op.PINS[path] = hashlib.sha256(raw).hexdigest()
+        self.assertEqual(installer._load_verified_census(route, op, path).value, 42)
 
 
 class CaptureTest(unittest.TestCase):
@@ -77,8 +90,8 @@ class CaptureTest(unittest.TestCase):
                 self.assertEqual(json.loads(payload)['census'], baseline)
             with patch.dict(sys.modules, {'physical_operator_epoch': op, 'partial_recovery_closure': partial}), \
                  patch.object(installer, '__file__', str(root / names[0])), \
-                 patch.object(installer.metadata_census, '__file__', str(root / names[1])), \
-                 patch.object(installer.metadata_census, 'compose_coherent_query', return_value=b'query'), \
+                 patch.object(installer, '_load_verified_census', return_value=metadata_census), \
+                 patch.object(metadata_census, 'compose_coherent_query', return_value=b'query'), \
                  patch.object(installer.os, 'geteuid', return_value=0), \
                  patch.object(installer.os, 'fstat', return_value=SimpleNamespace(st_uid=0, st_gid=0, st_mode=0o700)), \
                  patch.object(installer, '_publish', side_effect=publish):
