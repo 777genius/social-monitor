@@ -168,7 +168,7 @@ describe("PrismaSourceCandidateMemoryRepository", () => {
       fake.records[0] = { ...fake.records[0]!, fingerprint: "renewed", contentFingerprint: "renewed",
         expiresAt: new Date("2026-07-11T10:00:00.000Z") };
     };
-    await repository.remember({ ...memoryScope(), rememberedAt: new Date("2026-07-11T02:00:00.000Z"), candidates: [] });
+    await repository.remember({ ...otherScope, rememberedAt: new Date("2026-07-11T02:00:00.000Z"), candidates: [] });
     await expect(repository.screen({ ...otherScope, screenedAt: new Date("2026-07-11T02:00:00.000Z"),
       candidates: [{ externalId: "other-source-item", fingerprint: "renewed", contentFingerprint: "renewed" }],
     })).resolves.toMatchObject({ suppressedExternalIds: ["other-source-item"] });
