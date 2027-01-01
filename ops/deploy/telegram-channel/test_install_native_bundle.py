@@ -116,10 +116,24 @@ def replace(source, target):
     replacements += 1
     if scenario == 'mid-publication-failure' and replacements == 5:
         raise OSError('synthetic publication failure after existing and new targets')
-    return original_replace(source, target)
+    result = original_replace(source, target)
+    if (scenario.startswith('kill-after-') or scenario.startswith('recover-kill-after-')) and replacements == int(scenario.rsplit('-', 1)[1]):
+        os.kill(os.getpid(), 9)
+    return result
 installer.os.replace = replace
 os.umask(0o077)
-sys.argv = [str(pathlib.Path(sys.argv[1])), str(root / 'bundle.json')]
+if scenario == 'recover' or scenario.startswith('recover-kill-after-'):
+    backup = next(installer.STATE.glob('telegram-admission-install-*'))
+    original_lstat = pathlib.Path.lstat
+    def recovery_lstat(path, *args, **kwargs):
+        info = original_lstat(path, *args, **kwargs)
+        if path == backup:
+            return types.SimpleNamespace(st_mode=info.st_mode, st_uid=0, st_gid=0)
+        return info
+    pathlib.Path.lstat = recovery_lstat
+    sys.argv = [str(pathlib.Path(sys.argv[1])), '--recover', str(backup)]
+else:
+    sys.argv = [str(pathlib.Path(sys.argv[1])), str(root / 'bundle.json')]
 try:
     result = installer.main()
     error = None
@@ -141,7 +155,7 @@ def digest(raw):
 
 
 class NativeInstallerTests(unittest.TestCase):
-    def run_install(self, scenario='success'):
+    def run_install(self, scenario='success', *, tamper=None, kill_recovery=None):
         with tempfile.TemporaryDirectory(prefix='telegram-installer-test-') as directory:
             root = Path(directory)
             for name in ('lib', 'sbin', 'systemd', 'state'):
@@ -177,10 +191,34 @@ class NativeInstallerTests(unittest.TestCase):
                     fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 process = subprocess.run([sys.executable, '-I', '-S', '-B', '-c', CHILD, str(INSTALLER), str(root), scenario],
                     cwd=root, env={'PATH': '/usr/bin:/bin', 'LANG': 'C'}, capture_output=True, text=True, timeout=30, check=False)
+            pre_recovery = None
+            if scenario.startswith('kill-after-'):
+                self.assertEqual(process.returncode, -9, process.stderr)
+                if tamper == 'non-prefix':
+                    target = root / TARGETS[-1][0]
+                    target.write_text(entries[-1]['content'])
+                    target.chmod(TARGETS[-1][1])
+                elif tamper == 'backup':
+                    backup = next((root/'state').glob('telegram-admission-install-*'))
+                    (backup/'0.before').write_text('unrelated bytes')
+                if tamper:
+                    pre_recovery = {name: None if not (root/name).exists() else {
+                        'sha': digest((root/name).read_bytes()), 'mode': stat.S_IMODE((root/name).stat().st_mode)}
+                        for name, _, _ in TARGETS}
+                if kill_recovery is not None:
+                    killed = subprocess.run([sys.executable, '-I', '-S', '-B', '-c', CHILD, str(INSTALLER), str(root),
+                                             'recover-kill-after-' + str(kill_recovery)],
+                        cwd=root, env={'PATH': '/usr/bin:/bin', 'LANG': 'C'}, capture_output=True, text=True, timeout=30, check=False)
+                    self.assertEqual(killed.returncode, -9, killed.stderr)
+                process = subprocess.run([sys.executable, '-I', '-S', '-B', '-c', CHILD, str(INSTALLER), str(root), 'recover'],
+                    cwd=root, env={'PATH': '/usr/bin:/bin', 'LANG': 'C'}, capture_output=True, text=True, timeout=30, check=False)
             self.assertEqual(process.returncode, 0, process.stderr)
             lines = [line for line in process.stdout.splitlines() if line.startswith('SANDBOX_RESULT=')]
             self.assertEqual(len(lines), 1, process.stdout + process.stderr)
-            return json.loads(lines[0].split('=', 1)[1]), before, after
+            result = json.loads(lines[0].split('=', 1)[1])
+            if pre_recovery is not None:
+                result['pre_recovery'] = pre_recovery
+            return result, before, after
 
     def test_success_keeps_units_disabled_and_publishes_exact_bytes_and_modes_under_umask_077(self):
         result, _, expected = self.run_install()
@@ -208,6 +246,36 @@ class NativeInstallerTests(unittest.TestCase):
         self.assertEqual(result['targets'], expected)
         self.assertEqual(result['events'].count('admit'), 2)
         self.assertEqual(result['staged'], [])
+
+    def test_sigkill_after_each_publication_recovers_the_exact_predecessor(self):
+        for count in range(1, len(TARGETS) + 1):
+            with self.subTest(publication=count):
+                result, expected, _ = self.run_install('kill-after-' + str(count))
+                self.assertEqual(result['code'], 0, result)
+                self.assertEqual(result['targets'], expected)
+                self.assertEqual(result['events'].count('admit'), 1)
+                self.assertEqual(result['staged'], [])
+
+    def test_sigkill_after_commit_marker_does_not_revert_installed_chain(self):
+        result, _, expected = self.run_install('kill-after-' + str(len(TARGETS) + 1))
+        self.assertEqual(result['code'], 78, result)
+        self.assertEqual(result['targets'], expected)
+        self.assertNotIn('admit', result['events'])
+
+    def test_recovery_refuses_foreign_vector_or_changed_preimage_without_writing(self):
+        for tamper in ('non-prefix', 'backup'):
+            with self.subTest(tamper=tamper):
+                result, _, _ = self.run_install('kill-after-5', tamper=tamper)
+                self.assertEqual(result['code'], 78, result)
+                self.assertEqual(result['targets'], result['pre_recovery'])
+                self.assertNotIn('admit', result['events'])
+
+    def test_sigkill_during_recovery_can_be_resumed(self):
+        for step in (1, 3):
+            with self.subTest(rollback_rename=step):
+                result, expected, _ = self.run_install('kill-after-9', kill_recovery=step)
+                self.assertEqual(result['code'], 0, result)
+                self.assertEqual(result['targets'], expected)
 
     def test_busy_real_flock_returns_75_without_admission_or_publication(self):
         result, expected, _ = self.run_install('busy-lock')

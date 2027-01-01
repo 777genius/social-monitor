@@ -3,6 +3,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import stat
@@ -105,12 +106,7 @@ def interrupted(signum, _frame):
     raise RuntimeError('installation interrupted by signal ' + str(signum))
 
 
-def main():
-    need(os.geteuid() == 0 and Path('/etc/machine-id').read_text().strip() == MACHINE,
-         'fixed production root required')
-    need(len(sys.argv) == 2, 'expected reviewed bundle path')
-    bundle_path = Path(sys.argv[1])
-    raw = existing(bundle_path, 0o600)
+def parse_bundle(raw):
     need(len(raw) <= 2_000_000, 'bundle too large')
     bundle = json.loads(raw, object_pairs_hook=unique)
     need(set(bundle) == {'version', 'machineId', 'files'} and type(bundle['version']) is int
@@ -123,9 +119,100 @@ def main():
         path = Path(item['path'])
         need(path in ALLOWED and path not in files and type(item['mode']) is int
              and item['mode'] == ALLOWED[path] and type(item['content']) is str, 'unexpected bundle target')
+        before = item['beforeSha256']
+        need(before is None or isinstance(before, str) and re.fullmatch(r'[0-9a-f]{64}', before),
+             'invalid predecessor digest')
         content = item['content'].encode('utf-8')
         need(0 < len(content) <= 200_000 and digest(content) == item['afterSha256'], 'bundle content changed')
         files[path] = (item, content)
+    return files
+
+
+def rollback_cascade(files, before, prefix):
+    """Rollback only the exact published prefix; restartable after every rename."""
+    paths = list(files)
+    def check(count):
+        for i, path in enumerate(paths):
+            item, content = files[path]
+            expected = content if i < count else before[path]
+            need((not os.path.lexists(path)) if expected is None else existing(path, item['mode']) == expected,
+                 'recovery cascade changed: ' + str(path))
+    check(prefix)
+    for i in range(prefix - 1, -1, -1):
+        check(i + 1)
+        path = paths[i]
+        if before[path] is None:
+            path.unlink()
+        else:
+            restore = path.parent / ('.telegram-restore-' + uuid.uuid4().hex)
+            write_new(restore, before[path], files[path][0]['mode'])
+            os.replace(restore, path)
+        sync_dir(path.parent)
+    check(0)
+
+
+def recover_cascade(backup):
+    """Under fd9, accept only an exact prefix of the recorded publication."""
+    need(backup.parent == STATE and re.fullmatch(r'telegram-admission-install-[0-9a-f-]{36}', backup.name),
+         'invalid recovery backup path')
+    info = backup.lstat()
+    need(stat.S_ISDIR(info.st_mode) and info.st_uid == info.st_gid == 0
+         and stat.S_IMODE(info.st_mode) == 0o700, 'unsafe recovery backup')
+    raw = existing(backup / 'bundle.json', 0o600)
+    files = parse_bundle(raw)
+    need(existing(backup / 'READY', 0o600) == (digest(raw) + '\n').encode(), 'backup not durable')
+    need(not os.path.lexists(backup / 'COMMITTED'), 'already committed; no rollback')
+    before = {}
+    for index, (path, (item, _)) in enumerate(files.items()):
+        if item['beforeSha256'] is None:
+            before[path] = None
+        else:
+            saved = existing(backup / (str(index) + '.before'), 0o600)
+            need(digest(saved) == item['beforeSha256'], 'backup predecessor changed')
+            before[path] = saved
+    paths = list(files)
+    pending = []
+    for index, (path, (item, content)) in enumerate(files.items()):
+        staged = path.parent / ('.telegram-stage-' + backup.name + '-' + str(index))
+        if os.path.lexists(staged):
+            need(existing(staged, item['mode']) == content, 'pending source changed')
+            pending.append(staged)
+    candidates = []
+    for count in range(len(paths) + 1):
+        valid = True
+        for i, path in enumerate(paths):
+            item, content = files[path]
+            expected = content if i < count else before[path]
+            try:
+                matches = not os.path.lexists(path) if expected is None else existing(path, item['mode']) == expected
+            except (OSError, ValueError):
+                matches = False
+            if not matches:
+                valid = False
+                break
+        if valid:
+            candidates.append(count)
+    need(candidates, 'unknown or non-prefix recovery cascade')
+    telegram_units_quiet()
+    rollback_cascade(files, before, max(candidates))
+    for staged in pending:
+        staged.unlink()
+        sync_dir(staged.parent)
+    admission()
+    subprocess.run(['systemctl', 'daemon-reload'], check=True, timeout=30)
+    telegram_units_quiet()
+    print(json.dumps({'status': 'restored_timer_disabled', 'backup': str(backup), 'files': len(files)}))
+    return 0
+
+
+def main():
+    need(os.geteuid() == 0 and Path('/etc/machine-id').read_text().strip() == MACHINE,
+         'fixed production root required')
+    recovering = len(sys.argv) == 3 and sys.argv[1] == '--recover'
+    need(recovering or len(sys.argv) == 2, 'expected reviewed bundle path or --recover backup')
+    bundle_path = Path(sys.argv[2] if recovering else sys.argv[1])
+    raw = None if recovering else existing(bundle_path, 0o600)
+    files = None if recovering else parse_bundle(raw)
     # The fd number is part of the unchanged native fence contract.
     lock = STATE / '.posts-once.lock'
     existing(lock, 0o600)
@@ -141,6 +228,8 @@ def main():
         os.close(fd)
     os.set_inheritable(9, True)
     need(os.fstat(9).st_ino == lock.lstat().st_ino, 'global lock rebound')
+    if recovering:
+        return recover_cascade(bundle_path)
     admission()  # Native owner/yield/source/closed-role checks before any mutation.
     telegram_units_quiet()
     for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
@@ -166,6 +255,7 @@ def main():
         sync_dir(TG.parent)
     backup = STATE / ('telegram-admission-install-' + str(uuid.uuid4()))
     backup.mkdir(mode=0o700)
+    sync_dir(STATE)
     write_new(backup / 'bundle.json', raw, 0o600)
     staged = {}
     for index, (path, (item, content)) in enumerate(files.items()):
@@ -174,6 +264,10 @@ def main():
         pending = path.parent / ('.telegram-stage-' + backup.name + '-' + str(index))
         write_new(pending, content, item['mode'])
         staged[path] = pending
+    for directory in {path.parent for path in staged}:
+        sync_dir(directory)
+    sync_dir(backup)
+    write_new(backup / 'READY', (digest(raw) + '\n').encode(), 0o600)
     sync_dir(backup)
     published = []
     try:
@@ -208,6 +302,10 @@ def main():
         for pending in staged.values():
             if os.path.lexists(pending):
                 pending.unlink()
+    committed_pending = backup / '.COMMITTED.pending'
+    write_new(committed_pending, (digest(raw) + '\n').encode(), 0o600)
+    os.replace(committed_pending, backup / 'COMMITTED')
+    sync_dir(backup)
     print(json.dumps({'status': 'installed_timer_disabled', 'backup': str(backup), 'files': len(files)}))
     return 0
 
