@@ -1,6 +1,9 @@
 """Real disposable PG17/18 catalog regression; never uses production data."""
 import importlib.util
 import copy
+import hashlib
+import types
+from unittest.mock import patch
 import json
 import os
 from pathlib import Path
@@ -152,6 +155,59 @@ class CensusTest(unittest.TestCase):
                 self.psql("ALTER ROLE unrelated_collector VALID UNTIL '2019-01-01 00:00:00+00'")
         finally:
             self.psql("ALTER ROLE social_monitor_collection_v2 VALID UNTIL '2019-01-01 00:00:00+00'")
+
+    def test_registered_claim_guard_runs_on_real_postgres(self):
+        render = types.ModuleType('render_guard')
+        render.decode = json.loads
+        def need(value, message):
+            if not value:
+                raise ValueError(message)
+        render.need = need
+        with patch.dict(sys.modules, {'render_guard': render}):
+            spec = importlib.util.spec_from_file_location('oauth_admission_test', HERE/'current_reddit_oauth_import_admission.py')
+            admission = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(admission)
+        attempt = '20261227T010203Z-11111111-1111-1111-1111-111111111111'
+        key, plan = 'a'*64, 'b'*64
+        scope = {k:f'00000000-0000-7000-8000-{i:012d}' for i,k in enumerate(('tenantId','workspaceId','interestId','sourceBindingId'),1)}
+        scope['providerKey'] = 'reddit'
+        part = {'key':key, 'day':'2026-12-19', 'planSha256':plan, 'selectedIds':['t3_test01']}
+        manifest = {'schemaVersion':1, 'mode':'reddit-oauth-prepared', 'datasetSha256':'c'*64,
+            'eligibilityManifestSha256':'d'*64, 'overridesSha256':'e'*64, 'bindingConfigSha256':'f'*64,
+            'scope':scope, 'scanPolicy':{'id':'00000000-0000-7000-8000-000000000005',
+            'intervalSeconds':60,'freshnessSeconds':60,'retryBudget':0}, 'partitions':[part]}
+        manifest_raw = json.dumps(manifest,separators=(',',':')).encode()
+        manifest_sha = hashlib.sha256(manifest_raw).hexdigest()
+        profile = {'manifestSha256':manifest_sha, 'manifest':manifest, 'image':'sha256:'+'2'*64,
+                   'inputHostRoot':'/var/lib/platform/social-monitor/reddit-oauth-inputs/fixture'}
+        profile_raw = json.dumps(profile,separators=(',',':')).encode()
+        admission.PROFILE_SHA = hashlib.sha256(profile_raw).hexdigest(); admission.FROZEN_PROFILE = profile
+        claim = json.dumps({'schemaVersion':1,'mode':'reddit-oauth-prepared','attemptId':attempt,
+            'manifestSha256':manifest_sha,'partitionKey':key,'planSha256':plan},separators=(',',':')).encode()
+        path = Path('/fixture/attempt')
+        files = {admission.PROFILE:profile_raw,admission.MANIFEST:manifest_raw,
+            path/'import-claim'/'reddit-oauth-import-claim.json':claim,
+            admission.JOURNALS/('dataset-'+'c'*64+'.manifest-pin'):(manifest_sha+'\n').encode(),
+            admission.JOURNALS/(key+'.native-claim'):f'id={attempt} plan_sha256={plan} manifest_sha256={manifest_sha}\n'.encode()}
+        collector = next(row['oid'] for row in self.good['roles'] if row['name']=='social_monitor_collection_v2')
+        self.psql(f"SELECT social_monitor_oauth_receipt.register_admission('{attempt}','{manifest_sha}','{key}','{plan}',"
+                  f"'{scope['tenantId']}'::uuid,'{scope['workspaceId']}'::uuid,'{scope['interestId']}'::uuid,"
+                  f"'{scope['sourceBindingId']}'::uuid,'{part['day']}'::date,ARRAY['reddit:t3_test01'])")
+        try:
+            runtime = types.SimpleNamespace(c=types.SimpleNamespace(public=lambda p:files[p]),
+                expected={'guard':{'collector_oid':collector}},peer=lambda sql:self.psql(sql).strip())
+            state=f'STARTED mode={admission.MODE} import={key} claim_sha256={hashlib.sha256(claim).hexdigest()}'.encode()
+            admission.open_claim(runtime,path,state,attempt)
+            sql = ('BEGIN; LOCK TABLE social_monitor_oauth_receipt.admissions, social_monitor_oauth_receipt.active_writer, '
+                   'social_monitor_oauth_receipt.commits IN SHARE ROW EXCLUSIVE MODE; DO $claim$ BEGIN '
+                   + runtime._reddit_oauth_claim_guard + ' END $claim$; ROLLBACK;')
+            self.psql(sql)
+            self.psql(f"UPDATE social_monitor_oauth_receipt.active_writer SET attempt_id=NULL WHERE attempt_id='{attempt}'")
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.psql(sql)
+        finally:
+            self.psql(f"DELETE FROM social_monitor_oauth_receipt.active_writer WHERE writer_oid={collector}; "
+                      f"DELETE FROM social_monitor_oauth_receipt.admissions WHERE attempt_id='{attempt}'")
 
     def test_catalog_cas_executes_and_refuses_real_drift(self):
         self.verify(self.good)
