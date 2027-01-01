@@ -40,6 +40,12 @@ COPY scripts/lib/hn-archive-missing-policy.ts scripts/lib/hn-archive-missing-nor
 COPY scripts/import-reddit-archive-missing.ts ./scripts/
 COPY scripts/lib/reddit-archive-finite-policy.ts scripts/lib/reddit-archive-finite-dependencies.ts ./scripts/lib/
 COPY scripts/backfill/reddit-archive-write/plan.ts scripts/backfill/reddit-archive-write/internal-writer.ts ./scripts/backfill/reddit-archive-write/
+# Prepared Reddit importer and its bounded typed source closure.
+COPY scripts/import-reddit-oauth-prepared.ts ./scripts/
+COPY scripts/lib/reddit-oauth-prepared-plan.ts scripts/lib/reddit-oauth-prepared-fetcher.ts \
+  scripts/lib/reddit-oauth-native-manifest.ts scripts/lib/reddit-oauth-native-writer.ts \
+  scripts/lib/reddit-oauth-native-guard.ts scripts/lib/reddit-oauth-utc-day.ts \
+  scripts/lib/reddit-historical-atomic-projection.ts scripts/lib/reddit-historical-missing-only.ts ./scripts/lib/
 # Sep24 source entrypoints and their script closure. Publication grants no capture authority.
 COPY scripts/materialize-social-sep24-private-inputs.ts \
   scripts/export-reddit-sep24-public.ts scripts/export-rss-sep24-selected.ts \
