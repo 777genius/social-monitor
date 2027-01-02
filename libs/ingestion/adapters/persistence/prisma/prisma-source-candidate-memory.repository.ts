@@ -73,6 +73,8 @@ export class PrismaSourceCandidateMemoryRepository implements SourceCandidateMem
       where: {
         tenantId: command.tenantId,
         workspaceId: command.workspaceId,
+        sourceBindingId: command.sourceBindingId,
+        providerKey: command.providerKey,
         expiresAt: { lte: command.rememberedAt },
       },
       orderBy: { expiresAt: "asc" },
@@ -84,8 +86,10 @@ export class PrismaSourceCandidateMemoryRepository implements SourceCandidateMem
           where: {
             tenantId: command.tenantId,
             workspaceId: command.workspaceId,
-            id: { in: expired.map((record) => record.id) },
+            sourceBindingId: command.sourceBindingId,
+            providerKey: command.providerKey,
             expiresAt: { lte: command.rememberedAt },
+            id: { in: expired.map((record) => record.id) },
           },
         }),
       );

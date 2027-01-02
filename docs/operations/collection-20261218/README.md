@@ -65,6 +65,15 @@ source-item writes and checks that the next source writes and advances while
 the partial source's cursor remains unchanged. That setup does not install production
 RLS or prove production migration history, role fencing or hung-process isolation.
 
+Candidate-memory cleanup is now scoped to the invoking binding and provider,
+and rechecks expiry at deletion to retain a record refreshed after selection.
+The disposable PostgreSQL E2E verifies that a different binding's expired memory
+survives; a unit test covers the refresh race. This makes the write narrower,
+but expired memory for a disabled or inactive binding will no longer be purged
+by other sources. A separately authorized, bounded retention process is needed
+to restore workspace-wide eventual cleanup before treating this as a complete
+retention solution. This code change has not been installed in production.
+
 The separate `provider-reconciliation-cascade.patch` includes the native policy
 and coordinator proof changes together with their observed hash cascade. It is
 verified forward and backward with `verify-reconciliation-cascade.py` against
