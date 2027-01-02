@@ -136,6 +136,7 @@ jobs:
     timeout-minutes: 45
     outputs:
       tier: ${{ steps.select.outputs.tier }}
+      frontend: ${{ steps.select.outputs.frontend }}
 
     steps:
       - name: Check out the review commit
@@ -157,6 +158,7 @@ jobs:
           PR_BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
+          echo "frontend=true" >> "$GITHUB_OUTPUT"
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
             echo "tier=full" >> "$GITHUB_OUTPUT"
             exit 0
@@ -327,11 +329,8 @@ jobs:
         run: |
           set -euo pipefail
           unit_ignore="$(node scripts/ci/verify-jest-shard-completeness.mjs --ignore-pattern ops/ci/jest-inventory-exclusions.txt)"
-          # Provisional shard2 pilot; keep all other executions serial.
-          unit_workers=(--runInBand)
-          if [ "${{ matrix.shard }}" = 2 ]; then
-            unit_workers=(--maxWorkers=2)
-          fi
+          # Bounded two-worker execution for every shard; inventory stays serial.
+          unit_workers=(--maxWorkers=2)
           node scripts/run-with-timeout.mjs --timeout-ms 2700000 --node-options "--max-old-space-size=4096 --experimental-vm-modules" -- ./node_modules/.bin/jest --config jest.config.ts "${unit_workers[@]}" --shard=${{ matrix.shard }}/6 --testPathIgnorePatterns="$unit_ignore" --coverage --coverageDirectory=coverage --coverageReporters=lcovonly --json --outputFile=reports/execution.json
 
       - name: Upload unit execution and inventory data
@@ -410,6 +409,7 @@ jobs:
         env:
           IMPACT_RESULT: ${{ needs.security_contracts.result }}
           IMPACT_TIER: ${{ needs.security_contracts.outputs.tier }}
+          FRONTEND_RELEVANT: ${{ needs.security_contracts.outputs.frontend }}
           STATIC_RESULT: ${{ needs.static_quality.result }}
           SECURITY_RESULT: ${{ needs.security_contracts.result }}
           FRONTEND_RESULT: ${{ needs.frontend.result }}
@@ -445,7 +445,7 @@ jobs:
           expected_heavy=skipped
           [[ "$IMPACT_TIER" == full ]] && expected_heavy=success
           expected_frontend=skipped
-          [[ "$IMPACT_TIER" != docs ]] && expected_frontend=success
+          if [[ "$IMPACT_TIER" != docs && "$FRONTEND_RELEVANT" == true ]]; then expected_frontend=success; fi
           assert_result frontend "$FRONTEND_RESULT" "$expected_frontend"
           assert_result backend_unit_shards "$BACKEND_UNIT_SHARDS_RESULT" success
           assert_result backend_build_contracts "$BACKEND_BUILD_CONTRACTS_RESULT" "$expected_heavy"
@@ -935,7 +935,7 @@ jobs:
   frontend:
     name: Flutter architecture and tests
     needs: security_contracts
-    if: github.event_name != 'pull_request' || needs.security_contracts.outputs.tier != 'docs'
+    if: github.event_name != 'pull_request' || (needs.security_contracts.outputs.tier != 'docs' && needs.security_contracts.outputs.frontend == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 

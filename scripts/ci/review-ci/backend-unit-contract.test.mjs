@@ -160,7 +160,7 @@ test('coverage metadata and downloaded-file behavior', () => {
 
 // Execute the actual inventory and runtime shell with synthetic node argv capture.
 // This proves Bash array expansion and one execution per shard without running Jest.
-test('unit worker argv is bounded to shard2 and inventory is always serial', () => {
+test('unit worker argv is bounded to two workers and inventory is always serial', () => {
   const steps = currentJobs.backend_unit_shards.steps;
   const inventory = steps.find((step) => step.name === 'List the complete unit inventory before sharding').run;
   const runtime = steps.find((step) => step.name === 'Run backend unit tests once with coverage').run;
@@ -184,7 +184,7 @@ test('unit worker argv is bounded to shard2 and inventory is always serial', () 
           'scripts/run-with-timeout.mjs', '--timeout-ms', kind === 'inventory' ? '120000' : '2700000',
           '--node-options', kind === 'inventory' ? '--max-old-space-size=2048' : '--max-old-space-size=4096 --experimental-vm-modules',
           '--', './node_modules/.bin/jest', '--config', 'jest.config.ts',
-          kind === 'runtime' && shard === 2 ? '--maxWorkers=2' : '--runInBand',
+          kind === 'runtime' ? '--maxWorkers=2' : '--runInBand',
           ...(kind === 'runtime' ? [`--shard=${shard}/6`] : []),
           '--testPathIgnorePatterns=/synthetic-excluded/',
           ...(kind === 'inventory' ? ['--listTests', '--json'] : [
