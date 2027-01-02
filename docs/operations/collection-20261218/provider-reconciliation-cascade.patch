@@ -1,0 +1,139 @@
+--- a/usr/local/sbin/social-monitor-posts-provider-policy.sh
++++ b/usr/local/sbin/social-monitor-posts-provider-policy.sh
+@@ -531,3 +531,3 @@
+-      # Provider-outage class: every scan succeeded or failed as an unavailable or unclassified provider that returned nothing;
+-      # at most two providers failed and at least three succeeded. This classifies the slot as partial only,
+-      # never as provider coverage.
++      # Provider-outage class: completed scans may close as partial when failed
++      # providers returned nothing. More than two failures require explicit
++      # provider kinds; this never certifies any provider coverage.
+@@ -541 +541,4 @@
+-             elif .observability.coverageState == "partial" then
++             elif (.observability.coverageState == "partial" or
++                   (.observability.coverageState == "degraded" and
++                    .observability.failureKind == "rate_limited" and
++                    (.observability.rateLimitEventCount | type == "number" and . > 0 and floor == .))) then
+@@ -556 +559,7 @@
+-          $failed >= 1 and $failed <= 2 and $succeeded >= 3 and $failed + $succeeded == 5 and
++          $failed >= 1 and $failed <= 5 and $failed + $succeeded == 5 and
++          # Retain the existing unknown-error class for up to two failures only.
++          # Larger outages must be explicit provider failures; an unclassified
++          # infrastructure problem is not proof of a source-local outcome.
++          (($failed <= 2 and $succeeded >= 3) or
++           ([.scans[] | select(.status == "failed") |
++             select(.observability.failureKind == "unknown")] | length) == 0) and
+--- a/usr/local/lib/social-monitor/collector-coordination/coordinator.py
++++ b/usr/local/lib/social-monitor/collector-coordination/coordinator.py
+@@ -20 +20 @@
+-from terminal_evidence import artifact_digest, main_proof, telegram_proof
++from terminal_evidence import artifact_digest, main_proof, main_reconciled_proof, telegram_proof
+@@ -111,0 +112,13 @@
++        status,_ = fields(state)
++        if status == 'PARTIAL_RECONCILED':
++            # Called only after the native prior-history guard validates this exact
++            # receipt, artifact, backup and role under the inherited lock. Unlike
++            # a successful slot, this path retains a fired watchdog as evidence.
++            need(not any(os.path.lexists(record.path/name) for name in (
++                'state.next','reconciliation.receipt.next','reconciliation-proof.next')),
++                'main-reconciled-pending')
++            failed,completed=record.read('failed-state',with_mtime=True)
++            need(completed<=now,'main-reconciled-time-future')
++            return main_reconciled_proof(binding,started,state,failed,
++                record.read('reconciliation-proof'),record.read('reconciliation.receipt'),
++                artifact_digest(artifact),completed)
+--- a/usr/local/lib/social-monitor/collector-coordination/records.py
++++ b/usr/local/lib/social-monitor/collector-coordination/records.py
+@@ -33 +33,2 @@
+-                     'completion-proof','slot-seal','terminal-proof','result.json'),
++                     'completion-proof','slot-seal','terminal-proof','result.json',
++                     'failed-state','reconciliation.receipt','reconciliation-proof'),
+--- a/usr/local/lib/social-monitor/collector-coordination/terminal_evidence.py
++++ b/usr/local/lib/social-monitor/collector-coordination/terminal_evidence.py
+@@ -33,0 +34,51 @@
++
++
++
++def main_reconciled_proof(binding, started, state, failed, proof, native_receipt,
++                          artifact_sha, completed):
++    """Bind an already native-validated reconciliation without inventing a slot seal.
++
++    Caller must first complete the native prior-history validation under fd9 and
++    recheck native role/container/watchdog closure before committing the receipt.
++    ``completed`` is the retained failed state's mtime, not reconciliation time.
++    """
++    status, current = fields(state)
++    prior_status, prior = fields(failed)
++    start_status, initial = fields(started)
++    need(native_receipt.endswith(b'\n') and native_receipt.count(b'\n') == 1,
++         'main-reconciled-receipt-line')
++    # Evidence fields repeat state/artifact hashes later in the native receipt.
++    # Bind its fixed prefix; the native history guard validates the full line.
++    parts = native_receipt.rstrip(b'\n').split(b' ')
++    need(len(parts) >= 12, 'main-reconciled-receipt-shape')
++    receipt_status, values = fields(b' '.join(parts[:11]) + b'\n')
++    failed_sha = digest(failed)
++    receipt_sha = digest(native_receipt)
++    identity = ('mode', 'date', 'artifact', 'slot')
++    need(start_status == 'STARTED' and initial.get('mode') == 'current-slot'
++         and status == 'PARTIAL_RECONCILED' and prior_status == 'FAILED_POSSIBLE_WRITES'
++         and all(isinstance(initial.get(key), str) and initial[key] != ''
++                 and current.get(key) == prior.get(key) == initial[key] for key in identity)
++         and current.get('artifact') == binding['artifact']
++         and digest(started) == binding['started_sha256']
++         and prior.get('collector_exit') == '1' and prior.get('exit') == '1'
++         and initial.get('before') == prior.get('before')
++         and all(re.fullmatch(r'[0-9]+,[0-9]+', current.get(key, ''))
++                 and current[key] == prior.get(key) for key in ('before', 'after')),
++         'main-reconciled-identity')
++    need(current.get('failed_sha256') == failed_sha
++         and current.get('artifact_sha256') == artifact_sha
++         and current.get('receipt_sha256') == receipt_sha
++         and proof == (f'sha256={digest(state)} failed_sha256={failed_sha} '
++                       f'artifact_sha256={artifact_sha} receipt_sha256={receipt_sha}\n').encode(),
++         'main-reconciled-proof-linkage')
++    need(receipt_status == 'PARTIAL' and values.get('id') == binding['attempt']
++         and values.get('state_sha256') == failed_sha
++         and values.get('artifact_sha256') == artifact_sha
++         and values.get('before') == current.get('before')
++         and values.get('after') == current.get('after')
++         and values.get('role_closed') == '1' and values.get('container_absent') == '1',
++         'main-reconciled-receipt-linkage')
++    return receipt(binding, state, artifact_sha,
++                   sha({'reconciliation': digest(proof), 'receipt': receipt_sha,
++                        'failed': failed_sha}), 'PARTIAL', completed)
+--- a/usr/local/lib/social-monitor/collector-coordination/coordinator-hook.sh
++++ b/usr/local/lib/social-monitor/collector-coordination/coordinator-hook.sh
+@@ -10 +10 @@
+-84d1b0ccb57a85e118e9ecb9de6aff987e794042c2916a54da5a2eacd3d2a172 /usr/local/lib/social-monitor/collector-coordination/coordinator.py
++85bf0a1448325b11ae42eef92d281f225852a686146e5c3b301109e38fac1e15 /usr/local/lib/social-monitor/collector-coordination/coordinator.py
+@@ -14,2 +14,2 @@
+-9998b2ef378ce3f6ba3b1b3a78e9e51869fe8587bd6aa8fa2898fb8179bc4645 /usr/local/lib/social-monitor/collector-coordination/records.py
+-88dd35da59031823caa28cb36ece6d3c478e76133a7d5ac12bc837d4c17c67dc /usr/local/lib/social-monitor/collector-coordination/terminal_evidence.py
++89af8a480201b62c03fd1c29715b03f0b013317b6f470b50a91e714356a1ebb0 /usr/local/lib/social-monitor/collector-coordination/records.py
++91f720d4b3ef95cefe2cd8373bc460376a51cb1d77c37b87042d3879f2bd9f2e /usr/local/lib/social-monitor/collector-coordination/terminal_evidence.py
+--- a/var/lib/platform/social-monitor/tg-extra/run-channels.sh
++++ b/var/lib/platform/social-monitor/tg-extra/run-channels.sh
+@@ -7 +7 @@
+-     $(sha256sum "$coordination_hook" | cut -d' ' -f1) == e8b2770cc7deefb63943e71024585181a5305bbb851b17b821842b508e1e8d5f ]] || exit 78
++     $(sha256sum "$coordination_hook" | cut -d' ' -f1) == ac21fb24cd8b264ce40b02d7948f423ccb4d38c615d582994169367c75ec249f ]] || exit 78
+--- a/usr/local/sbin/social-monitor-posts-once
++++ b/usr/local/sbin/social-monitor-posts-once
+@@ -37 +37 @@
+-   $(sha256sum "$provider_policy" | cut -d' ' -f1) == 1d86ed8fbe0e296fdc5fd5c3cf00df57c2864ffd845c6df0695424baf1340359 ]] || exit 78
++   $(sha256sum "$provider_policy" | cut -d' ' -f1) == 0bdcf96acec5c7b3e4eb13cdcc16114e983a8abb03f1897b86fb649a4f24bf43 ]] || exit 78
+@@ -708 +708 @@
+-     $(sha256sum "$coordination_hook" | cut -d' ' -f1) == e8b2770cc7deefb63943e71024585181a5305bbb851b17b821842b508e1e8d5f ]] || exit 78
++     $(sha256sum "$coordination_hook" | cut -d' ' -f1) == ac21fb24cd8b264ce40b02d7948f423ccb4d38c615d582994169367c75ec249f ]] || exit 78
+--- a/usr/local/lib/social-monitor/current-source-guard/physical_operator_epoch.py
++++ b/usr/local/lib/social-monitor/current-source-guard/physical_operator_epoch.py
+@@ -91 +91 @@
+-    Path('/var/lib/platform/social-monitor/github-archive-nov06-7f4e8d13/2026-11-06/packet.json'): 'f2207308ca52289d864269b699768ccb18d563d12fbcc809248d59b433c11dc7', Path('/var/lib/platform/social-monitor/github-archive-nov06-7f4e8d13/2026-11-06/archive.json'): 'c4d35bd47ccccf00ca4c1db744d516059bec92f8c3ed1ba3060ae463e4fcc8a0', Path('/var/lib/platform/social-monitor/github-archive-nov23-7f4e8d13/2026-11-23/packet.json'): 'f810646b39ec499f1a973c7c29ec73a153a37eccc68a722d22426f96e5dcb752', Path('/var/lib/platform/social-monitor/github-archive-nov23-7f4e8d13/2026-11-23/archive.json'): 'd829736d675cc1908ddec6d6a4edde08a182e14e5d8010a1f4ec4f1e6eb2e884', Path('/var/lib/platform/social-monitor/github-archive-week-7f4e8d13/2026-11-27/packet.json'): '0d45f8d88c4cce126e175dc67d993c1b0153d997b7b98cfb88088a646f1e57f1', Path('/var/lib/platform/social-monitor/github-archive-week-7f4e8d13/2026-11-27/archive.json'): '2c5439adbb093ab2adee4f53a00112c291f218aae6e104090fcfcdf1f0603baf', Path('/var/lib/platform/social-monitor/github-archive-week-7f4e8d13/2026-11-22/packet.json'): 'b828d7e7a075908757f0a1f13d5f00c0e478def248854a435fe3a3ac4c28d63a', Path('/var/lib/platform/social-monitor/github-archive-week-7f4e8d13/2026-11-22/archive.json'): 'af72c24b1e5b2daa278b060eedff32fc3033edaf1196ce78f1bee828c2c40f5d', Path('/usr/local/sbin/social-monitor-posts-provider-policy.sh'): '1d86ed8fbe0e296fdc5fd5c3cf00df57c2864ffd845c6df0695424baf1340359',
++    Path('/var/lib/platform/social-monitor/github-archive-nov06-7f4e8d13/2026-11-06/packet.json'): 'f2207308ca52289d864269b699768ccb18d563d12fbcc809248d59b433c11dc7', Path('/var/lib/platform/social-monitor/github-archive-nov06-7f4e8d13/2026-11-06/archive.json'): 'c4d35bd47ccccf00ca4c1db744d516059bec92f8c3ed1ba3060ae463e4fcc8a0', Path('/var/lib/platform/social-monitor/github-archive-nov23-7f4e8d13/2026-11-23/packet.json'): 'f810646b39ec499f1a973c7c29ec73a153a37eccc68a722d22426f96e5dcb752', Path('/var/lib/platform/social-monitor/github-archive-nov23-7f4e8d13/2026-11-23/archive.json'): 'd829736d675cc1908ddec6d6a4edde08a182e14e5d8010a1f4ec4f1e6eb2e884', Path('/var/lib/platform/social-monitor/github-archive-week-7f4e8d13/2026-11-27/packet.json'): '0d45f8d88c4cce126e175dc67d993c1b0153d997b7b98cfb88088a646f1e57f1', Path('/var/lib/platform/social-monitor/github-archive-week-7f4e8d13/2026-11-27/archive.json'): '2c5439adbb093ab2adee4f53a00112c291f218aae6e104090fcfcdf1f0603baf', Path('/var/lib/platform/social-monitor/github-archive-week-7f4e8d13/2026-11-22/packet.json'): 'b828d7e7a075908757f0a1f13d5f00c0e478def248854a435fe3a3ac4c28d63a', Path('/var/lib/platform/social-monitor/github-archive-week-7f4e8d13/2026-11-22/archive.json'): 'af72c24b1e5b2daa278b060eedff32fc3033edaf1196ce78f1bee828c2c40f5d', Path('/usr/local/sbin/social-monitor-posts-provider-policy.sh'): '0bdcf96acec5c7b3e4eb13cdcc16114e983a8abb03f1897b86fb649a4f24bf43',
+@@ -110 +110 @@
+-    ROUTER: '1ae675b99b97501800340cbd082ef319b75fd87f1764c69dc0f7815dd57ad000', Path('/usr/local/lib/social-monitor/x-late-window/mode.sh'): '8098214a90d9c9a180e19fbe1c8655d12a2fd66f797d2d08621aba9b37eac508', Path('/usr/local/lib/social-monitor/x-late-window/ledger_admission.py'): '2da46f30afefde21d3e2d933a550819863dd6db3d62eef2a82345b1958fe64b0', Path('/usr/local/lib/social-monitor/x-late-window/compose.disabled.yml'): '70537a413615a9167289571c8307d1661b77430f3859922b9011ac14a967168c', Path('/usr/local/lib/social-monitor/x-late-window/collection-entrypoint.sh'): 'ccb160bd4d8f020cfb53ac87ac5afcfb5d0d990e914d0caa8962f8370d3e0e92',
++    ROUTER: 'e126a0f3066bae9b7ee95d803e3b2d39b32ee9c973f47594d96aff2451c9af61', Path('/usr/local/lib/social-monitor/x-late-window/mode.sh'): '8098214a90d9c9a180e19fbe1c8655d12a2fd66f797d2d08621aba9b37eac508', Path('/usr/local/lib/social-monitor/x-late-window/ledger_admission.py'): '2da46f30afefde21d3e2d933a550819863dd6db3d62eef2a82345b1958fe64b0', Path('/usr/local/lib/social-monitor/x-late-window/compose.disabled.yml'): '70537a413615a9167289571c8307d1661b77430f3859922b9011ac14a967168c', Path('/usr/local/lib/social-monitor/x-late-window/collection-entrypoint.sh'): 'ccb160bd4d8f020cfb53ac87ac5afcfb5d0d990e914d0caa8962f8370d3e0e92',
+--- a/usr/local/sbin/social-monitor-posts-current-authority-stage
++++ b/usr/local/sbin/social-monitor-posts-current-authority-stage
+@@ -68 +68 @@
+-    'physical_operator_epoch': '59f53ab035d36508a18f131d2801c263ca6a21a7ec521ca97c1c743b0e2c7b57',
++    'physical_operator_epoch': '2c32f8025c2f9c9100abe6e92902c7ef048c3c8247e762ea7e85cca5e8ba18c0',

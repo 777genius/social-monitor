@@ -30,7 +30,8 @@ class Record:
 
     def read(self,name,with_mtime=False):
         need(name in ('state','started-state','coordination-started-state','coordination-binding.json',
-                     'completion-proof','slot-seal','terminal-proof','result.json'),
+                     'completion-proof','slot-seal','terminal-proof','result.json',
+                     'failed-state','reconciliation.receipt','reconciliation-proof'),
              'attempt-evidence-name');self.check()
         fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=self.fd)
         try:

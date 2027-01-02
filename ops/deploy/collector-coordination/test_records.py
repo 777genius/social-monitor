@@ -45,3 +45,15 @@ class RecordTests(unittest.TestCase):
         with self.assertRaises(Refusal):self.record.freeze_started('main','0'*64)
         (self.root/'state').unlink();(self.root/'state').symlink_to('elsewhere')
         with self.assertRaises(OSError):self.record.freeze_started('main','0'*64)
+
+    def test_reconciliation_files_require_private_stable_single_link_custody(self):
+        for name in ('failed-state','reconciliation.receipt','reconciliation-proof'):
+            self.write(name,b'evidence\n')
+            self.assertEqual(self.record.read(name),b'evidence\n')
+            (self.root/name).chmod(0o644)
+            with self.assertRaises(Refusal):self.record.read(name)
+            (self.root/name).chmod(0o600)
+            link=self.root/(name+'.extra')
+            os.link(self.root/name,link)
+            with self.assertRaises(Refusal):self.record.read(name)
+            link.unlink()
