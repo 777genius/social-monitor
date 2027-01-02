@@ -22,6 +22,25 @@ function isIsolatedFlutter(path) {
 }
 
 /** Never treat unknown, mixed server, root or path-traversing changes as light. */
+/** Flutter verification stays mandatory when a change can alter its inputs. */
+function requiresFrontendVerification(path) {
+  return (
+    /^apps\/frontend\//u.test(path) ||
+    /^libs\/contracts\//u.test(path) ||
+    /^scripts\/check-flutter-client-contract\.mjs$/u.test(path) ||
+    /^scripts\/qualify-preliminary-marionette(?:\.test)?\.mjs$/u.test(path) ||
+    /^scripts\/e2e\/selfhost-frontend-http\.test\.mjs$/u.test(path) ||
+    /^package(?:-lock)?\.json$/u.test(path) ||
+    /^\.github\/workflows\//u.test(path)
+  );
+}
+
+/** Unknown or incomplete diffs always keep the Flutter lane enabled. */
+export function frontendVerificationRequired(paths) {
+  if (!Array.isArray(paths) || paths.length === 0) return true;
+  return paths.some((path) => typeof path !== "string" || path === "" || requiresFrontendVerification(path));
+}
+
 export function classifyChangedPaths(paths) {
   if (!Array.isArray(paths) || paths.length === 0) return "full";
   let frontend = false;
@@ -104,9 +123,12 @@ function main() {
       : paths === null
         ? "untrusted/unavailable Git range: full"
         : "classified from complete reviewed merge diff";
-  process.stdout.write(`CI impact: ${tier} (${reason})\n`);
-  if (process.env.GITHUB_OUTPUT)
+  const frontend = event === "pull_request" && paths !== null && !frontendVerificationRequired(paths) ? "false" : "true";
+  process.stdout.write(`CI impact: ${tier} (${reason}); flutter=${frontend}\n`);
+  if (process.env.GITHUB_OUTPUT) {
     appendFileSync(process.env.GITHUB_OUTPUT, `tier=${tier}\n`);
+    appendFileSync(process.env.GITHUB_OUTPUT, `frontend=${frontend}\n`);
+  }
   if (process.env.GITHUB_STEP_SUMMARY)
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `CI impact: **${tier}** — ${reason}\n`);
 }

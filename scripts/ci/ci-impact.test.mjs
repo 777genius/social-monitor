@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { changedPaths, classifyChangedPaths } from "./ci-impact.mjs";
+import { changedPaths, classifyChangedPaths, frontendVerificationRequired } from "./ci-impact.mjs";
 
 const cases = [
   ["empty changes must be full", [], "full"],
@@ -42,6 +42,23 @@ const cases = [
 ];
 for (const [name, paths, expected] of cases)
   test(name, () => assert.equal(classifyChangedPaths(paths), expected));
+
+const frontendCases = [
+  ["unknown changes keep Flutter verification", null, true],
+  ["empty changes keep Flutter verification", [], true],
+  ["backend only skips Flutter verification", ["libs/ingestion/features/execute-scan/handler.ts"], false],
+  ["backend scripts skip Flutter verification", ["scripts/lib/collection-provider-outage-lifecycle.spec.ts", "test/e2e/source-failure-isolation.e2e-spec.ts"], false],
+  ["Flutter source requires verification", ["apps/frontend/app/lib/src/presentation/home.dart"], true],
+  ["generated REST contract requires verification", ["libs/contracts/rest/generated/mobile-client.contract.json"], true],
+  ["Flutter client contract script requires verification", ["scripts/check-flutter-client-contract.mjs"], true],
+  ["preliminary marionette qualification requires verification", ["scripts/qualify-preliminary-marionette.mjs"], true],
+  ["frontend nginx delivery test requires verification", ["scripts/e2e/selfhost-frontend-http.test.mjs"], true],
+  ["dependency inputs require verification", ["package-lock.json"], true],
+  ["workflow inputs require verification", [".github/workflows/pull-request.yml"], true],
+  ["malformed path keeps Flutter verification", [null], true],
+];
+for (const [name, paths, expected] of frontendCases)
+  test(name, () => assert.equal(frontendVerificationRequired(paths), expected));
 
 test("real Git diff treats moved docs into source as full", () => {
   const cwd = mkdtempSync(join(tmpdir(), "social-ci-impact-"));
