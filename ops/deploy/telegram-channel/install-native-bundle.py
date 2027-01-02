@@ -58,7 +58,7 @@ REDDIT_ALLOWED = {
 }
 PROFILE = 'telegram'
 # No Reddit installation until the early recovery hook has been qualified.
-REDDIT_BOOTSTRAP_QUALIFIED = False
+REDDIT_BOOTSTRAP_QUALIFIED = True
 
 
 def bundle_prefix():

@@ -222,7 +222,9 @@ def render_pin_transition(physical_bytes, stage_bytes, pin_bytes, op):
 
 def _replace_fixed(r, path, before, after):
     """Durably replace one custodied source, refusing a changed predecessor."""
-    _require(r.c.public(path, source=True) == before, 'source predecessor changed')
+    import physical_operator_epoch as op
+    limit = op.MAX_JSON
+    _require(r.c.public(path, source=True, limit=limit) == before, 'source predecessor changed')
     info = path.lstat()
     _require(stat.S_ISREG(info.st_mode) and info.st_uid == info.st_gid == 0 and
              info.st_nlink == 1 and not info.st_mode & 0o022, 'source file custody changed')
@@ -243,7 +245,7 @@ def _replace_fixed(r, path, before, after):
                 os.fsync(fd)
         finally:
             os.close(fd)
-        _require(r.c.public(path, source=True) == before, 'source changed before publication')
+        _require(r.c.public(path, source=True, limit=limit) == before, 'source changed before publication')
         os.replace(temporary, path.name, src_dir_fd=directory, dst_dir_fd=directory)
         os.fsync(directory)
     finally:
@@ -252,7 +254,7 @@ def _replace_fixed(r, path, before, after):
         except FileNotFoundError:
             pass
         os.close(directory)
-    _require(r.c.public(path, source=True) == after, 'published source changed')
+    _require(r.c.public(path, source=True, limit=limit) == after, 'published source changed')
 
 
 def _publish_fixed_pin(r, path, raw):
@@ -412,7 +414,7 @@ def receipt_transaction(migration_bytes, census_bytes, baseline, metadata_census
     prefix, body = migration.split('\nBEGIN;\n', 1)
     body = body[:-len('\nCOMMIT;\n')]
     locks, guard = metadata_census.catalog_preopen_cas(census_bytes, baseline)
-    return ("BEGIN;\nSET LOCAL lock_timeout = '1s';\n"
+    return ("BEGIN READ WRITE;\nSET LOCAL lock_timeout = '1s';\n"
             + locks + '\nDO $baseline_cas$ BEGIN ' + guard + ' END $baseline_cas$;\n'
             + prefix + '\n' + body + '\nCOMMIT;\n')
 
@@ -453,7 +455,7 @@ def apply_receipt(r):
         r.pins()
         return {'status': 'RECEIPT_COMMITTED_NATIVE_CLOSED',
                 'baseline_sha256': retained['census_sha256']}
-    sql = receipt_transaction(migration, census_bytes, retained['census'], metadata_census)
+    sql = receipt_transaction(migration, census_bytes, census, metadata_census)
     r.lock()
     r.pins()
     r.deadline = float(time.monotonic()) + 35.0

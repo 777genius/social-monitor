@@ -17,6 +17,10 @@ reddit_oauth_bundle_recovery() {
   [[ -f $reddit_oauth_bundle && ! -L $reddit_oauth_bundle &&
      $(stat -c '%u:%g:%a:%h' "$reddit_oauth_bundle") == 0:0:600:1 &&
      $(sha256sum "$reddit_oauth_bundle" | cut -d' ' -f1) == "$reddit_oauth_bundle_sha" ]] || return 78
+  local lock=/var/lib/platform/social-monitor/collection/.posts-once.lock fd
+  { exec {fd}<>"$lock"; } 2>/dev/null || return 78
+  if ! flock -n "$fd"; then exec {fd}>&-; return 0; fi
+  exec {fd}>&-
   local rc=0
   python3 -I -S -B "$reddit_oauth_bundle" --recover-reddit "$reddit_oauth_bundle_pending" >/dev/null || rc=$?
   [[ $rc == 0 ]] || return "$rc"

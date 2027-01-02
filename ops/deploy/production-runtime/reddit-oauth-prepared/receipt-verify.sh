@@ -51,7 +51,6 @@ reddit_oauth_emit_checked_seal() {
   printf '%s\n' "$2"
 }
 reddit_oauth_receipt_verify() {
-  return 1 # Global-lock candidate is not qualified; preserve UNKNOWN.
   [[ $# == 5 && ( $5 == --seal || $5 == --existing ) ]] || return 1
   local attempt=$1 key=$2 plan=$3 manifest=$4 action=$5 ids day tenant workspace interest binding result proof_sql guard_sql atomic_sql parsed
   [[ $attempt =~ ^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ &&
@@ -230,7 +229,6 @@ reddit_oauth_completion_watchdog_ready() {
 
 # Verifies immutable metadata, not mutable source/feed/baseline rows.
 reddit_oauth_verify_completion() {
-  return 1 # Prior verification remains blocked until narrow custody is proven.
   [[ ( $# == 5 || ( $# == 6 && ${6:-} == --armed ) ) && $1 =~ ^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ &&
      $2 =~ ^[a-f0-9]{64}$ && $3 =~ ^[a-f0-9]{64}$ && $4 =~ ^[a-f0-9]{64}$ && $5 =~ ^[a-f0-9]{64}$ ]] || return 1
   local watchdog_mode=${6:-} result guard_sql atomic_sql parsed
