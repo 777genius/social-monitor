@@ -6,7 +6,7 @@ export const unitMutations = [
   ['aggregate ignores the draft gate', (w) => w.jobs.backend_unit.if = 'always() && !cancelled()'],
   ['ready_for_review does not trigger CI', (w) => w.on.pull_request = null],
   // Regression: optimization flags must not suppress lifecycle scripts or
-  // weaken the standalone audit; concurrency stays a shard2-only experiment.
+  // weaken the standalone audit; unit workers stay bounded to two per shard.
   ['unit install drops offline preference', (w) => replaceRun(w, 'backend_unit_shards', ' --prefer-offline', '')],
   ['unit install drops no-audit scope', (w) => replaceRun(w, 'backend_unit_shards', ' --no-audit', '')],
   ['unit lifecycle scripts disabled', (w) => replaceRun(w, 'backend_unit_shards', 'npm ci --prefer-offline --no-audit', 'npm ci --prefer-offline --no-audit --ignore-scripts')],
@@ -22,14 +22,13 @@ export const unitMutations = [
   ['installed dependency compatibility omitted', (w) => replaceRun(w, 'security_contracts', 'npm run check:dependency-compatibility', 'true')],
   ['installed dependency compatibility masked', (w) => replaceRun(w, 'security_contracts', 'npm run check:dependency-compatibility', 'npm run check:dependency-compatibility || true')],
   ['global advisory suppression', (w) => w.env.NPM_CONFIG_AUDIT = 'false'],
-  ['all shards use two workers', (w) => replaceRun(w, 'backend_unit_shards', 'unit_workers=(--runInBand)', 'unit_workers=(--maxWorkers=2)')],
-  ['pilot expanded beyond shard2', (w) => replaceRun(w, 'backend_unit_shards', '"${{ matrix.shard }}" = 2', '"${{ matrix.shard }}" != 6')],
-  ['pilot moved to shard3', (w) => replaceRun(w, 'backend_unit_shards', '"${{ matrix.shard }}" = 2', '"${{ matrix.shard }}" = 3')],
-  ['four-worker pilot', (w) => replaceRun(w, 'backend_unit_shards', '--maxWorkers=2', '--maxWorkers=4')],
-  ['percentage-worker pilot', (w) => replaceRun(w, 'backend_unit_shards', '--maxWorkers=2', '--maxWorkers=50%')],
+  ['unit workers reverted to serial', (w) => replaceRun(w, 'backend_unit_shards', 'unit_workers=(--maxWorkers=2)', 'unit_workers=(--runInBand)')],
+  ['four-worker execution', (w) => replaceRun(w, 'backend_unit_shards', '--maxWorkers=2', '--maxWorkers=4')],
+  ['percentage-worker execution', (w) => replaceRun(w, 'backend_unit_shards', '--maxWorkers=2', '--maxWorkers=50%')],
   ['unbounded Jest defaults', (w) => replaceRun(w, 'backend_unit_shards', '"${unit_workers[@]}" ', '')],
   ['inventory uses two workers', (w) => replaceRun(w, 'backend_unit_shards', '--runInBand --testPathIgnorePatterns=', '--maxWorkers=2 --testPathIgnorePatterns=')],
-  ['worker array appended to override pilot', (w) => replaceRun(w, 'backend_unit_shards', 'unit_workers=(--maxWorkers=2)', 'unit_workers+=(--maxWorkers=2)')],
+  ['worker array appended to override bound', (w) => replaceRun(w, 'backend_unit_shards', 'unit_workers=(--maxWorkers=2)', 'unit_workers+=(--maxWorkers=2)')],
+  ['shard-specific worker override returns', (w) => replaceRun(w, 'backend_unit_shards', 'unit_workers=(--maxWorkers=2)\n', 'unit_workers=(--maxWorkers=2)\nif [ "${{ matrix.shard }}" = 2 ]; then unit_workers=(--runInBand); fi\n')],
   ['unit execution duplicated', (w) => { const step = lastRun(w, 'backend_unit_shards'); w.jobs.backend_unit_shards.steps.push({ ...step }); }],
   ['missing shard', (w) => w.jobs.backend_unit_shards.strategy.matrix.shard.pop()],
   ['duplicate shard', (w) => w.jobs.backend_unit_shards.strategy.matrix.shard[3] = 3],

@@ -192,7 +192,7 @@ export function backendUnitShardingViolations(source) {
     { run: 'python3 scripts/run-source-independence-postgres.py',
       env: { SOURCE_INDEPENDENCE_PG_BIN: '/usr/lib/postgresql/18/bin' } },
     { run: `set -euo pipefail\nmkdir -p reports\n${ignore}\n${inventory}` },
-    { run: `set -euo pipefail\n${ignore}\n# Provisional shard2 pilot; keep all other executions serial.\nunit_workers=(--runInBand)\nif [ "${shard}" = 2 ]; then\n  unit_workers=(--maxWorkers=2)\nfi\n${jest} "\${unit_workers[@]}" --shard=${shard}/6 ${selector} --coverage --coverageDirectory=coverage --coverageReporters=lcovonly --json --outputFile=reports/execution.json`, env: { TS_NODE_BASEURL: '.' } },
+    { run: `set -euo pipefail\n${ignore}\n# Bounded two-worker execution for every shard; inventory stays serial.\nunit_workers=(--maxWorkers=2)\n${jest} "\${unit_workers[@]}" --shard=${shard}/6 ${selector} --coverage --coverageDirectory=coverage --coverageReporters=lcovonly --json --outputFile=reports/execution.json`, env: { TS_NODE_BASEURL: '.' } },
     { uses: upload, with: { name: `backend-unit-report-${shard}`, path: 'reports/*.json', 'if-no-files-found': 'error', 'retention-days': 1 } },
     { uses: upload, with: { name: `backend-unit-coverage-${shard}`, path: 'coverage/lcov.info', 'if-no-files-found': 'error', 'retention-days': 1 } },
   ], errors, ['strategy', 'if'], 60);
