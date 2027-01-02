@@ -6,6 +6,7 @@ ENV CI=true
 WORKDIR /workspace/apps/frontend
 COPY apps/frontend/ ./
 COPY --chmod=0644 AGENTS.md /workspace/AGENTS.md
+COPY --chmod=0644 docs/architecture-memory/398-frontend-ui-preference-browser-storage.md /workspace/docs/architecture-memory/398-frontend-ui-preference-browser-storage.md
 COPY --chmod=0644 scripts/create-frontend-feature.mjs /workspace/scripts/create-frontend-feature.mjs
 COPY ops/quickstart/frontend-defines.json /workspace/ops/quickstart/frontend-defines.json
 COPY ops/quickstart/build-frontend-release.sh /workspace/ops/quickstart/build-frontend-release.sh

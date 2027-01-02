@@ -191,6 +191,8 @@ export function backendUnitShardingViolations(source) {
     { run: nativePg18, env: nativeRunnerEnvironment },
     { run: 'python3 scripts/run-source-independence-postgres.py',
       env: { SOURCE_INDEPENDENCE_PG_BIN: '/usr/lib/postgresql/18/bin' } },
+    { run: 'python3 ops/deploy/production-runtime/reddit-oauth-prepared/metadata_census_test.py',
+      env: { TEST_POSTGRES_BIN: '/usr/lib/postgresql/18/bin', TEST_POSTGRES_MAJOR: '18' } },
     { run: `set -euo pipefail\nmkdir -p reports\n${ignore}\n${inventory}` },
     { run: `set -euo pipefail\n${ignore}\n# Provisional shard2 pilot; keep all other executions serial.\nunit_workers=(--runInBand)\nif [ "${shard}" = 2 ]; then\n  unit_workers=(--maxWorkers=2)\nfi\n${jest} "\${unit_workers[@]}" --shard=${shard}/6 ${selector} --coverage --coverageDirectory=coverage --coverageReporters=lcovonly --json --outputFile=reports/execution.json`, env: { TS_NODE_BASEURL: '.' } },
     { uses: upload, with: { name: `backend-unit-report-${shard}`, path: 'reports/*.json', 'if-no-files-found': 'error', 'retention-days': 1 } },

@@ -73,6 +73,31 @@ for (const [label, mutate] of [
   });
 }
 
+// The receipt catalog proof must execute once after the native PG18 prerequisite.
+const receiptCatalog = (w) => w.jobs.backend_unit_shards.steps.find((step) =>
+  step.name === 'Verify Reddit receipt catalog on native PostgreSQL 18');
+for (const [label, mutate] of [
+  ['missing receipt catalog proof', (w) => w.jobs.backend_unit_shards.steps.splice(w.jobs.backend_unit_shards.steps.indexOf(receiptCatalog(w)), 1)],
+  ['duplicate receipt catalog proof', (w) => w.jobs.backend_unit_shards.steps.push(globalThis.structuredClone(receiptCatalog(w)))],
+  ['receipt catalog proof before PG18 setup', (w) => {
+    const steps = w.jobs.backend_unit_shards.steps;
+    steps.splice(5, 0, steps.splice(steps.indexOf(receiptCatalog(w)), 1)[0]);
+  }],
+  ['receipt catalog outside full tier', (w) => receiptCatalog(w).if = 'matrix.shard == 1'],
+  ['receipt catalog on every shard', (w) => receiptCatalog(w).if = "needs.security_contracts.outputs.tier == 'full'"],
+  ['receipt catalog on wrong shard', (w) => receiptCatalog(w).if = "needs.security_contracts.outputs.tier == 'full' && matrix.shard == 2"],
+  ['receipt catalog failure masked', (w) => receiptCatalog(w)['continue-on-error'] = true],
+  ['receipt catalog wrong binary', (w) => receiptCatalog(w).env.TEST_POSTGRES_BIN = '/usr/lib/postgresql/17/bin'],
+  ['receipt catalog wrong major', (w) => receiptCatalog(w).env.TEST_POSTGRES_MAJOR = '17'],
+  ['receipt catalog command changed', (w) => receiptCatalog(w).run += ' || true'],
+]) {
+  test(`unit: rejects ${label}`, () => {
+    const workflow = yaml.load(unit, { schema: yaml.JSON_SCHEMA });
+    mutate(workflow);
+    assert.notDeepEqual(backendUnitShardingViolations(yaml.dump(workflow)), []);
+  });
+}
+
 // These mutations exercise the execution plan: admission must fail before Jest,
 // even when inventory reshuffling moves the genuine native cases to another shard.
 const prerequisites = (w) => w.jobs.backend_unit_shards.steps.find((step) => step.run?.includes('firstpub-pgdg-'));
