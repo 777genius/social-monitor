@@ -6,5 +6,5 @@ export type MonitoringCapacityLimits = {
 export const defaultMonitoringCapacityLimits: Required<MonitoringCapacityLimits> =
   {
     maxInterestsPerWorkspace: 10,
-    maxEnabledSourcesPerInterest: 5,
+    maxEnabledSourcesPerInterest: 8,
   };
